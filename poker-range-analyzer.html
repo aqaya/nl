@@ -70,8 +70,8 @@
 【给后续维护者的 TODO / NOTE】
   - [TODO] 自动对战：实现真正的边池（side pot）逻辑，目前 all-in 时
           仅按简单比例分配底池。
-  - [TODO] 自动对战：手牌强度评估（HS 值）可参考 Equilab 实现，
-          目前完全依赖 LLM 决策质量。
+  - [TODO] 自动对战：翻牌后的启发式只做粗略评估（成牌 + 听牌 + 超牌），
+          没有做真正的成牌率（equity）计算，可参考 Equilab 补强。
   - [TODO] AI 范围助手：用户描述场景时支持上传截图/图片（视觉输入）。
   - [TODO] 范围矩阵：增加 PDF/PNG 导出当前范围。
   - [TODO] 持久化：localStorage 保存用户的自定义预设。
@@ -90,6 +90,11 @@
   - [NOTE] 自动对战的 contributed 是「本街」投入额（每街归零，用于跟注/收口
           判断），totalContrib 是整手累计（边池分配和盈亏结算用它）。改跟注
           金额语义时两者要同步，否则会出现「底池凭空增减」或街道永不收口。
+  - [NOTE] 翻牌前后的行动顺序不同：翻牌前 UTG→…→BTN→SB→BB，翻牌后
+          SB→BB→UTG→…→BTN（BTN 必须最后行动）。改位置时同步更新
+          AB_POSTFLOP_ORDER_6MAX / _9MAX 和 abActionOrder。
+  - [NOTE] AI 返回 check 但当前有注要跟时，必须转成 call，否则本街注额
+          永远配不平、牌局会无限循环（abNormalizeAction 里处理）。
 
 【贡献指南】
   1. 保持单文件结构，方便分享
@@ -8364,6 +8369,9 @@ function resetBattleScore() {
    ===================================================================== */
 const AB_POSITIONS_6MAX = ['utg','hj','co','btn','sb','bb'];
 const AB_POSITIONS_9MAX = ['utg','utg1','mp','mp1','lj','hj','co','btn','sb','bb'];
+// 翻牌后的行动顺序：从 SB/BB 开始，绕回 BTN 结束（BTN 翻牌后位子最好，必须最后行动）
+const AB_POSTFLOP_ORDER_6MAX = ['sb','bb','utg','hj','co','btn'];
+const AB_POSTFLOP_ORDER_9MAX = ['sb','bb','utg','utg1','mp','mp1','lj','hj','co','btn'];
 const AB_RANK_ORDER = '23456789TJQKA';
 const AB_SUITS = ['s','h','d','c'];
 
@@ -8374,6 +8382,19 @@ const AB_SUITS = ['s','h','d','c'];
  */
 function abPositionsFor(gameType) {
   return gameType.startsWith('9max') ? AB_POSITIONS_9MAX : AB_POSITIONS_6MAX;
+}
+
+/**
+ * 返回当前街的行动顺序：翻牌前从 UTG 开始，翻牌后从 SB/BB 开始、BTN 最后
+ * @param {string} gameType
+ * @param {string} street 'preflop' / 'flop' / 'turn' / 'river'
+ * @returns {string[]}
+ */
+function abActionOrder(gameType, street) {
+  if (street && street !== 'preflop') {
+    return gameType.startsWith('9max') ? AB_POSTFLOP_ORDER_9MAX : AB_POSTFLOP_ORDER_6MAX;
+  }
+  return abPositionsFor(gameType);
 }
 /**
  * 从 gameType 字符串里解析出 BB 深度（如 '6max-100bb' → 100），无 BB 信息返回 100
@@ -8859,11 +8880,9 @@ function abAdvanceStreet() {
     abShowdown();
     return;
   }
-  // Set first actor postflop: first active player after SB（跳过已全下的座位）
-  const positions = abPositionsFor(autoBattle.gameType);
-  const idx = positions.indexOf('sb');
-  for (let i = 1; i <= positions.length; i++) {
-    const pos = positions[(idx + i) % positions.length];
+  // Set first actor postflop: SB/BB 先行动（翻牌后顺序与翻牌前不同，BTN 最后）
+  const order = abActionOrder(autoBattle.gameType, autoBattle.street);
+  for (const pos of order) {
     const sIdx = autoBattle.seats.findIndex(s => s.pos === pos);
     if (sIdx >= 0 && !autoBattle.seats[sIdx].folded && !autoBattle.seats[sIdx].allIn) {
       autoBattle.actorIdx = sIdx;
@@ -8963,9 +8982,10 @@ function abApplyAction(seat, action) {
  */
 function abAdvanceActor() {
   if (autoBattle.handOver) return;
-  const positions = abPositionsFor(autoBattle.gameType);
+  const positions = abActionOrder(autoBattle.gameType, autoBattle.street);
   const currentPos = autoBattle.seats[autoBattle.actorIdx].pos;
   const startIdx = positions.indexOf(currentPos);
+  if (startIdx === -1) return false;
   for (let i = 1; i <= positions.length; i++) {
     const nextPos = positions[(startIdx + i) % positions.length];
     const nextIdx = autoBattle.seats.findIndex(s => s.pos === nextPos);
@@ -8999,8 +9019,8 @@ function abLogAction(seat, action) {
    ----------------------------------------------------------------------------
    HS 值定义：手牌 vs 随机一手牌时的胜率（0-1），未考虑位置和筹码深度。
    用作自动对战的启发式兜底：
-     - 当 LLM 不可用（无 API Key）或连续两次解析失败时，回退到 HS 启发式
-     - 翻牌后暂不实现 HS-based 决策（需结合牌面听牌/成牌强度），直接 fold
+     - 当 LLM 不可用（无 API Key）或连续两次解析失败时，回退到启发式决策
+     - 仅用于翻牌前；翻牌后改用 _abPostflopEval（成牌 + 听牌 + 超牌）评估
    ============================================================================ */
 const PREFLOP_HS = {
   // 对子（按牌面 A→2）
@@ -9058,34 +9078,213 @@ function abHoleCardsToKey(holeCards) {
  * 用 HS 阈值做翻牌前决策（无 LLM 时的兜底启发式）：
  *   - callAmt <= 0（可看牌/下注）：HS≥0.55 raise，HS≥0.40 check，否则 fold
  *   - callAmt > 0 （需跟注）：   HS≥0.65 raise，HS≥0.45 call，否则 fold
- *   - 翻牌后暂不实现，回退到 fold
  * @param {object} seat AI 座位
  * @param {number} callAmt 当前需跟注额
  * @param {number} minRaise 最低加注到
  * @returns {{action:string, amount:number}}
  */
 function _abPreflopHeuristicDecision(seat, callAmt, minRaise) {
-  // 翻牌后：HS 表只覆盖翻牌前场景，未实现 postflop 启发式 → 保守弃牌
-  if (autoBattle.board.length > 0) return { action: 'fold', amount: 0 };
-
   const key = abHoleCardsToKey(seat.holeCards);
   const hs = key ? PREFLOP_HS[key] : null;
   if (hs === null || hs === undefined) return { action: 'fold', amount: 0 };
 
   if (callAmt <= 0) {
-    if (hs >= 0.55) return { action: 'raise', amount: minRaise };
+    if (hs >= 0.55) return _abSizeToAction(minRaise, seat.contributed + seat.stack, true);
     if (hs >= 0.40) return { action: 'check', amount: 0 };
     return { action: 'fold', amount: 0 };
   }
-  if (hs >= 0.65) return { action: 'raise', amount: minRaise };
-  if (hs >= 0.45) return { action: 'call',  amount: callAmt };
+  if (hs >= 0.65) return _abSizeToAction(minRaise, seat.contributed + seat.stack, true);
+  if (hs >= 0.45) return { action: 'call', amount: Math.min(callAmt, seat.stack) };
+  return { action: 'fold', amount: 0 };
+}
+
+/* ============================================================================
+   Postflop hand strength & decision — 翻牌后的成牌/听牌评估与兜底决策
+   ----------------------------------------------------------------------------
+   翻牌前只有 PREFLOP_HS 一张胜率表；翻牌后必须结合牌面才能判断，这里做一份轻量评估：
+     - 成牌：按牌型给基础分；一对再细分「超对 / 顶对 / 中对 / 底对 / 公共牌对子」
+     - 听牌：同花听牌（4 张同花）、顺子听牌（开挂 / 卡挂）、两者兼具
+     - 超牌：底牌比牌面最大牌还大的张数
+   strength ≈ 对随机一手牌的胜率（0~1），用于决定下注 / 跟注 / 加注 / 弃牌。
+   ============================================================================ */
+
+/**
+ * 还剩几张公共牌没发：翻牌 2 张、转牌 1 张、河牌 0 张
+ * @param {string} street
+ * @returns {number}
+ */
+function _abCardsLeft(street) {
+  if (street === 'flop') return 2;
+  if (street === 'turn') return 1;
+  return 0;
+}
+
+/**
+ * 顺子听牌检测：找出所有「只差 1 张就能成顺子」的补牌
+ * @param {string[]} cards 手牌 + 公共牌
+ * @returns {{outs:number, type:string|null}} outs=补牌点数种类数（1=卡挂，>=2=开挂）
+ */
+function _abStraightDrawInfo(cards) {
+  const have = new Set(cards.map(abRankIndex));
+  const windows = [
+    [12, 0, 1, 2, 3],                                        // A2345（轮子）
+    [0, 1, 2, 3, 4], [1, 2, 3, 4, 5], [2, 3, 4, 5, 6], [3, 4, 5, 6, 7],
+    [4, 5, 6, 7, 8], [5, 6, 7, 8, 9], [6, 7, 8, 9, 10], [7, 8, 9, 10, 11],
+    [8, 9, 10, 11, 12]
+  ];
+  const missing = new Set();
+  for (const w of windows) {
+    let hit = 0;
+    for (const r of w) if (have.has(r)) hit++;
+    if (hit === 4) for (const r of w) if (!have.has(r)) missing.add(r);
+  }
+  if (!missing.size) return { outs: 0, type: null };
+  return { outs: missing.size, type: missing.size >= 2 ? 'open' : 'gut' };
+}
+
+/**
+ * 翻牌后手牌强度评估：返回对随机一手牌的近似胜率（0~1）
+ * @param {string[]} hole 底牌
+ * @param {string[]} board 公共牌
+ * @param {string} street 当前街（flop/turn/river）
+ * @returns {{strength:number, hasMade:boolean, hasDraw:boolean, desc:string, cat:number}}
+ */
+function _abPostflopEval(hole, board, street) {
+  const all = hole.concat(board);
+  const allRanks = all.map(abRankIndex);
+  const boardRanks = board.map(abRankIndex);
+  const holeRanks = hole.map(abRankIndex);
+  const boardTop = boardRanks.length ? Math.max.apply(null, boardRanks) : 12;
+  const boardSorted = [...new Set(boardRanks)].sort((a, b) => b - a);
+  const left = _abCardsLeft(street);
+  const best = abBestHandFrom7(hole, board);
+
+  // ---------- 成牌基础分 ----------
+  let base = 0;
+  if (best.cat >= 7) base = 1.0;                 // 四条 / 同花顺 / 皇家
+  else if (best.cat === 6) base = 0.95;          // 葫芦
+  else if (best.cat === 5) base = 0.86;          // 同花
+  else if (best.cat === 4) base = 0.82;          // 顺子
+  else if (best.cat === 3) base = 0.72;          // 三条
+  else if (best.cat === 2) base = 0.62;          // 两对
+  else if (best.cat === 1) {
+    const cnt = {};
+    for (const r of allRanks) cnt[r] = (cnt[r] || 0) + 1;
+    const pairRank = Object.keys(cnt).map(Number).filter(r => cnt[r] === 2).sort((a, b) => b - a)[0];
+    const pocketPair = holeRanks[0] === holeRanks[1];
+    const fromHole = holeRanks.indexOf(pairRank) >= 0;
+    if (pocketPair && !boardRanks.includes(pairRank)) {
+      // 口袋对：高于牌面最大牌 = 超对，否则只是被压制的小对子
+      base = pairRank > boardTop ? 0.50 + (pairRank / 12) * 0.20 : 0.34 + (pairRank / 12) * 0.10;
+    } else if (fromHole && pairRank === boardTop) {
+      const kicker = holeRanks.find(r => r !== pairRank);
+      let bonus = 0;
+      if (kicker !== undefined) {
+        if (kicker > boardTop) bonus = 0.09;
+        else if (boardSorted[1] !== undefined && kicker >= boardSorted[1]) bonus = 0.04;
+      }
+      base = 0.56 + bonus;                       // 顶对
+    } else if (fromHole && boardSorted[1] !== undefined && pairRank === boardSorted[1]) {
+      base = 0.44;                               // 中对
+    } else if (fromHole) {
+      base = 0.34;                               // 底对
+    } else {
+      base = 0.26;                               // 公共牌自带的对子（我们的底牌没帮上忙）
+    }
+  } else {
+    const overcards = holeRanks.filter(r => r > boardTop).length;
+    base = 0.20 + overcards * 0.09 + (boardTop <= 5 ? 0.06 : 0);
+  }
+
+  // 公共牌自己成的顺子/同花：我们的底牌没提升牌型，大概率落后
+  if (board.length === 5 && (best.cat === 4 || best.cat === 5)) {
+    if (abEval5(board).cat === best.cat) base *= 0.5;
+  }
+
+  // ---------- 听牌 ----------
+  const suitTotal = {}, suitHole = {};
+  for (const c of all) suitTotal[abSuit(c)] = (suitTotal[abSuit(c)] || 0) + 1;
+  for (const c of hole) suitHole[abSuit(c)] = (suitHole[abSuit(c)] || 0) + 1;
+  const flushDraw = left >= 1 && AB_SUITS.some(s => suitTotal[s] === 4 && suitHole[s] >= 1);
+  const straight = _abStraightDrawInfo(all);
+  const straightDraw = left >= 1 && straight.outs > 0;
+
+  let drawBonus = 0;
+  if (flushDraw && straightDraw) drawBonus = street === 'flop' ? 0.30 : 0.18;
+  else if (flushDraw) drawBonus = street === 'flop' ? 0.22 : 0.14;
+  else if (straightDraw) drawBonus = straight.outs >= 2 ? (street === 'flop' ? 0.16 : 0.11) : (street === 'flop' ? 0.08 : 0.05);
+  if (base >= 0.72) drawBonus *= 0.5;            // 已经是强牌，听牌只是锦上添花
+
+  return {
+    strength: Math.min(0.99, base + drawBonus),
+    hasMade: best.cat >= 1,
+    hasDraw: flushDraw || straightDraw,
+    desc: best.desc,
+    cat: best.cat
+  };
+}
+
+/**
+ * 把「想投入的总额」转成合法动作：超过剩余筹码就全下，否则按是否面对下注决定 bet/raise
+ * @param {number} total 本街目标总注额
+ * @param {number} maxTotal 该座位最多能投入的本街总额
+ * @param {boolean} facingBet 是否面对下注（决定用 raise 还是 bet）
+ * @returns {{action:string, amount:number}}
+ */
+function _abSizeToAction(total, maxTotal, facingBet) {
+  if (total >= maxTotal - 0.001) return { action: 'allin', amount: Math.round(maxTotal * 10) / 10 };
+  const amt = Math.max(Math.round(total * 10) / 10, 1);
+  return { action: facingBet ? 'raise' : 'bet', amount: amt };
+}
+
+/**
+ * 翻牌后兜底决策（无 LLM 时使用）：
+ *   - 无人下注：强牌价值下注（约 40%~60% 底池），其余看牌
+ *   - 面对下注：把手牌强度和底池赔率比较，决定加注 / 跟注 / 弃牌
+ * @param {object} seat AI 座位
+ * @param {number} callAmt 当前需跟注额
+ * @param {number} minRaise 最低加注到
+ * @returns {{action:string, amount:number}}
+ */
+function _abPostflopHeuristicDecision(seat, callAmt, minRaise) {
+  const ev = _abPostflopEval(seat.holeCards, autoBattle.board, autoBattle.street);
+  const s = ev.strength;
+  const pot = autoBattle.pot;
+  const maxTotal = seat.contributed + seat.stack;
+
+  if (callAmt <= 0) {
+    if (s >= 0.72) return _abSizeToAction(Math.max(pot * 0.6, minRaise), maxTotal, false);   // 强牌价值下注
+    if (s >= 0.55) return _abSizeToAction(Math.max(pot * 0.4, minRaise), maxTotal, false);   // 顶对/好牌小注
+    return { action: 'check', amount: 0 };
+  }
+
+  // 面对下注：底池赔率 = 跟注额 / (底池 + 跟注额)
+  const potOdds = callAmt / (pot + callAmt);
+  if (s >= 0.72) return _abSizeToAction(Math.max(autoBattle.highBet + pot * 0.6, minRaise), maxTotal, true);
+  if (s >= potOdds + 0.08) return { action: 'call', amount: Math.min(callAmt, seat.stack) };
+  if (s >= potOdds && (ev.hasMade || ev.hasDraw)) return { action: 'call', amount: Math.min(callAmt, seat.stack) };
   return { action: 'fold', amount: 0 };
 }
 
 /**
+ * 无 LLM 时的统一兜底决策入口：按当前街选择翻牌前 HS 逻辑或翻牌后成牌/听牌逻辑
+ * @param {object} seat AI 座位
+ * @param {number} callAmt 当前需跟注额
+ * @param {number} minRaise 最低加注到
+ * @returns {{action:string, amount:number}}
+ */
+function _abHeuristicDecision(seat, callAmt, minRaise) {
+  if (autoBattle.board.length > 0) return _abPostflopHeuristicDecision(seat, callAmt, minRaise);
+  return _abPreflopHeuristicDecision(seat, callAmt, minRaise);
+}
+
+// 没填 API Key 时只在第一次提示弹窗，避免每个 AI 回合都弹出挡住牌桌
+let _abApiKeyPrompted = false;
+
+/**
  * 自动对战里向 LLM 询问某 AI 座位当前决策：
  * 把牌局信息（位置/底牌/公共牌/底池/行动史）拼成 prompt 发送，期望返回 JSON
- * 会尝试两次（详细 prompt → 简化 prompt），失败则回退到 HS 启发式
+ * 会尝试两次（详细 prompt → 简化 prompt），失败则回退到启发式决策
  * @param {object} seat AI 座位（含 holeCards/stack/contributed）
  * @returns {Promise<{action:string, amount:number}>} 规范化后的决策
  */
@@ -9094,11 +9293,14 @@ async function abAskAI(seat) {
   const callAmt = autoBattle.highBet - seat.contributed;
   const minRaise = Math.max(autoBattle.highBet + autoBattle.minRaise, autoBattle.highBet * 2);
 
-  // 没填 Key 时不再抛错阻塞流程，而是提示用户并回退到 HS 启发式
+  // 没填 Key 时不再抛错阻塞流程，而是提示用户并回退到启发式决策（弹窗只弹一次，不挡牌局）
   if (!apiKey) {
-    if (typeof promptForApiKey === 'function') promptForApiKey();
-    console.warn('[abAskAI] 未设置 API Key，回退到 HS 启发式决策');
-    return _abPreflopHeuristicDecision(seat, callAmt, minRaise);
+    if (!_abApiKeyPrompted && typeof promptForApiKey === 'function') {
+      _abApiKeyPrompted = true;
+      promptForApiKey();
+    }
+    console.warn('[abAskAI] 未设置 API Key，回退到启发式决策');
+    return _abHeuristicDecision(seat, callAmt, minRaise);
   }
 
   const systemPrompt = getEffectiveSystemPrompt();
@@ -9111,6 +9313,21 @@ async function abAskAI(seat) {
   const validActions = callAmt <= 0
     ? 'check / bet / raise / allin'
     : `fold / call ${callAmt.toFixed(1)}BB / raise / allin (你还有 ${seat.stack.toFixed(1)}BB 筹码)`;
+
+  // 翻牌后额外上下文：街、剩余公共牌、成牌、存活人数、位置关系、底池赔率
+  const streetNames = { flop: '翻牌', turn: '转牌', river: '河牌' };
+  const streetName = streetNames[autoBattle.street] || autoBattle.street;
+  const leftCards = _abCardsLeft(autoBattle.street);
+  const activeSeats = abActivePlayers();
+  const activeCount = activeSeats.length;
+  const order = abActionOrder(autoBattle.gameType, autoBattle.street);
+  const lastActing = activeSeats.slice().sort((a, b) => order.indexOf(b.pos) - order.indexOf(a.pos))[0];
+  const inPosition = !!(lastActing && lastActing.pos === seat.pos);
+  const potOddsPct = callAmt > 0 ? Math.round(100 * callAmt / (autoBattle.pot + callAmt)) : 0;
+  const postflopCtx = autoBattle.board.length ? `街: ${streetName}（还剩 ${leftCards} 张公共牌）
+你的成牌: ${abBestHandFrom7(seat.holeCards, autoBattle.board).desc}
+牌局中还有 ${activeCount} 人未弃牌 | 位置关系: ${inPosition ? '有位置（最后行动）' : '无位置（前面还有人行动）'}${callAmt > 0 ? `
+跟注需要的底池赔率: ${potOddsPct}%（牌力需要至少 ${potOddsPct}% 胜率才值得跟注）` : ''}` : '';
 
   const basePrompt = `你是德州扑克 GTO AI，正在自动对战中。你扮演 ${seat.pos.toUpperCase()} 位置。
 
@@ -9131,6 +9348,7 @@ async function abAskAI(seat) {
 公共牌: ${boardTxt}
 底池: ${autoBattle.pot.toFixed(1)}BB | 需跟注: ${callAmt > 0 ? callAmt.toFixed(1)+'BB' : '0（可看牌）'}
 最高注: ${autoBattle.highBet.toFixed(1)}BB | 你的筹码: ${seat.stack.toFixed(1)}BB
+${postflopCtx}
 
 【行动史】
 ${historyTxt}
@@ -9142,6 +9360,7 @@ ${validActions}
 
   const fallbackPrompt = `回复格式: {"action":"<fold|call|check|raise|allin>","amount":<n>}
 你扮演 ${seat.pos.toUpperCase()}，底牌 ${handTxt}，公共牌 ${boardTxt}，底池 ${autoBattle.pot.toFixed(1)}BB，需跟注 ${callAmt.toFixed(1)}BB，筹码 ${seat.stack.toFixed(1)}BB。
+${postflopCtx}
 行动史: ${historyTxt || '(无)'}
 请只输出一个 JSON 对象:`;
 
@@ -9174,9 +9393,9 @@ ${validActions}
       err = e;
     }
   }
-  // LLM 两次都失败：回退到 HS 启发式决策，避免卡住对战流程
-  console.warn('[abAskAI] LLM 解析失败，回退到 HS 启发式: ' + (err ? err.message : 'unknown'), raw ? raw.substring(0, 100) : '(空响应)');
-  return _abPreflopHeuristicDecision(seat, callAmt, minRaise);
+  // LLM 两次都失败：回退到启发式决策，避免卡住对战流程
+  console.warn('[abAskAI] LLM 解析失败，回退到启发式决策: ' + (err ? err.message : 'unknown'), raw ? raw.substring(0, 100) : '(空响应)');
+  return _abHeuristicDecision(seat, callAmt, minRaise);
 }
 
 // Parse the LLM response, accepting JSON or fallback plain-text
@@ -9219,6 +9438,7 @@ function abParseAIDecision(raw) {
 /**
  * 把 AI 返回的决策规范化：
  * - 修正 3bet/4bet → raise、all-in → allin
+ * - 面对下注时把 check 修正成 call（否则本街注额永远配不平，牌局卡死）
  * - call 时 amount = min(callAmt, seat.stack)
  * - raise/bet 时保证金额合法且不超过 all-in 上限
  * @param {{action:string, amount:number}} obj AI 决策
@@ -9234,7 +9454,12 @@ function abNormalizeAction(obj, seat, callAmt, minRaise) {
   if (action === '4bet' || action === '4-bet') action = 'raise';
   let amount = parseFloat(obj.amount);
   if (!isFinite(amount)) amount = 0;
-  if (action === 'fold' || action === 'check') {
+  if (action === 'check') {
+    // 面对下注时不能看牌（否则本街永远配不平，牌局会卡死）→ 自动转成跟注
+    if (callAmt > 0) return { action: 'call', amount: Math.min(callAmt, seat.stack) };
+    return { action: 'check', amount: 0 };
+  }
+  if (action === 'fold') {
     return { action, amount: 0 };
   }
   if (action === 'call') {
