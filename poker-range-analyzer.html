@@ -1894,6 +1894,10 @@
 .auto-battle-log .log-line.allin { color: #ff7675; font-weight: 700; }
 .auto-battle-log .log-line.user { color: #ffeaa7; }
 .auto-battle-log .log-line.info { color: #74b9ff; font-style: italic; }
+.auto-battle-log .log-line .hand-tag {
+  color: #00b894; font-style: normal; font-weight: 700;
+  background: rgba(0,184,148,0.15); border-radius: 3px; padding: 0 5px;
+}
 .auto-battle-log .log-line.win { color: #ffeaa7; font-weight: 700; font-size: 12px; }
 .auto-battle-actions {
   display: flex;
@@ -8489,6 +8493,100 @@ function abPickUserPos() {
   return sel;
 }
 
+/* ============================================================================
+   按位置发「可开池」的牌给用户
+   ----------------------------------------------------------------------------
+   自动对战原本给用户发纯随机牌，经常发到 72o 这种没法开池的废牌。
+   这里改成从 RANGE_DB 里该位置的 RFI（开池）范围里发：
+     - 位置对应不上时用别名回退（9-max 的 utg1/mp1 → utg/mp，50/25BB 的 hj → mp）
+     - BB 没有 RFI，改用它的防守范围（vsOpen），即「大盲能打的牌」
+     - 混合策略按「开池频率 × 组合数」加权抽样，所以强牌出现得多、边缘牌很少
+   AI 对手仍然发随机牌（保持难度不变）
+   ============================================================================ */
+
+// RANGE_DB 里没有该位置时的回退别名
+const AB_POS_RANGE_ALIAS = { utg1: 'utg', mp1: 'mp', hj: 'mp', lj: 'mp' };
+
+/**
+ * 取某位置在某牌局类型下的「可开池手牌」范围
+ * @param {string} gameType 如 '6max-100bb'
+ * @param {string} pos 位置 key（utg/hj/co/btn/sb/bb）
+ * @returns {Map<string, number>|null} 手牌 key → 开池百分比(0-100)，取不到返回 null
+ */
+function _abOpenRangeMap(gameType, pos) {
+  const db = RANGE_DB[gameType] || RANGE_DB['6max-100bb'];
+  if (!db) return null;
+  const alias = AB_POS_RANGE_ALIAS[pos] || pos;
+  const entry = db[pos] || db[alias] || db['utg'] || db['co'] || db['btn'];
+  if (!entry) return null;
+  // BB 没有 RFI（已经投了盲注），用它的防守范围代替
+  const str = (entry.open && entry.open.trim()) || (entry.vsOpen && entry.vsOpen.trim()) || '';
+  if (!str) return null;
+  const map = new Map();
+  for (const [hand, pct] of parseRangeString(str)) {
+    if (pct > 0) map.set(hand, pct);
+  }
+  return map.size ? map : null;
+}
+
+/**
+ * 列出某个手牌类型的所有具体牌型组合
+ *   'AA' → 6 种、'AKs' → 4 种、'AKo' → 12 种
+ * @param {string} key 手牌 key，如 'AKs' / '77' / 'A2o'
+ * @returns {Array<[string, string]>} 每项是两张具体牌（如 ['Ah','Kh']）
+ */
+function _abHandCombos(key) {
+  const k = normalizeHand(key);
+  if (!k) return [];
+  const out = [];
+  if (k.length === 2) {                       // 对子
+    for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) out.push([k[0] + AB_SUITS[i], k[0] + AB_SUITS[j]]);
+    return out;
+  }
+  const [r1, r2, suf] = [k[0], k[1], k[2]];
+  for (let i = 0; i < 4; i++) {
+    for (let j = 0; j < 4; j++) {
+      if ((suf === 's') !== (i === j)) continue;   // 同花要同花色，异花要不同花色
+      out.push([r1 + AB_SUITS[i], r2 + AB_SUITS[j]]);
+    }
+  }
+  return out;
+}
+
+/**
+ * 从该位置的开池范围里给用户发一手牌，并把这两张牌从牌堆里移除
+ * @param {string[]} deck 牌堆（会被修改）
+ * @param {string} gameType 牌局类型
+ * @param {string} pos 用户位置
+ * @returns {{cards:string[], hand:string}|null} 手牌与类型，取不到返回 null
+ */
+function _abDealUserFromOpenRange(deck, gameType, pos) {
+  const map = _abOpenRangeMap(gameType, pos);
+  if (!map) return null;
+  // 按「开池频率 × 组合数」加权抽样
+  const entries = [];
+  let total = 0;
+  for (const [hand, pct] of map) {
+    const w = pct * comboCount(hand);
+    if (w <= 0) continue;
+    entries.push({ hand, w });
+    total += w;
+  }
+  if (!total) return null;
+  let r = Math.random() * total;
+  let picked = entries[0].hand;
+  for (const e of entries) {
+    r -= e.w;
+    if (r <= 0) { picked = e.hand; break; }
+  }
+  const combos = _abHandCombos(picked).filter(c => deck.includes(c[0]) && deck.includes(c[1]));
+  if (!combos.length) return null;
+  const cards = combos[Math.floor(Math.random() * combos.length)];
+  deck.splice(deck.indexOf(cards[0]), 1);
+  deck.splice(deck.indexOf(cards[1]), 1);
+  return { cards, hand: picked };
+}
+
 /**
  * 起一手自动对战：重置状态 → 创建 seats → 发牌 → 下盲注 → 写日志 → 进入事件循环
  */
@@ -8515,10 +8613,11 @@ function abStartHand() {
     });
   }
 
-  // Deal 2 cards each
+  // Deal 2 cards each（用户按自己位置的开池范围发牌，AI 保持随机）
   const deck = abShuffle(abBuildDeck());
+  const userDeal = _abDealUserFromOpenRange(deck, autoBattle.gameType, autoBattle.userPos);
   for (const s of autoBattle.seats) {
-    s.holeCards = [deck.pop(), deck.pop()];
+    s.holeCards = (s.isUser && userDeal) ? userDeal.cards : [deck.pop(), deck.pop()];
   }
   // Burn + flop (3), turn (1), river (1)
   autoBattle.deck = deck;
@@ -8538,7 +8637,9 @@ function abStartHand() {
   autoBattle.active = true;
   abLog(`<span class="info">━━ 新一手 ${autoBattle.gameType} | 你的位置: ${autoBattle.userPos.toUpperCase()} | 起始 ${stackBB}BB ━━</span>`);
   const userSeat = autoBattle.seats.find(s => s.isUser);
-  abLog(`<span class="info">你的手牌: ${abCardLabel(userSeat.holeCards[0])} ${abCardLabel(userSeat.holeCards[1])}</span>`);
+  abLog(`<span class="info">你的手牌: ${abCardLabel(userSeat.holeCards[0])} ${abCardLabel(userSeat.holeCards[1])}` +
+        (userDeal ? ` <span class="hand-tag">${userDeal.hand} · ${autoBattle.userPos.toUpperCase()} 开池范围</span>` : '') +
+        `</span>`);
   abLog(`<span class="info">盲注: SB 0.5 / BB 1.0，底池 ${autoBattle.pot.toFixed(1)} BB</span>`);
   abLog(`<span class="street">━━━ 翻牌前 ━━━</span>`);
   abUpdateUI();
