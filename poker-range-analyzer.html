@@ -95,6 +95,11 @@
   - [NOTE] 翻牌前后的行动顺序不同：翻牌前 UTG→…→BTN→SB→BB，翻牌后
           SB→BB→UTG→…→BTN（BTN 必须最后行动）。改位置时同步更新
           AB_POSTFLOP_ORDER_6MAX / _9MAX 和 abActionOrder。
+  - [NOTE] 单挑（HU）的行动顺序和多人相反：翻前 SB→BB，翻后 BB→SB
+          （单挑里 BTN 就是 SB，翻牌后 BTN 有位置最后行动）。改位置时同步更新
+          AB_POSITIONS_HU / AB_POSTFLOP_ORDER_HU 和 abActionOrder。
+          另外单挑座位 key 是 'sb'/'bb'，而 RANGE_DB 里单挑的键叫 'btn'，
+          查范围要走 AB_RANGE_POS_ALIAS 映射。
   - [NOTE] AI 返回 check 但当前有注要跟时，必须转成 call，否则本街注额
           永远配不平、牌局会无限循环（abNormalizeAction 里处理）。
 
@@ -3107,13 +3112,39 @@
   <div class="auto-battle-wrap" id="autoBattleWrap" style="display:none;">
     <div class="auto-battle-controls">
       <span class="ctrl-label">模式:</span>
+      <select id="abMode">
+        <option value="hu" selected>单挑场景</option>
+        <option value="multi">多人对战</option>
+      </select>
+      <span class="ctrl-label" id="abGameTypeLabel">桌型:</span>
       <select id="abGameType">
         <option value="6max-100bb">6-max 100BB</option>
         <option value="6max-50bb">6-max 50BB</option>
         <option value="6max-25bb">6-max 25BB</option>
         <option value="9max-100bb">9-max 100BB</option>
       </select>
-      <span class="ctrl-label">你的位置:</span>
+      <span class="ctrl-label" id="abHuDepthLabel">深度:</span>
+      <select id="abHuDepth">
+        <option value="random" selected>🎲 随机</option>
+        <option value="20">20BB</option>
+        <option value="25">25BB</option>
+        <option value="30">30BB</option>
+        <option value="40">40BB</option>
+        <option value="50">50BB</option>
+        <option value="75">75BB</option>
+        <option value="100">100BB</option>
+        <option value="150">150BB</option>
+        <option value="200">200BB</option>
+      </select>
+      <span class="ctrl-label" id="abHuSpotLabel">场景:</span>
+      <select id="abHuSpot">
+        <option value="random" selected>🎲 随机</option>
+        <option value="srp">SRP 未开池</option>
+        <option value="vsopen">面对开池</option>
+        <option value="threebet">3-bet 底池</option>
+        <option value="fourbet">4-bet 底池</option>
+      </select>
+      <span class="ctrl-label" id="abUserPosLabel">你的位置:</span>
       <select id="abUserPos">
         <option value="random" selected>🎲 随机</option>
         <option value="utg">UTG</option>
@@ -3137,7 +3168,7 @@
       <span class="stat">盈亏 <b id="abNet">0</b> BB</span>
       <span class="stat">胜率 <b id="abWinRate">-</b></span>
     </div>
-    <div class="auto-battle-stopped">提示: 每手结束后可点"再来一手"重置状态继续下一局。</div>
+    <div class="auto-battle-stopped" id="abModeHint">提示: 每手结束后可点"再来一手"重置状态继续下一局。</div>
   </div>
 </div>
 
@@ -6123,15 +6154,15 @@ const RANGE_DB = {
   // ========== Heads-up 100BB (HU specialist — very wide) ==========
   'hu-100bb': {
     // HU 单挑 100BB: BTN (SB 位) 开池 ~50%, BB 防守 ~50%
-    btn: { /* BTN (SB 位) RFI ~50% (GTO Wizard 标准) */ open: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, A2o+, K8o+, Q9o+, J9o+, T8o+, 98o, 87o, 76o', vsOpen: '', callOpen: '22-99, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', vs3bet: '22+, A2s+, K7s+, Q9s+, J9s+, T9s, A2o+, K9o+, Q9o+', call3bet: '22-TT, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', vs4bet: 'TT+, AQs+, AKo', steal: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, A2o+, K8o+, Q9o+, J9o+, T8o+, 98o, 87o, 76o', defend: '', bbDefend: '', push: '22+, A2s+, K7s+, Q9s+, J9s+, T9s, A8o+, KTo+, QJo' },
-    bb: { /* BB 防守 ~50% */ open: '', vsOpen: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, A2o+, K8o+, Q9o+, J9o+, T8o+, 98o', callOpen: '', vs3bet: '22+, A2s+, K7s+, Q9s+, J9s+, T9s, A2o+, K9o+', call3bet: '', vs4bet: 'TT+', steal: '', defend: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, A2o+, K8o+, Q9o+, J9o+, T8o+, 98o', bbDefend: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, A2o+, K8o+, Q9o+, J9o+, T8o+', push: '' },
+    btn: { /* BTN (SB 位) RFI ~50% (GTO Wizard 标准) */ open: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, A2o+, K8o+, Q9o+, J9o+, T8o+, 98o, 87o, 76o', vsOpen: '', callOpen: '22-99, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', vs3bet: '22+, A2s+, K7s+, Q9s+, J9s+, T9s, A2o+, K9o+, Q9o+', call3bet: '22-TT, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', vs4bet: 'TT+, AQs+, AKo', threebet: 'TT+, AQs+, AKo, A5s-A2s', fourbet: 'QQ+, AK', steal: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, A2o+, K8o+, Q9o+, J9o+, T8o+, 98o, 87o, 76o', defend: '', bbDefend: '', push: '22+, A2s+, K7s+, Q9s+, J9s+, T9s, A8o+, KTo+, QJo' },
+    bb: { /* BB 防守 ~50% */ open: '', vsOpen: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, A2o+, K8o+, Q9o+, J9o+, T8o+, 98o', callOpen: '', vs3bet: '22+, A2s+, K7s+, Q9s+, J9s+, T9s, A2o+, K9o+', call3bet: '', vs4bet: 'TT+', threebet: 'TT+, AQs+, AKo, A5s-A2s', fourbet: 'QQ+, AK', steal: '', defend: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, A2o+, K8o+, Q9o+, J9o+, T8o+, 98o', bbDefend: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, A2o+, K8o+, Q9o+, J9o+, T8o+', push: '' },
   },
 
   // ========== Heads-up 25BB ==========
   'hu-25bb': {
     // HU 单挑 25BB 短码
-    btn: { /* BTN RFI 25BB ~52% */ open: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+, Q9o+, J9o+, T8o+', vsOpen: '', callOpen: '22-99, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', vs3bet: '22+, A2s+, K7s+, Q9s+, J9s+, A2o+, K9o+', call3bet: '22-TT, A2s+, K2s+, Q2s+, A2o+, K8o+', vs4bet: 'TT+, AKs', steal: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+, Q9o+, J9o+, T8o+', defend: '', bbDefend: '', push: '22+, A2s+, K7s+, Q9s+, JTs, A8o+, KTo+' },
-    bb: { open: '', vsOpen: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', callOpen: '', vs3bet: '22+, A2s+, K7s+, Q9s+, J9s+, A2o+, K9o+', call3bet: '', vs4bet: 'TT+', steal: '', defend: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', bbDefend: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', push: '' },
+    btn: { /* BTN RFI 25BB ~52% */ open: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+, Q9o+, J9o+, T8o+', vsOpen: '', callOpen: '22-99, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', vs3bet: '22+, A2s+, K7s+, Q9s+, J9s+, A2o+, K9o+', call3bet: '22-TT, A2s+, K2s+, Q2s+, A2o+, K8o+', vs4bet: 'TT+, AKs', threebet: 'TT+, AQs+, AKo', fourbet: 'JJ+, AK', steal: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+, Q9o+, J9o+, T8o+', defend: '', bbDefend: '', push: '22+, A2s+, K7s+, Q9s+, JTs, A8o+, KTo+' },
+    bb: { open: '', vsOpen: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', callOpen: '', vs3bet: '22+, A2s+, K7s+, Q9s+, J9s+, A2o+, K9o+', call3bet: '', vs4bet: 'TT+', threebet: 'TT+, AQs+, AKo', fourbet: 'JJ+, AK', steal: '', defend: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', bbDefend: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', push: '' },
   },
 };
 
@@ -7567,8 +7598,8 @@ function buildSeatRing(gameType) {
   const gt = (gameType || '6max-100bb').toLowerCase();
   if (gt.startsWith('hu')) {
     return [
-      { key:'sb', angle: 90  }, // "BTN"/SB seat
-      { key:'bb', angle: 270 }, // BB seat
+      { key:'sb', angle: 90, label: 'BTN/SB' }, // 单挑里按钮位就是小盲
+      { key:'bb', angle: 270, label: 'BB' },
     ];
   }
   if (gt.startsWith('9max')) {
@@ -7647,7 +7678,9 @@ function parseVillainActions(text) {
  */
 function renderBattleTable(s, overridePot) {
   const seats = buildSeatRing(s.gameType);
-  const posKey = normalizePosKey(s.position);
+  let posKey = normalizePosKey(s.position);
+  // 单挑的按钮位在座位环里叫 'sb'，但外部可能传 'btn'（单挑里 BTN 就是 SB）
+  if (String(s.gameType || '').startsWith('hu') && posKey === 'btn') posKey = 'sb';
   const actions = parseVillainActions(s.villainAction);
   const stackBB = Number(s.stackBB) || 100;
 
@@ -7744,7 +7777,7 @@ function _renderBattleSeat(seat, actionByPos, heroPosKey, heroHandRaw, heroCards
 
   return `
     <div class="${classes.join(' ')}" style="left:${x.toFixed(1)}%; top:${y.toFixed(1)}%;">
-      <div class="seat-name">${POS_DISPLAY[k] || k.toUpperCase()}</div>
+      <div class="seat-name">${seat.label || POS_DISPLAY[k] || k.toUpperCase()}</div>
       <div class="seat-stack">${stackBB} BB</div>
       ${actionHtml}
       ${cardsHtml}
@@ -8384,26 +8417,34 @@ const AB_POSITIONS_9MAX = ['utg','utg1','mp','mp1','lj','hj','co','btn','sb','bb
 // 翻牌后的行动顺序：从 SB/BB 开始，绕回 BTN 结束（BTN 翻牌后位子最好，必须最后行动）
 const AB_POSTFLOP_ORDER_6MAX = ['sb','bb','utg','hj','co','btn'];
 const AB_POSTFLOP_ORDER_9MAX = ['sb','bb','utg','utg1','mp','mp1','lj','hj','co','btn'];
+// 单挑（heads-up）：BTN 就是 SB，只有 2 个座位
+//   翻前：SB 先行动（BTN 先动），BB 后动
+//   翻后：BB 先行动，BTN/SB 最后行动（有位置）—— 和多人桌的顺序相反，别写反
+const AB_POSITIONS_HU = ['sb','bb'];
+const AB_POSTFLOP_ORDER_HU = ['bb','sb'];
 const AB_RANK_ORDER = '23456789TJQKA';
 const AB_SUITS = ['s','h','d','c'];
 
 /**
- * 根据 gameType 返回对应的位置顺序数组（6-max 或 9-max）
+ * 根据 gameType 返回对应的位置顺序数组（6-max / 9-max / 单挑）
  * @param {string} gameType
  * @returns {string[]}
  */
 function abPositionsFor(gameType) {
+  if (gameType.startsWith('hu')) return AB_POSITIONS_HU;
   return gameType.startsWith('9max') ? AB_POSITIONS_9MAX : AB_POSITIONS_6MAX;
 }
 
 /**
  * 返回当前街的行动顺序：翻牌前从 UTG 开始，翻牌后从 SB/BB 开始、BTN 最后
+ * 单挑例外：翻前 sb→bb，翻后 bb→sb（BTN 在翻后有位置）
  * @param {string} gameType
  * @param {string} street 'preflop' / 'flop' / 'turn' / 'river'
  * @returns {string[]}
  */
 function abActionOrder(gameType, street) {
   if (street && street !== 'preflop') {
+    if (gameType.startsWith('hu')) return AB_POSTFLOP_ORDER_HU;
     return gameType.startsWith('9max') ? AB_POSTFLOP_ORDER_9MAX : AB_POSTFLOP_ORDER_6MAX;
   }
   return abPositionsFor(gameType);
@@ -8421,6 +8462,11 @@ function abStackBBFor(gameType) {
 const autoBattle = {
   gameType: '6max-100bb',
   userPos: null,
+  mode: 'multi',        // 'multi' 多人对战 | 'hu' 单挑场景
+  spot: null,           // 单挑场景 key（srp/vsopen/threebet/fourbet）
+  spotLabel: '',        // 单挑场景中文名
+  spotSource: '',       // 场景来源（AI 出题 / 内置模板）
+  stackBB: 0,           // 单挑场景的有效筹码深度
   // seats: [{pos, isUser, stack, holeCards, folded, contributed, totalContrib, hasActed, lastAction, allIn}]
   //   contributed  = 本街已投入的筹码（每街归零，用于跟注/收口判断）
   //   totalContrib = 本手牌累计投入的筹码（跨街累加，用于边池分配和盈亏结算）
@@ -8514,6 +8560,8 @@ function abPickUserPos() {
 
 // RANGE_DB 里没有该位置时的回退别名
 const AB_POS_RANGE_ALIAS = { utg1: 'utg', mp1: 'mp', hj: 'mp', lj: 'mp' };
+// 单挑：座位 key 'sb' 就是按钮位，但 RANGE_DB 里单挑的键叫 'btn'，查表要显式映射
+const AB_RANGE_POS_ALIAS = { sb: 'btn' };
 
 /**
  * 取某位置在某牌局类型下的「可开池手牌」范围
@@ -8529,6 +8577,33 @@ function _abOpenRangeMap(gameType, pos) {
   if (!entry) return null;
   // BB 没有 RFI（已经投了盲注），用它的防守范围代替
   const str = (entry.open && entry.open.trim()) || (entry.vsOpen && entry.vsOpen.trim()) || '';
+  if (!str) return null;
+  const map = new Map();
+  for (const [hand, pct] of parseRangeString(str)) {
+    if (pct > 0) map.set(hand, pct);
+  }
+  return map.size ? map : null;
+}
+
+/**
+ * 取某位置在指定场景下的范围（显式指定场景字段，不走 fallback 猜测）
+ *   field: open / vsOpen / vs3bet / vs4bet / threebet / fourbet
+ *   · open   = 开池范围
+ *   · vsOpen = 面对开池时继续打的范围
+ *   · vs3bet = 面对 3-bet 时继续打的范围
+ *   · vs4bet = 面对 4-bet 时继续打的范围
+ *   · threebet / fourbet = 主动做 3-bet / 4-bet 的范围（只有单挑库有）
+ * @param {string} gameType 如 'hu-100bb'
+ * @param {string} pos 位置 key（单挑用 'sb'/'bb'，内部会映射 sb→btn）
+ * @param {string} field 范围字段名
+ * @returns {Map<string, number>|null} 手牌 key → 百分比(0-100)，取不到返回 null
+ */
+function _abRangeMapFor(gameType, pos, field) {
+  const db = RANGE_DB[gameType];
+  if (!db) return null;
+  const entry = db[AB_RANGE_POS_ALIAS[pos] || pos];
+  if (!entry) return null;
+  const str = (entry[field] || '').trim();
   if (!str) return null;
   const map = new Map();
   for (const [hand, pct] of parseRangeString(str)) {
@@ -8569,8 +8644,18 @@ function _abHandCombos(key) {
  * @returns {{cards:string[], hand:string}|null} 手牌与类型，取不到返回 null
  */
 function _abDealUserFromOpenRange(deck, gameType, pos) {
-  const map = _abOpenRangeMap(gameType, pos);
-  if (!map) return null;
+  return _abDealFromMap(deck, _abOpenRangeMap(gameType, pos));
+}
+
+/**
+ * 从范围 Map 里抽一手牌，并把这两张牌从牌堆里移除
+ * 抽样方式：按「开池频率 × 组合数」加权抽手牌型，再在该手牌型的可用组合里随机取一组
+ * @param {string[]} deck 牌堆（会被修改）
+ * @param {Map<string, number>|null} map 手牌 key → 百分比(0-100)
+ * @returns {{cards:string[], hand:string}|null} 手牌与类型，取不到返回 null
+ */
+function _abDealFromMap(deck, map) {
+  if (!map || !map.size) return null;
   // 按「开池频率 × 组合数」加权抽样
   const entries = [];
   let total = 0;
@@ -8596,10 +8681,23 @@ function _abDealUserFromOpenRange(deck, gameType, pos) {
 }
 
 /**
+ * 按指定位置 + 指定场景范围发一手牌（单挑模式用；field 见 _abRangeMapFor）
+ * @param {string[]} deck 牌堆（会被修改）
+ * @param {string} gameType 牌局类型，如 'hu-100bb'
+ * @param {string} pos 位置 key（'sb'/'bb'）
+ * @param {string} field 范围字段名
+ * @returns {{cards:string[], hand:string}|null}
+ */
+function _abDealFromRange(deck, gameType, pos, field) {
+  return _abDealFromMap(deck, _abRangeMapFor(gameType, pos, field));
+}
+
+/**
  * 起一手自动对战：重置状态 → 创建 seats → 发牌 → 下盲注 → 写日志 → 进入事件循环
  */
 function abStartHand() {
   abReset();
+  autoBattle.mode = 'multi';
   autoBattle.gameType = document.getElementById('abGameType').value;
   const positions = abPositionsFor(autoBattle.gameType);
   autoBattle.userPos = abPickUserPos();
@@ -8649,6 +8747,311 @@ function abStartHand() {
         (userDeal ? ` <span class="hand-tag">${userDeal.hand} · ${autoBattle.userPos.toUpperCase()} 开池范围</span>` : '') +
         `</span>`);
   abLog(`<span class="info">盲注: SB 0.5 / BB 1.0，底池 ${autoBattle.pot.toFixed(1)} BB</span>`);
+  abLog(`<span class="street">━━━ 翻牌前 ━━━</span>`);
+  abUpdateUI();
+  abRunNext();
+}
+
+/* ============================================================================
+   单挑场景模式（Heads-up spot practice）
+   ----------------------------------------------------------------------------
+   牌桌上只有「用户 + 1 个 AI 对手」两个座位，这一手不从零开始，而是从一个随机生成的
+   翻牌前 spot 进入，之后完整打到摊牌。单挑里 BTN 就是 SB，翻牌前 SB 先行动：
+     srp      — 未开池底池，用户在按钮位(SB)先行动
+     vsopen   — 面对开池：对手(SB/按钮位)加注后轮到用户(BB)
+     threebet — 3-bet 底池：用户(SB)开池 → 对手(BB)3-bet → 用户面对 3-bet
+     fourbet  — 4-bet 底池：对手(SB)开池 → 用户(BB)3-bet → 对手4-bet → 用户面对 4-bet
+   spot 由 LLM 出题（只出尺寸，底池/最小加注由引擎算），LLM 不可用或输出非法时回退本地模板。
+   ============================================================================ */
+const AB_HU_SPOTS = {
+  srp: {
+    label: 'SRP 未开池',
+    heroPos: 'sb', villainPos: 'bb',
+    heroField: 'open', villainField: 'vsOpen',
+    heroRangeLabel: 'BTN 开池范围', villainRangeLabel: 'BB 防守范围',
+    history: [],
+  },
+  vsopen: {
+    label: '面对开池',
+    heroPos: 'bb', villainPos: 'sb',
+    heroField: 'vsOpen', villainField: 'open',
+    heroRangeLabel: 'BB 面对开池范围', villainRangeLabel: 'BTN 开池范围',
+    history: [{ who: 'villain', act: 'raise', key: 'openTo' }],
+  },
+  threebet: {
+    label: '3-bet 底池',
+    heroPos: 'sb', villainPos: 'bb',
+    heroField: 'vs3bet', villainField: 'threebet',
+    heroRangeLabel: 'BTN 面对 3-bet 范围', villainRangeLabel: 'BB 3-bet 范围',
+    history: [
+      { who: 'hero', act: 'raise', key: 'openTo' },
+      { who: 'villain', act: 'raise', key: 'threebetTo' },
+    ],
+  },
+  fourbet: {
+    label: '4-bet 底池',
+    heroPos: 'bb', villainPos: 'sb',
+    heroField: 'vs4bet', villainField: 'fourbet',
+    heroRangeLabel: 'BB 面对 4-bet 范围', villainRangeLabel: 'BTN 4-bet 范围',
+    history: [
+      { who: 'villain', act: 'raise', key: 'openTo' },
+      { who: 'hero', act: 'raise', key: 'threebetTo' },
+      { who: 'villain', act: 'raise', key: 'fourbetTo' },
+    ],
+  },
+};
+// 可选的有效筹码深度（双方相同）
+const AB_HU_DEPTHS = [20, 25, 30, 40, 50, 75, 100, 150, 200];
+
+/**
+ * 把一组加注尺寸收口成「合法且用户始终还能加注」的一串
+ *   · 对手最后一次加注的尺寸不能超过有效筹码的一半，否则用户面对这个尺寸时
+ *     连最小加注都凑不出来，界面上只剩弃牌/跟注/全下，练习场景就废了
+ *   · 尺寸必须单调递增（开池 < 3-bet < 4-bet），且都不超过有效筹码
+ *   · 统一保留到 0.1BB，避免底池/最小加注出现 2.3104623… 这种脏数字
+ * @param {string} spot 场景 key
+ * @param {number} stackBB 有效筹码 BB
+ * @param {number} openTo 开池尺寸
+ * @param {number} threebetTo 3-bet 尺寸
+ * @param {number} fourbetTo 4-bet 尺寸
+ * @returns {{openTo:number, threebetTo:number, fourbetTo:number}}
+ */
+function _abFitHUSizes(spot, stackBB, openTo, threebetTo, fourbetTo) {
+  const cap = stackBB / 2;
+  if (spot === 'threebet') {
+    threebetTo = Math.min(threebetTo, cap);
+    openTo = Math.min(openTo, Math.max(1.8, threebetTo / 2.5));
+    fourbetTo = threebetTo * 2;
+  } else if (spot === 'fourbet') {
+    fourbetTo = Math.min(fourbetTo, cap);
+    threebetTo = Math.min(threebetTo, fourbetTo / 1.6);
+    openTo = Math.min(openTo, Math.max(1.8, threebetTo / 2.5));
+  } else {
+    // srp / vsopen：最后一次加注就是开池本身
+    openTo = Math.min(openTo, cap);
+    threebetTo = openTo * 3;
+    fourbetTo = threebetTo * 2;
+  }
+  const r = (v) => Math.round(Math.min(Math.max(v, 0.5), stackBB) * 10) / 10;
+  openTo = r(openTo);
+  threebetTo = r(Math.max(threebetTo, openTo + 0.5));
+  fourbetTo = r(Math.max(fourbetTo, threebetTo + 0.5));
+  return { openTo, threebetTo, fourbetTo };
+}
+
+/**
+ * 本地模板随机生成一个单挑场景（LLM 出题失败 / 没配 API Key 时的兜底）
+ * @param {string|null} pinnedSpot 锁定的场景 key（null = 随机）
+ * @param {number|null} pinnedDepth 锁定的有效筹码 BB（null = 随机）
+ * @returns {{spot:string, stackBB:number, openTo:number, threebetTo:number, fourbetTo:number}}
+ */
+function _abFallbackHUSpot(pinnedSpot, pinnedDepth) {
+  const keys = Object.keys(AB_HU_SPOTS);
+  const spot = (pinnedSpot && AB_HU_SPOTS[pinnedSpot])
+    ? pinnedSpot
+    : keys[Math.floor(Math.random() * keys.length)];
+  const stackBB = pinnedDepth || AB_HU_DEPTHS[Math.floor(Math.random() * AB_HU_DEPTHS.length)];
+  const openTo = 2 + Math.random();                       // 2.0 ~ 3.0
+  const threebetTo = openTo * (2.8 + Math.random() * 1.2); // openTo 的 2.8~4.0 倍
+  const fourbetTo = threebetTo * (1.8 + Math.random() * 0.7); // threebetTo 的 1.8~2.5 倍
+  const fit = _abFitHUSizes(spot, stackBB, openTo, threebetTo, fourbetTo);
+  return { spot, stackBB, ...fit };
+}
+
+/**
+ * 校验 / 夹紧 LLM 返回的单挑场景参数
+ *   · spot 非法或筹码不合范围 → 返回 null（调用方回退本地模板）
+ *   · 尺寸只是略偏 → 夹紧到合法区间（尺寸超过有效筹码 = 全下）
+ * @param {object} obj LLM 返回的 JSON 对象
+ * @returns {{spot:string, stackBB:number, openTo:number, threebetTo:number, fourbetTo:number}|null}
+ */
+function _abValidateHUSpot(obj) {
+  if (!obj || typeof obj !== 'object') return null;
+  const spot = String(obj.spot || '').trim();
+  if (!AB_HU_SPOTS[spot]) return null;
+  const stackBB = Math.round(Number(obj.stackBB));
+  if (!isFinite(stackBB) || stackBB < 15 || stackBB > 300) return null;
+  const num = (v, dflt) => { const n = Number(v); return (isFinite(n) && n > 0) ? n : dflt; };
+  let openTo = num(obj.openTo, 2.5);
+  let threebetTo = num(obj.threebetTo, openTo * 3.2);
+  let fourbetTo = num(obj.fourbetTo, threebetTo * 2.1);
+  openTo = Math.min(Math.max(openTo, 1.8), 3.5);
+  threebetTo = Math.min(Math.max(threebetTo, openTo * 2.2), openTo * 4.5);
+  fourbetTo = Math.min(Math.max(fourbetTo, threebetTo * 1.5), threebetTo * 3);
+  const fit = _abFitHUSizes(spot, stackBB, openTo, threebetTo, fourbetTo);
+  return { spot, stackBB, ...fit };
+}
+
+/**
+ * 让 LLM 出一个单挑翻牌前场景（只出类型/深度/尺寸，底池和最小加注由引擎算）
+ * 失败（没 Key / 请求报错 / 返回不是 JSON / 参数非法）一律返回 null，由调用方回退本地模板
+ * @param {string|null} pinnedSpot 锁定的场景 key
+ * @param {number|null} pinnedDepth 锁定的有效筹码 BB
+ * @returns {Promise<{spot:string, stackBB:number, openTo:number, threebetTo:number, fourbetTo:number}|null>}
+ */
+async function _abRequestHUSpot(pinnedSpot, pinnedDepth) {
+  const { apiKey } = getApiCreds();
+  if (!apiKey) return null;
+
+  const fixed = [];
+  if (pinnedSpot && AB_HU_SPOTS[pinnedSpot]) fixed.push(`场景固定为 ${pinnedSpot}（${AB_HU_SPOTS[pinnedSpot].label}）`);
+  if (pinnedDepth) fixed.push(`有效筹码固定为 ${pinnedDepth}BB`);
+
+  const prompt = `你是一名德州扑克 GTO 教练。我要给你一个「单挑(Heads-up)翻牌前练习场景」的参数，你只需要决定这个 spot 的类型、筹码深度和几个下注尺寸。
+
+只输出一个 JSON 对象，不要任何解释文字或代码块：
+{"spot":"srp|vsopen|threebet|fourbet","stackBB":100,"openTo":2.5,"threebetTo":8,"fourbetTo":20}
+
+四种场景的含义（单挑里 BTN 就是小盲 SB，翻牌前 SB 先行动，翻牌后 BB 先行动）：
+- srp      未开池底池：用户在按钮位(SB)先行动，底池只有盲注 1.5BB
+- vsopen   面对开池：对手在按钮位开池到 openTo，用户在大盲位面对这个开池
+- threebet 3-bet 底池：用户在按钮位开池到 openTo，对手在大盲位 3-bet 到 threebetTo，用户面对 3-bet
+- fourbet  4-bet 底池：对手在按钮位开池到 openTo，用户在大盲位 3-bet 到 threebetTo，对手再 4-bet 到 fourbetTo，用户面对 4-bet
+
+参数要求：
+- stackBB：有效筹码（双方相同），从 20 / 25 / 30 / 40 / 50 / 75 / 100 / 150 / 200 里挑一个
+- openTo：开池尺寸，2.0~3.0 BB
+- threebetTo：3-bet 尺寸，openTo 的 2.8~4.0 倍
+- fourbetTo：4-bet 尺寸，threebetTo 的 1.8~2.5 倍
+- 任何尺寸都不能超过 stackBB
+- 尺寸要符合该深度的常规打法：短码时 3-bet/4-bet 会更接近全下；深码时可以稍小一点
+- 多样性：每次给出的组合尽量和上次不同
+${fixed.length ? '- ' + fixed.join('\n- ') : ''}`;
+
+  const doRequest = (async () => {
+    const { text } = await llmRequest({
+      userPrompt: prompt,
+      system: '你是德州扑克 GTO 教练。只输出一个 JSON 对象，不要任何其他文字。',
+      maxTokens: 2000,
+      effort: LLM_EFFORT_SIMPLE,
+    });
+    const m = (text || '').match(/\{[\s\S]*?\}/);
+    if (!m) return null;
+    return _abValidateHUSpot(JSON.parse(m[0]));
+  })();
+
+  // 请求卡住时不要阻塞牌局：15 秒没回就回退本地模板
+  const timeout = new Promise(resolve => setTimeout(() => resolve(null), 15000));
+  try {
+    return await Promise.race([doRequest, timeout]);
+  } catch (err) {
+    console.warn('[abHUSpot] LLM 出题失败，回退本地模板: ' + (err && err.message));
+    return null;
+  }
+}
+
+/**
+ * 重放一条「已经发生」的翻牌前动作：只改筹码状态
+ * 和 abApplyAction 的区别：abApplyAction 会推进 actorIdx、设 hasActed、可能误设 allIn，
+ * 而前置历史是既成事实，必须由 setup 统一收口到「轮到用户决策」。
+ * @param {object} seat 座位
+ * @param {{action:string, amount:number}} action raise 的 amount = 本街总注额
+ */
+function _abReplayPreflop(seat, action) {
+  const amt = action.amount;
+  const pay = Math.min(Math.max(amt - seat.contributed, 0), seat.stack);
+  seat.stack -= pay;
+  seat.contributed += pay;
+  seat.totalContrib += pay;
+  autoBattle.pot += pay;
+  if (seat.stack <= 0) seat.allIn = true;
+  const raiseSize = amt - autoBattle.highBet;
+  if (raiseSize > 0) autoBattle.minRaise = raiseSize;
+  autoBattle.highBet = amt;
+  seat.hasActed = true;
+  seat.lastAction = { action: action.action, amount: amt };
+  autoBattle.actionHistory.push({ pos: seat.pos, action: action.action, amount: amt });
+}
+
+/**
+ * 单挑场景开局：出题 → 建 2 个座位 → 发牌 → 下盲注 → 重放前置翻牌动作 → 交给你决策
+ */
+async function abStartHUSpot() {
+  const spotSel = document.getElementById('abHuSpot').value;
+  const depthSel = document.getElementById('abHuDepth').value;
+  const pinnedSpot = (spotSel && spotSel !== 'random') ? spotSel : null;
+  const pinnedDepth = (depthSel && depthSel !== 'random') ? parseInt(depthSel, 10) : null;
+
+  // 两个都锁定时不必再问 AI（尺寸用模板即可）
+  let params = null;
+  if (!(pinnedSpot && pinnedDepth)) {
+    params = await _abRequestHUSpot(pinnedSpot, pinnedDepth);
+  }
+  const fromAI = !!params;
+  if (!params) params = _abFallbackHUSpot(pinnedSpot, pinnedDepth);
+
+  const spotDef = AB_HU_SPOTS[params.spot];
+  autoBattle.mode = 'hu';
+  autoBattle.spot = params.spot;
+  autoBattle.spotLabel = spotDef.label;
+  autoBattle.spotSource = fromAI ? 'AI 出题' : '内置模板';
+  autoBattle.stackBB = params.stackBB;
+  autoBattle.gameType = `hu-${params.stackBB}bb`;
+  autoBattle.userPos = spotDef.heroPos;
+
+  abReset();
+
+  // 两个座位：SB(按钮位) 和 BB
+  for (const p of AB_POSITIONS_HU) {
+    autoBattle.seats.push({
+      pos: p,
+      isUser: p === spotDef.heroPos,
+      stack: params.stackBB,
+      holeCards: [],
+      folded: false,
+      contributed: 0,
+      totalContrib: 0,
+      hasActed: false,
+      lastAction: null,
+      allIn: false,
+    });
+  }
+
+  // 发牌：双方都按该 spot 的 GTO 范围发；先对手后我（窄范围先占位，避免窄范围被抽空）
+  const rangeKey = params.stackBB <= 30 ? 'hu-25bb' : 'hu-100bb';
+  const deck = abShuffle(abBuildDeck());
+  const villainSeat = autoBattle.seats.find(s => s.pos === spotDef.villainPos);
+  const heroSeat = autoBattle.seats.find(s => s.pos === spotDef.heroPos);
+  const villainDeal = _abDealFromRange(deck, rangeKey, spotDef.villainPos, spotDef.villainField);
+  const heroDeal = _abDealFromRange(deck, rangeKey, spotDef.heroPos, spotDef.heroField);
+  villainSeat.holeCards = villainDeal ? villainDeal.cards : [deck.pop(), deck.pop()];
+  heroSeat.holeCards = heroDeal ? heroDeal.cards : [deck.pop(), deck.pop()];
+  autoBattle.deck = deck;
+
+  // 下盲注：SB 0.5 / BB 1（单挑里 SB 就是按钮位）
+  const sbSeat = autoBattle.seats.find(s => s.pos === 'sb');
+  const bbSeat = autoBattle.seats.find(s => s.pos === 'bb');
+  if (sbSeat) { sbSeat.stack -= 0.5; sbSeat.contributed = 0.5; sbSeat.totalContrib = 0.5; }
+  if (bbSeat) { bbSeat.stack -= 1; bbSeat.contributed = 1; bbSeat.totalContrib = 1; }
+  autoBattle.pot = 1.5;
+  autoBattle.highBet = 1;
+  autoBattle.minRaise = 1;
+
+  // 重放前置翻牌动作（每条模板都以「对手刚加完注、我还没行动」结束）
+  const sizes = { openTo: params.openTo, threebetTo: params.threebetTo, fourbetTo: params.fourbetTo };
+  for (const h of spotDef.history) {
+    const seat = h.who === 'hero' ? heroSeat : villainSeat;
+    _abReplayPreflop(seat, { action: h.act, amount: sizes[h.key] });
+  }
+
+  // 轮到用户
+  autoBattle.actorIdx = autoBattle.seats.indexOf(heroSeat);
+  autoBattle.active = true;
+
+  const posName = spotDef.heroPos === 'sb' ? 'BTN/SB' : 'BB';
+  const callAmt = autoBattle.highBet - heroSeat.contributed;
+  const effStack = Math.min(heroSeat.stack, villainSeat.stack);
+  abLog(`<span class="info">━━ 单挑场景 · ${params.stackBB}BB · ${spotDef.label} · ${autoBattle.spotSource} ━━</span>`);
+  abLog(`<span class="info">你（${posName}）: ${abCardLabel(heroSeat.holeCards[0])} ${abCardLabel(heroSeat.holeCards[1])}` +
+        (heroDeal ? ` <span class="hand-tag">${heroDeal.hand} · ${spotDef.heroRangeLabel}</span>` : '') +
+        `</span>`);
+  if (spotDef.history.length) {
+    abLog(`<span class="info">翻牌前: ${abFormatActionHistory()}</span>`);
+  } else {
+    abLog(`<span class="info">翻牌前: 只有盲注 0.5 / 1.0，底池 ${autoBattle.pot.toFixed(1)} BB</span>`);
+  }
+  abLog(`<span class="info">底池 ${autoBattle.pot.toFixed(1)} BB | 需跟注 ${callAmt.toFixed(1)} BB | ` +
+        `你的筹码 ${heroSeat.stack.toFixed(1)} BB | SPR ${(effStack / autoBattle.pot).toFixed(1)}</span>`);
   abLog(`<span class="street">━━━ 翻牌前 ━━━</span>`);
   abUpdateUI();
   abRunNext();
@@ -8722,7 +9125,7 @@ function abRenderScenarioInStage() {
     hand: abHoleCardsNotation(userCards),
     board: autoBattle.board.join(' '),
     stackBB: Math.round(autoBattle.seats.find(x => x.isUser)?.stack || 0),
-    villainAction: abFormatActionHistory(),
+    villainAction: abFormatActionHistory(true),
   };
   // Update each seat's action label with our live state
   // Patch: renderBattleTable reads villainAction, but we want live state.
@@ -8730,11 +9133,22 @@ function abRenderScenarioInStage() {
   // shows hero + community cards clearly.
   const stage = document.getElementById('battleStage');
   // Inject 2D table at top, board+hand in current cards section
-  const tableHtml = renderBattleTable(s);
+  // 传 overridePot：_computeBattlePot 从自由文本反推底池，多动作场景下会算错
+  const tableHtml = renderBattleTable(s, autoBattle.pot);
   const boardDisplay = abBoardChips();
   const handDisplay = abCardChipsHtml(autoBattle.seats.find(x => x.isUser)?.holeCards);
   const userStack = autoBattle.seats.find(x => x.isUser);
-  const gameLabel = ({'6max-100bb':'6人 100BB','6max-50bb':'6人 50BB','6max-25bb':'6人 25BB','9max-100bb':'9人 100BB'})[autoBattle.gameType] || autoBattle.gameType;
+  const isHU = autoBattle.gameType.startsWith('hu');
+  const gameLabel = isHU
+    ? `单挑 ${autoBattle.stackBB}BB`
+    : ({'6max-100bb':'6人 100BB','6max-50bb':'6人 50BB','6max-25bb':'6人 25BB','9max-100bb':'9人 100BB'})[autoBattle.gameType] || autoBattle.gameType;
+  // 单挑里 SB 就是按钮位，显示成 BTN/SB 更清楚
+  const posLabel = isHU
+    ? (autoBattle.userPos === 'sb' ? 'BTN/SB' : 'BB')
+    : (autoBattle.userPos ? autoBattle.userPos.toUpperCase() : '-');
+  const spotRow = isHU && autoBattle.spotLabel
+    ? `<div><span class="label">场景:</span><span class="value">${escapeHtml(autoBattle.spotLabel)} · ${escapeHtml(autoBattle.spotSource || '')}</span></div>`
+    : '';
   stage.className = 'battle-stage';
   stage.innerHTML = `
     ${tableHtml}
@@ -8742,7 +9156,8 @@ function abRenderScenarioInStage() {
       <div class="battle-card-title">当前场景</div>
       <div class="battle-card-body">
         <div><span class="label">游戏:</span><span class="value">${escapeHtml(gameLabel)}</span></div>
-        <div><span class="label">你的位置:</span><span class="value">${autoBattle.userPos ? autoBattle.userPos.toUpperCase() : '-'}</span></div>
+        ${spotRow}
+        <div><span class="label">你的位置:</span><span class="value">${posLabel}</span></div>
         <div><span class="label">手牌:</span>${handDisplay || '(无)'}</div>
         <div><span class="label">公共牌:</span>${boardDisplay}</div>
         <div><span class="label">筹码:</span><span class="value">${Math.round(userStack?.stack || 0)} BB</span></div>
@@ -8755,13 +9170,14 @@ function abRenderScenarioInStage() {
 
 /**
  * 把 autoBattle.actionHistory 格式化成 "你 加注 2.5BB, BTN 弃牌" 这样的自由文本
+ * @param {boolean} byPos 为 true 时用位置名代替「你」（2D 牌桌靠位置名匹配座位）
  * @returns {string}
  */
-function abFormatActionHistory() {
+function abFormatActionHistory(byPos) {
   if (!autoBattle.actionHistory.length) return '(无人行动)';
   return autoBattle.actionHistory.map(a => {
     const seat = autoBattle.seats.find(s => s.pos === a.pos);
-    const who = seat?.isUser ? '你' : a.pos.toUpperCase();
+    const who = (byPos || !seat?.isUser) ? a.pos.toUpperCase() : '你';
     return `${who} ${abActionText(a)}`;
   }).join('，');
 }
@@ -8828,12 +9244,26 @@ function abUpdateUI() {
     // Generate sizing options for raise/bet
     let sizingBtns = '';
     if (isPreflop) {
-      // 翻前：固定 BB 尺度（按常见 open/3-bet/4-bet 大小）
-      const minTotal = Math.max(autoBattle.highBet + autoBattle.minRaise, autoBattle.highBet * 2);
-      const presets = [2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0];
-      sizingBtns = presets
+      // 翻前：按当前最高注的倍数给尺度（未开池时 highBet=1，结果与旧的固定预设一致）
+      // 3-bet/4-bet 底池的 highBet 很大，用固定预设会被全部过滤光，所以必须按倍数生成
+      // 金额一律向上取整到 0.1BB：向下取整会让按钮金额掉到最小加注线以下（=非法加注）
+      const ceilBB = (x) => Math.ceil(x * 10 - 1e-9) / 10;
+      const minTotal = autoBattle.highBet + autoBattle.minRaise;
+      const mults = [2, 2.5, 3, 3.5, 4, 5, 6];
+      const cands = mults.map(m => autoBattle.highBet * m).concat([minTotal]);
+      const seen = new Set();
+      const sizes = cands
+        .map(ceilBB)
         .filter(bb => bb >= minTotal - 0.001 && bb <= maxTotal + 0.001)
-        .map(bb => `<button class="battle-action-btn raise" data-ab-action="raise" data-amount="${bb.toFixed(1)}">⚡ 加注 ${bb.toFixed(1)}BB</button>`)
+        .filter(bb => { if (seen.has(bb)) return false; seen.add(bb); return true; })
+        .sort((a, b) => a - b);
+      // 兜底：至少给一个最小合法加注，绝不能让用户无牌可打
+      if (!sizes.length) {
+        const min = ceilBB(minTotal);
+        if (min <= maxTotal + 0.001) sizes.push(min);
+      }
+      sizingBtns = sizes
+        .map(bb => `<button class="battle-action-btn raise" data-ab-action="raise" data-amount="${bb.toFixed(1)}">⚡ 加注到 ${bb.toFixed(1)}BB</button>`)
         .join('');
     } else {
       // 翻后：底池倍数（1/3、1/2、2/3、3/4、1x、1.25x、1.5x）
@@ -8946,7 +9376,7 @@ function abStreetClosed() {
   if (active.length < 2) return false;
   // All active have acted this street AND contributed == highBet (or all-in)
   const allActed = active.every(s => s.hasActed || s.allIn);
-  const allMatched = active.every(s => s.allIn || s.contributed === autoBattle.highBet);
+  const allMatched = active.every(s => s.allIn || Math.abs(s.contributed - autoBattle.highBet) < 0.001);
   return allActed && allMatched;
 }
 
@@ -9391,6 +9821,16 @@ function _abHeuristicDecision(seat, callAmt, minRaise) {
 let _abApiKeyPrompted = false;
 
 /**
+ * 位置显示名：单挑里 SB 就是按钮位，显示成 BTN/SB 更清楚
+ * @param {string} pos 位置 key
+ * @returns {string}
+ */
+function abPosDisplayName(pos) {
+  if (autoBattle.mode === 'hu' && pos === 'sb') return 'BTN/SB';
+  return String(pos || '').toUpperCase();
+}
+
+/**
  * 自动对战里向 LLM 询问某 AI 座位当前决策：
  * 把牌局信息（位置/底牌/公共牌/底池/行动史）拼成 prompt 发送，期望返回 JSON
  * 会尝试两次（详细 prompt → 简化 prompt），失败则回退到启发式决策
@@ -9438,7 +9878,7 @@ async function abAskAI(seat) {
 牌局中还有 ${activeCount} 人未弃牌 | 位置关系: ${inPosition ? '有位置（最后行动）' : '无位置（前面还有人行动）'}${callAmt > 0 ? `
 跟注需要的底池赔率: ${potOddsPct}%（牌力需要至少 ${potOddsPct}% 胜率才值得跟注）` : ''}` : '';
 
-  const basePrompt = `你是德州扑克 GTO AI，正在自动对战中。你扮演 ${seat.pos.toUpperCase()} 位置。
+  const basePrompt = `你是德州扑克 GTO AI，正在自动对战中。你扮演 ${abPosDisplayName(seat.pos)} 位置。${autoBattle.mode === 'hu' ? '\n【单挑底池】这桌只有你和对手 2 个人（单挑里 BTN 就是小盲 SB）。' : ''}
 
 【关键】你必须只输出一个 JSON 对象，不要任何其他文字、解释、Markdown 或代码块标记。
 
@@ -9452,7 +9892,7 @@ async function abAskAI(seat) {
 - allin：不用填 amount，系统会自动全下
 
 【你的牌局】
-位置: ${seat.pos.toUpperCase()}
+位置: ${abPosDisplayName(seat.pos)}
 底牌: ${handTxt}
 公共牌: ${boardTxt}
 底池: ${autoBattle.pot.toFixed(1)}BB | 需跟注: ${callAmt > 0 ? callAmt.toFixed(1)+'BB' : '0（可看牌）'}
@@ -9468,7 +9908,7 @@ ${validActions}
 直接输出 JSON：`;
 
   const fallbackPrompt = `回复格式: {"action":"<fold|call|check|raise|allin>","amount":<n>}
-你扮演 ${seat.pos.toUpperCase()}，底牌 ${handTxt}，公共牌 ${boardTxt}，底池 ${autoBattle.pot.toFixed(1)}BB，需跟注 ${callAmt.toFixed(1)}BB，筹码 ${seat.stack.toFixed(1)}BB。
+你扮演 ${abPosDisplayName(seat.pos)}，底牌 ${handTxt}，公共牌 ${boardTxt}，底池 ${autoBattle.pot.toFixed(1)}BB，需跟注 ${callAmt.toFixed(1)}BB，筹码 ${seat.stack.toFixed(1)}BB。
 ${postflopCtx}
 行动史: ${historyTxt || '(无)'}
 请只输出一个 JSON 对象:`;
@@ -9880,12 +10320,16 @@ function abEndHand(winnerPositions, reason) {
 /**
  * 启动自动对战 UI 状态：禁用开始按钮、启用停止按钮、清空日志、起一手
  */
-function abStartAutoBattle() {
+async function abStartAutoBattle() {
   document.getElementById('abStartBtn').disabled = true;
   document.getElementById('abAgainBtn').disabled = true;
   document.getElementById('abStopBtn').disabled = false;
   document.getElementById('abLog').innerHTML = '';
-  abStartHand();
+  if (document.getElementById('abMode').value === 'hu') {
+    await abStartHUSpot();
+  } else {
+    abStartHand();
+  }
 }
 
 /**
@@ -9922,6 +10366,30 @@ function abToggleAutoBattleUI(show) {
 }
 
 /**
+ * 按当前模式切换自动对战面板的控件可见性
+ *   单挑场景：显示「深度/场景」，隐藏「桌型/位置」（单挑的位置由场景决定）
+ *   多人对战：显示「桌型/位置」，隐藏「深度/场景」
+ */
+function abApplyModeUI() {
+  const isHU = document.getElementById('abMode').value === 'hu';
+  autoBattle.mode = isHU ? 'hu' : 'multi';
+  const show = (id, on) => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = on ? '' : 'none';
+  };
+  show('abGameTypeLabel', !isHU); show('abGameType', !isHU);
+  show('abUserPosLabel', !isHU); show('abUserPos', !isHU);
+  show('abHuDepthLabel', isHU); show('abHuDepth', isHU);
+  show('abHuSpotLabel', isHU); show('abHuSpot', isHU);
+  const hint = document.getElementById('abModeHint');
+  if (hint) {
+    hint.textContent = isHU
+      ? '单挑：你的位置由场景决定（SRP / 3-bet 你在 BTN/SB，面对开池 / 4-bet 你在 BB）。场景由 AI 出题，AI 不可用时回退到内置模板。'
+      : '提示: 每手结束后可点"再来一手"重置状态继续下一局。';
+  }
+}
+
+/**
  * 把字符串安全转义成 HTML：处理 &<>"' 五个字符，避免 XSS / DOM 注入
  * @param {*} s 任意值（null/undefined 视为空串）
  * @returns {string}
@@ -9948,6 +10416,8 @@ document.getElementById('autoBattleResetBtn').addEventListener('click', () => {
 document.getElementById('abStartBtn').addEventListener('click', abStartAutoBattle);
 document.getElementById('abAgainBtn').addEventListener('click', abStartAutoBattle);
 document.getElementById('abStopBtn').addEventListener('click', abStopAutoBattle);
+document.getElementById('abMode').addEventListener('change', abApplyModeUI);
+abApplyModeUI();
 
 /* ============================================================
    Tool: Equity vs Range (Monte Carlo)
