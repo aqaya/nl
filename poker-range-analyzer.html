@@ -86,7 +86,9 @@
   - [NOTE] 修改默认 API key 时请尊重原作者意图，留空让用户自填。
   - [NOTE] LLM 厂商差异（Base URL / thinking 参数 / output_config）都收敛在
           LLM_PROVIDERS 注册表里，新增厂商只需加一项并改 llmRequest 调用点。
-          MiniMax 的 thinking 只认 adaptive；百炼只认 enabled / disabled。
+          MiniMax 的 thinking 只认 adaptive（且 M3 省略 thinking 时思考是关的，
+          必须显式传）；百炼只认 enabled / disabled。
+          output_config.effort 只有 M3.1-Flash 用得上，别无脑发给所有模型。
   - [NOTE] 自动对战的 contributed 是「本街」投入额（每街归零，用于跟注/收口
           判断），totalContrib 是整手累计（边池分配和盈亏结算用它）。改跟注
           金额语义时两者要同步，否则会出现「底池凭空增减」或街道永不收口。
@@ -2013,7 +2015,7 @@
         <option value="bailian">阿里百炼 Bailian（Anthropic 兼容）</option>
       </select>
       <input id="apiKeyInput" type="password" placeholder="MiniMax API Key (sk-cp-...)" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px; margin-bottom:4px;" />
-      <input id="apiModelInput" list="apiModelList" value="MiniMax-M3.1-Flash" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px;" />
+      <input id="apiModelInput" list="apiModelList" value="MiniMax-M3" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px;" />
       <datalist id="apiModelList"></datalist>
       <input id="apiBaseInput" value="https://api.minimax.cn/anthropic/v1/messages" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px; margin-top:4px;" />
       <div id="apiProviderHint" style="font-size:10px; color:#888; margin-top:4px; line-height:1.5;"></div>
@@ -6434,12 +6436,12 @@ document.getElementById('nlInput').addEventListener('keypress', e => {
    安全：API Key 不在源码中硬编码（避免分享 HTML 时泄露），
    仅保存在用户浏览器 localStorage。 */
 // 旧默认模型：用户没手动改过 model 时自动迁移到新默认
-const LEGACY_MINIMAX_MODEL = 'MiniMax-M3';
+const LEGACY_MINIMAX_MODEL = 'MiniMax-M3.1-Flash';
 // 单次请求的默认 token 预算；思考型模型会先花掉推理预算再输出正文，
 // 预算太小会让正文为空 —— 表现为「被 max_tokens 截断」
-const LLM_MAX_TOKENS = 32000;
-// M3.1-Flash 的 thinking 强制开启、无法关闭，只能用 output_config.effort 调深度
-//（不传则默认 max，又慢又贵）：简单任务用 low，需要按规则推理的任务用 medium
+const LLM_MAX_TOKENS = 65536;
+// 思考深度档位（映射到 output_config.effort，仅部分模型/厂商支持）：
+// 简单任务用 low，需要按规则推理的任务用 medium
 const LLM_EFFORT_SIMPLE = 'low';
 const LLM_EFFORT_REASONING = 'medium';
 
@@ -6448,17 +6450,23 @@ const LLM_PROVIDERS = {
     label: 'MiniMax',
     // localStorage 键前缀 → poker_ai_apikey / poker_ai_model / poker_ai_base
     storagePrefix: 'poker_ai_',
-    defaultModel: 'MiniMax-M3.1-Flash',
+    defaultModel: 'MiniMax-M3',
     defaultBase: 'https://api.minimax.cn/anthropic/v1/messages',
     keyPlaceholder: 'MiniMax API Key (sk-cp-...)',
-    modelSuggestions: ['MiniMax-M3.1-Flash', 'MiniMax-M3'],
+    modelSuggestions: ['MiniMax-M3', 'MiniMax-M3.1-Flash'],
     // 单次请求的 max_tokens 上限（超出部分由 llmRequest 截断）
-    tokenCap: 64000,
-    // M3.1-Flash 只认 adaptive，且 output_config.effort 是唯一的深度旋钮
-    buildExtras: (effort) => ({
-      thinking: { type: 'adaptive' },
-      output_config: { effort }
-    }),
+    // 官方建议 131072：max_tokens 含 thinking token，思考开启后要留足空间
+    tokenCap: 131072,
+    // MiniMax 的 thinking 只认 adaptive：
+    //   M3        省略 thinking 时思考是「关」的，必须显式 adaptive 才开；
+    //   M3.1-Flash 思考恒开，传 disabled 反而 400。
+    // output_config.effort 是 M3.1-Flash 的深度旋钮；官方未明确 M3 是否支持，
+    // 所以 M3 不传（传了若被拒，llmRequest 会摘掉该字段重试，但每次都白跑一趟）。
+    buildExtras: (effort, model) => {
+      const extras = { thinking: { type: 'adaptive' } };
+      if (/M3\.1-Flash/i.test(model || '')) extras.output_config = { effort };
+      return extras;
+    },
     extraHeaders: { 'anthropic-dangerous-direct-browser-access': 'true' },
     hint: 'MiniMax 原生 Anthropic 兼容端点，Key 形如 <code>sk-cp-…</code>。'
   },
@@ -6564,7 +6572,7 @@ async function llmRequest(opts) {
     system: opts.system,
     messages: opts.messages || [{ role: 'user', content: opts.userPrompt }]
   };
-  Object.assign(body, p.buildExtras(opts.effort));
+  Object.assign(body, p.buildExtras(opts.effort, body.model));
 
   const headers = {
     'Content-Type': 'application/json',
