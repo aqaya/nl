@@ -47,7 +47,7 @@
   - 单文件 HTML（HTML + CSS + JavaScript，原生 ES6+）
   - 无外部依赖，无构建步骤
   - fetch + Anthropic Messages API（MiniMax / 阿里百炼 Bailian 兼容，可切换）
-  - 状态保存在内存（无 localStorage 持久化）
+  - 当前牌局保存在内存，AI 设置保存在浏览器 localStorage
 
 【本地运行】
   直接用浏览器打开此 HTML 即可。如需对接自有 LLM：
@@ -76,7 +76,6 @@
   - [TODO] 范围矩阵：增加 PDF/PNG 导出当前范围。
   - [TODO] 持久化：localStorage 保存用户的自定义预设。
   - [TODO] 单元测试：为 abEval5、parseRangeString 添加自动化测试。
-  - [TODO] 9-max 自动对战目前只支持 6-max 全功能，9-max 仅 6 个座位需补全。
   - [NOTE] 修改手牌评估算法时务必保留 cat × 1e10 + tiebreakers 的
           评分结构，否则会影响摊牌排序。
   - [NOTE] 新增混合百分比支持时，记得同步更新 normalizeAction /
@@ -95,11 +94,10 @@
   - [NOTE] 翻牌前后的行动顺序不同：翻牌前 UTG→…→BTN→SB→BB，翻牌后
           SB→BB→UTG→…→BTN（BTN 必须最后行动）。改位置时同步更新
           AB_POSTFLOP_ORDER_6MAX / _9MAX 和 abActionOrder。
-  - [NOTE] 单挑（HU）的行动顺序和多人相反：翻前 SB→BB，翻后 BB→SB
-          （单挑里 BTN 就是 SB，翻牌后 BTN 有位置最后行动）。改位置时同步更新
-          AB_POSITIONS_HU / AB_POSTFLOP_ORDER_HU 和 abActionOrder。
-          另外单挑座位 key 是 'sb'/'bb'，而 RANGE_DB 里单挑的键叫 'btn'，
-          查范围要走 AB_RANGE_POS_ALIAS 映射。
+  - [NOTE] 自动对战已经没有单挑（HU）模式了：现在是「预设场景」（6 人桌 +
+          AI 预设翻前动作线，翻牌后双方单挑）和「多人对战」两种。范围分析器
+          仍保留 RANGE_DB 的 hu-100bb / hu-25bb 条目和 buildSeatRing 的 hu 分支
+          （那是工具功能，不属于自动对战）。
   - [NOTE] AI 返回 check 但当前有注要跟时，必须转成 call，否则本街注额
           永远配不平、牌局会无限循环（abNormalizeAction 里处理）。
 
@@ -1947,11 +1945,48 @@
   color: #636e72;
   margin-top: 6px;
 }
+@media (max-width: 900px) {
+  .main { grid-template-columns: minmax(0, 1fr); }
+  .main > *, .tool-panel, .battle-card { min-width: 0; overflow-x: auto; }
+}
+@media (max-width: 600px) {
+  body { padding: 8px; }
+  .range-grid { width: min(100%, 428px); grid-template-columns: repeat(13, minmax(0, 1fr)); grid-template-rows: repeat(13, min(6.5vw, 32px)); }
+  .battle-stage, .calc-grid, .tool-2col { grid-template-columns: minmax(0, 1fr); }
+  #tool-knowledge > div:first-child { grid-template-columns: minmax(0, 1fr) !important; }
+  .battle-table-wrap { padding: 8px; }
+}
+.ab-toolbar, .ab-hand-strip, .ab-size-row { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.ab-toolbar { justify-content:space-between; margin-bottom:12px; }
+#abStage { display:block; }
+.ab-hand-strip { padding:8px 0; }
+.ab-hand-strip > span, .ab-history { color:#dfe6e9; }
+.ab-history { margin:12px 0; }
+.ab-history summary { cursor:pointer; padding:5px 0; }
+#abStatus { font-size:14px; font-weight:600; color:#ffeaa7; }
+#abActions .info { flex-basis:100%; }
+.ab-size-row select { padding:7px; border-radius:4px; }
+#abActions button:disabled { opacity:0.55; cursor:default; }
+#abStage .battle-seat.acting { outline:3px solid #ffeaa7; }
+#abStage .battle-seat.acting .seat-name::before { content:'行动 · '; color:#ffeaa7; }
+@media (max-width:600px) {
+  #abStage .battle-table { height:auto; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; }
+  #abStage .battle-table-felt, #abStage .battle-table-legend { display:none; }
+  #abStage .battle-table-center { grid-column:1/-1; grid-row:1; position:static; transform:none; padding:6px 0; }
+  #abStage .battle-table-board { justify-content:center; }
+  #abStage .battle-seat { position:static; transform:none; width:auto; min-width:0; }
+  #abStage .battle-table-wrap { margin-bottom:4px; }
+  #abActions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  #abActions .info, .ab-size-row { grid-column:1/-1; }
+  .ab-size-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .ab-size-row select { width:100%; }
+  #abActions button { min-width:0; min-height:44px; }
+}
 </style>
 </head>
 <body>
 
-<div class="header">表格 1</div>
+<div class="header">无限注德州扑克 · 范围分析与实战训练</div>
 
 <div class="main">
   <!-- LEFT: 13x13 range grid -->
@@ -2020,7 +2055,7 @@
         <option value="bailian">阿里百炼 Bailian（Anthropic 兼容）</option>
       </select>
       <input id="apiKeyInput" type="password" placeholder="MiniMax API Key (sk-cp-...)" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px; margin-bottom:4px;" />
-      <input id="apiModelInput" list="apiModelList" value="MiniMax-M3" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px;" />
+      <input id="apiModelInput" list="apiModelList" value="MiniMax-M3.1-Flash" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px;" />
       <datalist id="apiModelList"></datalist>
       <input id="apiBaseInput" value="https://api.minimax.cn/anthropic/v1/messages" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px; margin-top:4px;" />
       <div id="apiProviderHint" style="font-size:10px; color:#888; margin-top:4px; line-height:1.5;"></div>
@@ -2035,7 +2070,7 @@
         或在终端启动 Chrome：<code style="font-size:9px;">chrome --disable-web-security --user-data-dir=/tmp/cors</code>
       </div>
       <div style="font-size:10px; color:#888; margin-top:4px;">
-        系统提示词 + Key 仅保存在本机 localStorage（不会上传）。首次打开页面会自动弹窗设置 Key。
+        设置保存在本机浏览器；调用 AI 时会向配置的 API 地址发送 Key 和本次请求内容。
       </div>
     </div>
 
@@ -2111,16 +2146,16 @@
       <thead>
         <tr>
           <th class="col-pair" style="width:15%">手对子</th>
-          <th class="col-pair" style="width:8%" title="实际使用的组合数（理论 × 百分比 或 rangeOverrides）。**不扣除**公共牌阻塞。">使用组合数</th>
-          <th class="col-pair" style="width:7%" title="理论最大组合数 × open 频率（按 action 的百分比，如 raise:50 → 50%）。**不扣**阻塞、不应用 override。">总组合数</th>
+          <th class="col-pair" style="width:8%" title="实际使用数不超过已扣阻塞的总组合数；勾选后才计入使用统计。">使用组合数</th>
+          <th class="col-pair" style="width:7%" title="理论数 × 动作频率，再减公共牌阻塞数，最低为 0；不受自定义使用数影响。">总组合数</th>
           <th class="col-pair" style="width:7%" title="勾选表示该手牌正在使用中（计入右侧统计）。未勾选 = 不使用。">使用</th>
           <th class="col-suited" style="width:15%">同花</th>
-          <th class="col-suited" style="width:8%" title="实际使用的组合数（理论 × 百分比 或 rangeOverrides）。**不扣除**公共牌阻塞。">使用组合数</th>
-          <th class="col-suited" style="width:7%" title="理论最大组合数 × open 频率（按 action 的百分比，如 raise:50 → 50%）。**不扣**阻塞、不应用 override。">总组合数</th>
+          <th class="col-suited" style="width:8%" title="实际使用数不超过已扣阻塞的总组合数；勾选后才计入使用统计。">使用组合数</th>
+          <th class="col-suited" style="width:7%" title="理论数 × 动作频率，再减公共牌阻塞数，最低为 0；不受自定义使用数影响。">总组合数</th>
           <th class="col-suited" style="width:7%" title="勾选表示该手牌正在使用中（计入右侧统计）。未勾选 = 不使用。">使用</th>
           <th class="col-off" style="width:15%">非同花</th>
-          <th class="col-off" style="width:8%" title="实际使用的组合数（理论 × 百分比 或 rangeOverrides）。**不扣除**公共牌阻塞。">使用组合数</th>
-          <th class="col-off" style="width:7%" title="理论最大组合数 × open 频率（按 action 的百分比，如 raise:50 → 50%）。**不扣**阻塞、不应用 override。">总组合数</th>
+          <th class="col-off" style="width:8%" title="实际使用数不超过已扣阻塞的总组合数；勾选后才计入使用统计。">使用组合数</th>
+          <th class="col-off" style="width:7%" title="理论数 × 动作频率，再减公共牌阻塞数，最低为 0；不受自定义使用数影响。">总组合数</th>
           <th class="col-off" style="width:7%" title="勾选表示该手牌正在使用中（计入右侧统计）。未勾选 = 不使用。">使用</th>
         </tr>
       </thead>
@@ -2166,7 +2201,7 @@
 
       <div class="blocker-bar">
         <div style="font-size:11px; color:#636e72; line-height:1.3;">
-          <strong>阻塞扣除：</strong>根据当前公共牌，从中间表格的组合数中扣除被阻塞的组合
+          <strong>阻塞例：</strong>AKs 有 4 种花色；牌面 A♠ 7♦ 2♣ 排除 A♠K♠，剩 3 种。本表若设 50%，总数按 4 × 50% − 1 = 1 计算。按钮会重写使用数覆盖值。
         </div>
         <div style="display:flex; gap:4px; margin-top:6px;">
           <button id="applyBlockersBtn" class="blocker-btn">✂ 扣除阻塞组合</button>
@@ -2180,12 +2215,12 @@
       <div class="stats-section-title">翻牌上继续游戏组合数</div>
       <table class="stats-table">
         <tr><th title="当前范围内的组合数（扣除了被公共牌阻塞的组合）。例如 AKo 在 0 公共牌时有 12 个组合，被 A 或 K 阻塞后会减少。">组织后的组合数!</th><td id="statOrganized">0</td></tr>
-        <tr><th title="被公共牌阻塞或冲突而无法再发的组合数。= 1326（理论总数） - 组织后的组合数。">被阻塞/冲突的组合数!</th><td><strong id="statNeeded">1326</strong></td></tr>
-        <tr><th title="在所选范围里，能成牌（对子/两对/三条/顺/同花/葫芦/金刚）+ 能听牌（顺听/同花听/两头顺等）的组合占比。= 赢牌或继续游戏的概率。">成牌+听牌 %!</th><td><span id="statWinRate" class="v-0">0%</span></td></tr>
+        <tr><th title="1326 减去上行计数。也包含未纳入统计的组合，不全是公共牌造成的阻塞。">未计入的组合数</th><td><strong id="statNeeded">1326</strong></td></tr>
+        <tr><th title="按所选范围中各组合的行动频率加权，能成牌（对子/两对/三条/顺/同花/葫芦/金刚）+ 能听牌（顺听/同花听/两头顺等）的组合占比。只描述牌面命中，不等于摊牌胜率或必须继续的频率。">成牌+听牌 %!</th><td><span id="statWinRate" class="v-0">0%</span></td></tr>
         <tr><th title="完全错过翻牌（既不成牌也不听牌）的组合占比。这些牌通常会弃牌。">完全错过翻牌 %!</th><td><span id="statFoldRate">100%</span></td></tr>
         <tr><th title="击中翻牌的概率（同 成牌+听牌 %，便于和下方明细对照）。">击中翻牌 %!</th><td><span id="statHitRate">-</span></td></tr>
-        <tr><th title="在击中翻牌里，已经形成可战牌型（对子以上，不含纯听牌）的占比。">成牌概率 %!</th><td><span id="statMadeHand">-</span></td></tr>
-        <tr><th title="在击中翻牌里，尚未成牌但有补牌的占比（含顺听/同花听/组合听牌）。">听牌概率 %!</th><td><span id="statDrawHand">-</span></td></tr>
+        <tr><th title="分母为未被阻塞的范围组合；至少一对（含公共牌成对）即计为成牌，不等于值得下注。">成牌概率 %!</th><td><span id="statMadeHand">-</span></td></tr>
+        <tr><th title="分母为未被阻塞的范围组合；只统计尚未成对但有直接顺听或花听的组合。河牌没有听牌。">听牌概率 %!</th><td><span id="statDrawHand">-</span></td></tr>
       </table>
     </div>
 
@@ -2208,12 +2243,12 @@
       <div class="section-header alt">手牌抗性分析</div>
       <table class="stats-table">
         <tr><th title="手牌 + 翻牌 3 张里，至少有一张与公共牌最大牌点数相同，且成对（含顺子/同花里的对子部分）。">击中顶对 %!</th><td id="statTopPair">-</td></tr>
-        <tr><th title="翻牌 3 张里有 2 张与口袋对子点数相同（俗称『暗三』/『三条』，极强牌）。">击中暗三 %!</th><td id="statSet">-</td></tr>
-        <tr><th title="手牌 2 张分别与翻牌 2 张组成 2 个不同对子（第二强牌型）。">击中两对 %!</th><td id="statTwoPair">-</td></tr>
+        <tr><th title="口袋对子加上一张同点数公共牌构成暗三。">击中暗三 %!</th><td id="statSet">-</td></tr>
+        <tr><th title="底牌与公共牌合计至少有两个不同点数各成一对，且没有三条或四条。">击中两对 %!</th><td id="statTwoPair">-</td></tr>
         <tr><th title="手牌 2 张 + 翻牌 3 张凑成连续 5 张牌（如 4-5-6-7-8）。">击中顺子 %!</th><td id="statStraight">-</td></tr>
-        <tr><th title="手牌 2 张 + 翻牌 3 张中有 3+ 张同花色（差 1 张同花补牌即成同花）。">击中同花 %!</th><td id="statFlush">-</td></tr>
+        <tr><th title="底牌与公共牌合计至少五张同花色；四张同花色不是成花。">击中同花 %!</th><td id="statFlush">-</td></tr>
         <tr><th title="手牌 2 张 + 翻牌 3 张凑成『三条 + 一对』（极稀有强牌）。">击中葫芦 %!</th><td id="statFullHouse">-</td></tr>
-        <tr><th title="手牌 2 张 + 翻牌 3 张凑成 4 张同点（金刚/四条，最强成牌）。">击中金刚 %!</th><td id="statQuads">-</td></tr>
+        <tr><th title="底牌与公共牌合计有四张同点数的牌；四条小于同花顺。">击中金刚 %!</th><td id="statQuads">-</td></tr>
       </table>
     </div>
   </div>
@@ -2290,21 +2325,17 @@
           <label>跟注额:</label>
           <input type="number" id="poCall" value="20" min="0" />
         </div>
-        <div class="calc-input-row">
-          <label>对手数量:</label>
-          <input type="number" id="poOpp" value="1" min="1" max="9" />
-        </div>
         <div class="calc-result" id="poResult">
           <div class="result-label">跟注所需胜率</div>
           <div class="result-value">-</div>
         </div>
         <div class="calc-formula">
-          公式: 跟注额 / (底池 + 跟注额) = 所需胜率
+          底池填<strong>已含对手下注</strong>的金额。例：原池 20，对手下 10，填 30、跟 10；门槛 = 10 / (30 + 10) = 25%。假设无抽水、可实现全部权益；多人底池的价格不变，但要比较对所有对手的权益。
         </div>
       </div>
 
       <div class="calc-card">
-        <h4>📐 隐含赔率 / 反向计算</h4>
+        <h4>📐 直接赔率反推（不计未来下注）</h4>
         <div class="calc-input-row">
           <label>底池大小:</label>
           <input type="number" id="ipPot" value="100" />
@@ -2318,7 +2349,7 @@
           <div class="result-value">-</div>
         </div>
         <div class="calc-formula">
-          公式: 底池 × (胜率 / (1 - 胜率))
+          最多可跟 = 当前池 × 权益 / (1 − 权益)。当前池 30、权益 25%，上限为 10；不含命中后可能多赢的筹码。
         </div>
 
         <h4 style="margin-top:18px;">🎯 M 系数 (M Zone)</h4>
@@ -2327,7 +2358,7 @@
           <input type="number" id="mStack" value="500" />
         </div>
         <div class="calc-input-row">
-          <label>大小盲注:</label>
+          <label>每圈盲注及前注合计:</label>
           <input type="number" id="mBlind" value="50" />
         </div>
         <div class="calc-result" id="mResult">
@@ -2335,7 +2366,7 @@
           <div class="result-value">-</div>
         </div>
         <div class="calc-formula">
-          M = 筹码 / (SB + BB + 所有盲注×玩家数)
+          M = 剩余筹码 / 自己一圈必付的筹码。盲注 10/20、无前注时，600 / 30 = 20。M 衡量压力，不决定某一手是否全下。
         </div>
       </div>
     </div>
@@ -2383,7 +2414,7 @@
           </div>
         </div>
         <div class="calc-formula">
-          经验法则: Outs × 2 ≈ 单街成牌率%；Outs × 4 ≈ 双街成牌率%
+          翻牌已知 5 张牌。以固定 9 张同花补牌为例：转牌中花 9/47 ≈ 19.1%；看到河牌至少中一次为 1 − (38/47)×(37/46) ≈ 35.0%。已到转牌还剩一张时是 9/46。×2、×4 仅为心算；命中不等于赢，不能用两街概率给只看一张牌的跟注定价。
         </div>
       </div>
     </div>
@@ -2433,59 +2464,49 @@
   <!-- Tool: Betting -->
   <div class="tool-panel" id="tool-betting">
     <div style="font-size:12px; color:#636e72; margin-bottom:10px;">
-      不同场景的标准下注尺寸参考。记住：<strong>下注尺寸 = 表达你手牌强度</strong>
+      下注尺度按下注前底池计：底池 12 BB，1/3 池就是下 4 BB。先问哪些更差的牌会跟、哪些更好的牌会弃，再考虑位置和剩余筹码。
     </div>
     <div class="bet-scenarios">
       <div class="bet-scenario">
         <div class="bs-title">翻牌前 - 公开加注 (Open)</div>
         <div class="bs-detail">
-          标准: <strong>2.2-2.5x</strong>（现场），<strong>2-2.2x</strong>（线上）<br>
-          加注后被跟：<strong>+1BB</strong>（即再加 1 个大盲）<br>
-          3-bet: <strong>3x</strong> 原始加注<br>
-          4-bet: <strong>2.2-2.5x</strong> 3-bet
+          无人入池时，可从<strong>加到 2–2.5 BB</strong>开始比较。<br>
+          已有人平跟时是隔离加注，不再是 open；身后人多或无位置时，可考虑加大。
         </div>
       </div>
       <div class="bet-scenario">
         <div class="bs-title">翻牌圈 C-bet (持续下注)</div>
         <div class="bs-detail">
-          干燥牌面: <strong>33% pot</strong>（小注）<br>
-          一般牌面: <strong>50-66% pot</strong><br>
-          湿润牌面: <strong>75-100% pot</strong><br>
-          极湿牌面: <strong>125%+ pot</strong>（保护）
+          高张干燥面有利于开池范围时可用 <strong>1/3 池</strong>。<br>
+          低张连接面更贴近盲位跟注范围，可多过牌；湿润本身不是超池下注的理由。
         </div>
       </div>
       <div class="bet-scenario">
         <div class="bs-title">转牌圈 - 价值下注</div>
         <div class="bs-detail">
-          强价值: <strong>66-80% pot</strong><br>
-          薄价值: <strong>33-50% pot</strong><br>
-          阻挡注: <strong>25-33% pot</strong>（阻止对手实现 equity）<br>
-          河流前过牌后，转牌 <strong>100% pot</strong> 价值最大化
+          <strong>先看转牌帮了谁。</strong>空白牌上，若较弱成牌或听牌仍会跟，可继续下注。<br>
+          补齐同花时，中等一对在位置上可随后过牌，不必机械下第二注。
         </div>
       </div>
       <div class="bet-scenario">
         <div class="bs-title">河牌圈 - 价值 vs 诈唬</div>
         <div class="bs-detail">
-          强价值: <strong>75-100% pot</strong><br>
-          中等价值: <strong>50-66% pot</strong><br>
-          薄价值: <strong>33% pot</strong><br>
-          诈唬: <strong>66-100% pot</strong>（越大越诈唬越多）
+          薄价值要有更差的牌付钱；强价值与诈唬可用相同尺度。<br>
+          纯诈唬下半池，需对手弃牌超过 <strong>1/3</strong> 才盈利；下满池则需超过一半（被跟必输）。
         </div>
       </div>
       <div class="bet-scenario">
         <div class="bs-title">ALL-IN 决策</div>
         <div class="bs-detail">
-          短码 (<15BB): <strong>直接全下</strong>，避免被边缘化<br>
-          中码 (15-40BB): <strong>2-3x 后全下</strong> 或直接全下<br>
-          深码 (>40BB): <strong>避免全下</strong>，用 70-100% pot 价值
+          先算<strong>有效剩余筹码</strong>，再问哪些牌会跟。<br>
+          单挑河牌池 20 BB、有效剩 10 BB，全下只是半池；同样底池剩 60 BB，全下则是三倍池。
         </div>
       </div>
       <div class="bet-scenario">
         <div class="bs-title">反主动下注 (Donk Bet)</div>
         <div class="bs-detail">
-          一般是 <strong>弱信号</strong>，避免在大多场景使用<br>
-          例外场景: 干燥牌面被跟注后领打 <strong>25-33% pot</strong><br>
-          湿润牌面: <strong>禁止</strong>（应让对手诈唬）
+          前一街的跟注者在下一街<strong>率先下注</strong>，不等于示弱。<br>
+          例如 BB 跟 BTN 的持续下注后，转牌配对了低张；若 BB 有更多三条，可考虑领打，也可过牌诱导。
         </div>
       </div>
     </div>
@@ -2494,7 +2515,7 @@
   <!-- Tool: Knowledge -->
   <div class="tool-panel" id="tool-knowledge">
     <div style="font-size:12px; color:#636e72; margin-bottom:10px;">
-      德州扑克基础概念速查
+      建议顺序：先认牌型和位置，再用「范围编辑」数双方组合；到翻牌先数不重复的 Outs，再用「底池赔率」查价格。最后用 SPR 规划剩余街，用 EV 和练习检验判断。
     </div>
     <div style="display:grid; grid-template-columns: 1fr 1fr; gap:14px;">
       <div>
@@ -2522,7 +2543,7 @@
             <li><strong>非同花手牌</strong>（如 AKo）：12 种组合</li>
             <li><strong>总组合数</strong>：1326 = C(52,2)</li>
           </ul>
-          <div class="formula">理论 Equity = 你的组合数 / 1326</div>
+          <div class="formula">翻前 AA 占 6 / 1326 ≈ 0.45%。这是发到 AA 的概率，不是 AA 的胜率。</div>
         </div>
 
         <div class="knowledge-card">
@@ -2532,61 +2553,48 @@
             <li><strong>UTG+1 / MP</strong> - 紧到中等</li>
             <li><strong>MP / LJ</strong> - 中间位置</li>
             <li><strong>HJ (Hijack)</strong> - 后位偏紧</li>
-            <li><strong>CO (Cutoff)</strong> - 倒数第二</li>
-            <li><strong>BTN (按钮)</strong> - 最有利，所有位置最宽</li>
-            <li><strong>SB / BB</strong> - 翻牌后第一个/最后一个行动</li>
+            <li><strong>CO / BTN</strong> - 翻前轮到时，身后还有盲位；BTN 翻后最后行动。</li>
+            <li><strong>SB / BB</strong> - 多人桌翻后从按钮左边首位仍在局者开始；两人桌 BTN 兼 SB，翻前先动、翻后后动。</li>
           </ul>
         </div>
 
         <div class="knowledge-card">
           <h4>🧮 SPR (Stack-to-Pot Ratio)</h4>
           <ul>
-            <li><strong>SPR = 有效筹码 / 底池</strong></li>
-            <li><strong>SPR 低 (&lt;3)</strong>: 承诺牌面，成牌大</li>
-            <li><strong>SPR 中 (3-7)</strong>: 弹性，可控</li>
-            <li><strong>SPR 高 (&gt;10)</strong>: 灵活，听牌有价值</li>
+            <li><strong>SPR = 双方较短的剩余筹码 / 当前底池</strong></li>
+            <li>单挑底池 10 BB，有效剩余 30 BB，SPR = 3。下注 5 BB 被跟，转牌 SPR = 25 / 20 = 1.25。</li>
+            <li>SPR 低意味着后续下注空间小，不代表一对就该打光。</li>
           </ul>
         </div>
       </div>
 
       <div>
         <div class="knowledge-card">
-          <h4>📈 翻牌击中概率（vs 翻牌）</h4>
+          <h4>翻牌：先看谁有位置、谁容易击中</h4>
           <ul>
-            <li>口袋对子击中暗三: <strong>~11.8%</strong></li>
-            <li>任意手牌击中一对: <strong>~29%</strong></li>
-            <li>两张高牌击中顶对: <strong>~13%</strong></li>
-            <li>同花牌击中同花: <strong>~0.8%</strong>（翻牌即成同花）</li>
-            <li>连牌击中两头顺: <strong>~9.6%</strong>（open-ended）</li>
-            <li>完全空气（miss）: <strong>~67%</strong></li>
+            <li><strong>干燥面小注：</strong>BTN 开池，BB 跟。A♠ 7♦ 2♣，BB 过牌，BTN 持 A♦J♣ 可下 1/3 池，让较弱 Ax、7x 付钱。若是三人池，别把单挑的小注频率照搬。</li>
+            <li><strong>湿润面强听牌：</strong>同样位置，BTN 持 9♥8♥，翻牌 7♥ 6♥ K♣。5 或 T 成顺，红桃成花：8 + 9 − 2 = 15 张不同补牌。可半池半诈唬；对手很少弃牌时，也可随后过牌。非坚果花成了仍可能输。</li>
           </ul>
         </div>
 
         <div class="knowledge-card">
-          <h4>⚠️ 常见错误</h4>
+          <h4>转牌：中等成牌要向谁收钱？</h4>
           <ul>
-            <li>❌ 翻牌前跟注太多（特别是对 3-bet）</li>
-            <li>❌ C-bet 频率太高，应在不利位置降频</li>
-            <li>❌ 在弱牌面用大注诈唬（应小注诈唬）</li>
-            <li>❌ 河牌薄价值下注过大（应 ~33% pot）</li>
-            <li>❌ 跟注过紧：放弃太多听牌</li>
-            <li>❌ 没考虑位置就玩相同范围</li>
+            <li>BTN 持 K♣J♦，在 K♠ 8♥ 4♥ 小注被 BB 跟；转牌 9♥，BB 再过牌。你有顶对却没有红桃，随后过牌可控池，避免被过牌加注。</li>
+            <li>若转牌是 2♣，较弱 Kx 和红桃听牌仍会跟，半池价值注就更有理由。</li>
           </ul>
         </div>
 
         <div class="knowledge-card">
-          <h4>💡 5 条黄金法则</h4>
+          <h4>河牌：跟注价格与抓诈</h4>
           <ul>
-            <li><strong>1.</strong> 起手牌选择是利润的 80%</li>
-            <li><strong>2.</strong> 位置就是力量，BTN 玩 2 倍 UTG 的范围</li>
-            <li><strong>3.</strong> 下注代表强牌，加注代表超强牌</li>
-            <li><strong>4.</strong> 永远考虑对手的范围，不只是自己的牌</li>
-            <li><strong>5.</strong> 短期波动无法避免，长期 EV 是唯一指标</li>
+            <li>沿用 K♣J♦，转牌 2♣ 双方过牌，河牌 3♠。BB 向 20 BB 底池下 10。若你只赢诈唬，需诈唬占下注范围至少 10 / 40 = 25% 才能跟（无抽水）。</li>
+            <li>没有红桃，不挡对手未中的红桃听牌；但若他很少拿它们诈唬，可弃牌。若改下满池，门槛升到 1/3。</li>
           </ul>
         </div>
 
         <div class="knowledge-card">
-          <h4>🎲 5 张公共牌分布 (1326 总组合)</h4>
+          <h4>🎲 未发牌时的底牌分布（1326 种）</h4>
           <div class="stat-grid" style="grid-template-columns: repeat(2, 1fr);">
             <div class="stat-tile">
               <div class="stat-num">78</div>
@@ -2679,7 +2687,7 @@
   <!-- Tool: EV Decision -->
   <div class="tool-panel" id="tool-ev">
     <div style="font-size:12px; color:#636e72; margin-bottom:10px;">
-      EV 决策助手：给定底池/跟注/胜率/弃牌感，计算跟注 EV 与诈唬 EV，给出 +EV / -EV 判断。
+      两个独立情境，均忽略抽水、无后续下注。跟注：P 已含对手下注，P=30、跟 10、权益 25%，EV = 0.25 × 40 − 10 = 0。主动下注：P 是出手前的池，权益指被跟时的权益；若纯诈唬向 20 下 10，对手弃牌 40%，EV = 0.4 × 20 − 0.6 × 10 = +2 BB。
     </div>
     <div class="calc-grid">
       <div class="calc-card">
@@ -2810,6 +2818,8 @@
       </div>
       <div class="calc-card">
         <h4>🎯 重叠统计</h4>
+        <div class="calc-formula">范围及重叠百分比均以全部 1326 个底牌组合为分母。组合数按频率折算，重叠取双方较低频率。</div>
+        <div id="rvNotice" role="status"></div>
         <div id="rvStats">
           <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:8px;">
             <div class="calc-result" style="border-left-color:#74b9ff;"><div class="result-label">A 范围 %</div><div class="result-value" id="rvHeroPct" style="font-size:14px;">—</div></div>
@@ -2904,7 +2914,7 @@
   <!-- Tool: SPR Strategy Assistant -->
   <div class="tool-panel" id="tool-spr">
     <div style="font-size:12px; color:#636e72; margin-bottom:10px;">
-      Stack-to-Pot Ratio 是后段决策的关键参数。输入有效筹码和底池，得到 SPR + 推荐策略（commit 模式 vs small ball）。
+      输入单挑时双方较短的剩余筹码和当前底池。例如 30 BB / 10 BB = 3。下方尺寸只作规划示例；未输入手牌、位置或对手范围，不能由 SPR 单独推断下注或全下。
     </div>
     <div class="calc-grid">
       <div class="calc-card">
@@ -2942,7 +2952,7 @@
             <div class="result-value" id="sprStrategy" style="font-size:13px; text-align:left; line-height:1.6;">—</div>
           </div>
           <div class="calc-result" style="margin-top:8px;">
-            <div class="result-label">推荐 c-bet 尺寸</div>
+            <div class="result-label">规划用尺寸示例</div>
             <div class="result-value" id="sprSizing" style="font-size:14px;">—</div>
           </div>
           <div class="calc-formula" id="sprFormula">SPR = 有效筹码 ÷ 底池</div>
@@ -2954,8 +2964,8 @@
   <!-- Tool: Multi-street EV Tree -->
   <div class="tool-panel" id="tool-mev">
     <div style="font-size:12px; color:#636e72; margin-bottom:10px;">
-      多街决策 EV：输入每一街的尺寸和胜率估计，得到累计 EV 和每街贡献。
-      <br>胜率随街动态变化（每多一张牌会变），手动估计即可。
+      单挑固定路线，不是决策树：起始池为 0，不计盲注和抽水。尺寸填双方本街各新增的 BB（加注不是加到多少）；假设下注都被跟，过牌不投入，弃牌即结束。<br>
+      每街用当前权益重估整池净值，表中贡献是净值变化。例如两街各投 5 BB，最后权益 60%，路线净值 = 20 × 60% − 10 = +2 BB，不是两次赢取旧底池。
     </div>
     <div class="calc-card">
       <h4>📥 多街动作序列</h4>
@@ -2982,8 +2992,7 @@
   <!-- Tool: Hand History Replayer -->
   <div class="tool-panel" id="tool-replayer">
     <div style="font-size:12px; color:#636e72; margin-bottom:10px;">
-      实战场景分析器：输入当前牌局状态（底池、筹码、公共牌），选择你的底牌和对手范围，自动计算每个候选动作的 EV 并推荐最佳。
-      <br>相比单街 EV 决策，这里直接集成胜率 + 多动作对比。
+      复盘时先停在行动前：写下位置、对手范围和可能的尺度，再查看估算。排名只在给定范围和弃牌率假设下成立；不模拟对手针对不同尺寸改变跟注范围，也不是求解器推荐。
     </div>
     <div class="calc-grid">
       <div class="calc-card">
@@ -3085,9 +3094,10 @@
 
 <!-- ===== Poker Battle Practice (MiniMax 出题) ===== -->
 <div class="battle-section">
-  <div class="battle-title">⚔️ 对战练习 · MiniMax 出题</div>
-  <div class="battle-subtitle">AI 给出场景，你做决策，系统对比 GTO 给反馈。点击"开始新场景"获取题目。</div>
+  <div class="battle-title">⚔️ 对战练习 · AI 场景</div>
+  <div class="battle-subtitle">开始新场景可练习模型出的决策题；选择 AI 对战可打完整牌局。模型建议不是求解器答案，未配置 Key 也能用本地策略对战。</div>
 
+  <div id="abPracticePanel">
   <div id="battleStage" class="battle-pending">
     👆 点击下方"开始新场景"让 MiniMax 生成第一道题
   </div>
@@ -3097,23 +3107,26 @@
     <button id="battleNextBtn" class="battle-btn ghost" disabled>下一题 →</button>
     <button id="battleShowBtn" class="battle-btn ghost" disabled>💡 显示提示</button>
     <button id="autoBattleBtn" class="battle-btn">🤖 AI 对战</button>
-    <button id="autoBattleResetBtn" class="battle-btn ghost" disabled>↻ 重置对战</button>
     <button id="battleResetBtn" class="battle-btn ghost">↻ 重置计分</button>
     <span class="battle-score">
-      正确 <span class="num" id="battleCorrect">0</span> /
+      首选或备选 <span class="num" id="battleCorrect">0</span> /
       总题 <span class="num" id="battleTotal">0</span>
-      · 胜率 <span class="num" id="battleRate">-</span>
+      · 命中率 <span class="num" id="battleRate">-</span>
     </span>
   </div>
 
   <div id="battleFeedback" class="battle-feedback"></div>
+  </div>
 
   <!-- Auto battle UI -->
   <div class="auto-battle-wrap" id="autoBattleWrap" style="display:none;">
+    <div class="ab-toolbar"><strong>AI 实战牌桌</strong><button id="abBack" class="battle-btn ghost">返回练习</button></div>
+    <div id="abEngine" class="ab-engine"></div>
+    <details class="ab-history"><summary>如何连接 OpenAI</summary><p>在本机终端设置环境变量 <code>OPENAI_API_KEY</code>，运行 <code>node battle-server.mjs</code>（Node.js 22+），打开终端显示的本机地址。可用 <code>OPENAI_MODEL</code> 指定模型。Key 不会发送给浏览器。直接打开 HTML 使用本地策略。</p></details>
     <div class="auto-battle-controls">
       <span class="ctrl-label">模式:</span>
       <select id="abMode">
-        <option value="hu" selected>单挑场景</option>
+        <option value="preset" selected>预设场景</option>
         <option value="multi">多人对战</option>
       </select>
       <span class="ctrl-label" id="abGameTypeLabel">桌型:</span>
@@ -3122,27 +3135,6 @@
         <option value="6max-50bb">6-max 50BB</option>
         <option value="6max-25bb">6-max 25BB</option>
         <option value="9max-100bb">9-max 100BB</option>
-      </select>
-      <span class="ctrl-label" id="abHuDepthLabel">深度:</span>
-      <select id="abHuDepth">
-        <option value="random" selected>🎲 随机</option>
-        <option value="20">20BB</option>
-        <option value="25">25BB</option>
-        <option value="30">30BB</option>
-        <option value="40">40BB</option>
-        <option value="50">50BB</option>
-        <option value="75">75BB</option>
-        <option value="100">100BB</option>
-        <option value="150">150BB</option>
-        <option value="200">200BB</option>
-      </select>
-      <span class="ctrl-label" id="abHuSpotLabel">场景:</span>
-      <select id="abHuSpot">
-        <option value="random" selected>🎲 随机</option>
-        <option value="srp">SRP 未开池</option>
-        <option value="vsopen">面对开池</option>
-        <option value="threebet">3-bet 底池</option>
-        <option value="fourbet">4-bet 底池</option>
       </select>
       <span class="ctrl-label" id="abUserPosLabel">你的位置:</span>
       <select id="abUserPos">
@@ -3158,10 +3150,11 @@
       <button id="abStopBtn" class="battle-btn ghost" disabled>⏹ 停止</button>
       <button id="abAgainBtn" class="battle-btn ghost" disabled>🔄 再来一手</button>
     </div>
-    <div class="auto-battle-log" id="abLog"></div>
+    <div id="abStage"></div>
+    <div id="abStatus" class="auto-battle-status" role="status">选好桌型和位置后开始。</div>
     <div id="abActions" class="auto-battle-actions"></div>
-    <div id="abStatus" class="auto-battle-status"></div>
     <div id="abResult" class="auto-battle-result" style="display:none;"></div>
+    <details class="ab-history"><summary>本手行动记录</summary><div class="auto-battle-log" id="abLog"></div></details>
     <div class="auto-battle-stats">
       <span class="stat">已玩 <b id="abHands">0</b> 手</span>
       <span class="stat">赢 <b id="abWins">0</b> 手</span>
@@ -4904,12 +4897,12 @@ function updateStats() {
   document.getElementById('statOrganized').textContent = legalCombos;
   document.getElementById('statNeeded').textContent = 1326 - legalCombos;
 
-  if (numBoard === 0) {
+  if (numBoard < 3 || !legalCombos) {
     _clearBoardDependentStats();
     return;
   }
 
-  _renderBoardDependentStats(combos, boardCards, legalCombos);
+  _renderBoardDependentStats(combos, boardCards);
 }
 
 /**
@@ -4931,6 +4924,7 @@ function _buildStatsCombos(boardCards) {
       const offsuitAction = offKey ? state.range[offKey] : null;
 
       if (isPair) {
+        if (!suitedAction || suitedAction === 'fold') continue;
         for (let s1 = 0; s1 < 4; s1++) {
           for (let s2 = s1+1; s2 < 4; s2++) {
             if (!cardsConflictWithBoard(big, SUIT_NAMES[s1], big, SUIT_NAMES[s2], boardCards)) {
@@ -4989,8 +4983,10 @@ function _clearBoardDependentStats() {
  * 公共牌不为空时，分析 combos vs board 的命中/成牌/听牌概率，
  * 把结果填进所有依赖牌面的统计 DOM 元素
  */
-function _renderBoardDependentStats(combos, boardCards, legalCombos) {
+function _renderBoardDependentStats(combos, boardCards) {
   const stats = analyzeCombosVsBoard(combos, boardCards);
+  const legalCombos = stats.totalWeight;
+  if (!legalCombos) return _clearBoardDependentStats();
   const madePct = (stats.made / legalCombos * 100) || 0;
   const drawPct = (stats.draw / legalCombos * 100) || 0;
   const hitPct = ((stats.made + stats.draw) / legalCombos * 100) || 0;
@@ -5050,9 +5046,11 @@ const RANK_VAL = { '2':2,'3':3,'4':4,'5':5,'6':6,'7':7,'8':8,'9':9,'T':10,'J':11
  */
 function analyzeCombosVsBoard(combos, boardCards) {
   const board = boardCards.map(c => ({ rank: c[0], suit: c[1] }));
-  const stats = { hit:0, made:0, draw:0, topPair:0, set:0, twoPair:0, straight:0, flush:0, fh:0, quads:0 };
+  const stats = { totalWeight:0, hit:0, made:0, draw:0, topPair:0, set:0, twoPair:0, straight:0, flush:0, fh:0, quads:0 };
 
-  combos.forEach(({ cards }) => {
+  combos.forEach(({ cards, action }) => {
+    const weight = (getActionPercent(action) ?? 100) / 100;
+    stats.totalWeight += weight;
     const all = [...cards, ...board];
     const ranks = all.map(c => RANK_VAL[c.rank]).sort((a,b)=>b-a);
     const suits = all.map(c => c.suit);
@@ -5083,60 +5081,34 @@ function analyzeCombosVsBoard(combos, boardCards) {
     const isPocketPair = cards[0].rank === cards[1].rank;
     let isSet = false;
     if (isTrips) {
-      const tripRank = +Object.keys(rankCounts).find(k => rankCounts[k] === 3);
-      if (handRanks.includes(tripRank) && isPocketPair) isSet = true;
+      isSet = isPocketPair && rankCounts[handRanks[0]] === 3;
     }
 
     const boardRanks = board.map(b => RANK_VAL[b.rank]);
     const topBoardRank = Math.max(...boardRanks);
     let topPair = false;
     if (isPair && !isPocketPair) {
-      const pairRank = +Object.keys(rankCounts).find(k => rankCounts[k] === 2);
-      const handPairOnTop = handRanks.includes(pairRank) && handRanks.includes(topBoardRank) && pairRank === topBoardRank;
-      if (handPairOnTop) topPair = true;
+      topPair = rankCounts[topBoardRank] === 2 && handRanks.includes(topBoardRank);
     }
 
-    const madeHand = isFlush || isStraight || isFullHouse || isQuad || isTrips || isTwoPair || (isPair && topPair);
-    const drawHand = (maxSuit === 4) || hasOpenEndedStraight(uniq) || hasGutshot(uniq);
+    const madeHand = isFlush || isStraight || isQuad || isTrips || isPair;
+    const hole = cards.map(c => c.rank + c.suit);
+    const drawHand = !madeHand && board.length < 5 && (Object.entries(suitCounts).some(([s, n]) => n === 4 && cards.some(c => c.suit === s)) || _abStraightDrawRanks(hole, boardCards).size > 0);
 
-    if (madeHand || drawHand) stats.hit++;
-    if (madeHand) stats.made++;
-    else if (drawHand) stats.draw++;
+    if (madeHand || drawHand) stats.hit += weight;
+    if (madeHand) stats.made += weight;
+    else if (drawHand) stats.draw += weight;
 
-    if (topPair) stats.topPair++;
-    if (isSet) stats.set++;
-    if (isTwoPair) stats.twoPair++;
-    if (isStraight) stats.straight++;
-    if (isFlush) stats.flush++;
-    if (isFullHouse) stats.fh++;
-    if (isQuad) stats.quads++;
+    if (topPair) stats.topPair += weight;
+    if (isSet) stats.set += weight;
+    if (isTwoPair) stats.twoPair += weight;
+    if (isStraight) stats.straight += weight;
+    if (isFlush) stats.flush += weight;
+    if (isFullHouse) stats.fh += weight;
+    if (isQuad) stats.quads += weight;
   });
 
   return stats;
-}
-
-/**
- * 判断 unique rank 数组（已降序）里是否含 OESD（双头顺听牌：4 张连续牌差 3）
- * @param {number[]} uniqDesc 唯一牌面值（已按降序排列，2=2 ... A=12）
- * @returns {boolean}
- */
-function hasOpenEndedStraight(uniqDesc) {
-  for (let i = 0; i <= uniqDesc.length - 4; i++) {
-    if (uniqDesc[i] - uniqDesc[i+3] === 3) return true;
-  }
-  return false;
-}
-/**
- * 判断 unique rank 数组（已降序）里是否含卡顺听牌（4 张牌差 4，仅需一张补牌）
- * @param {number[]} uniqDesc
- * @returns {boolean}
- */
-function hasGutshot(uniqDesc) {
-  for (let i = 0; i <= uniqDesc.length - 4; i++) {
-    const span = uniqDesc[i] - uniqDesc[i+3];
-    if (span === 4) return true;
-  }
-  return false;
 }
 
 /* ----- Refresh (grid only - does NOT touch the middle table) ----- */
@@ -6467,10 +6439,14 @@ document.getElementById('nlInput').addEventListener('keypress', e => {
    安全：API Key 不在源码中硬编码（避免分享 HTML 时泄露），
    仅保存在用户浏览器 localStorage。 */
 // 旧默认模型：用户没手动改过 model 时自动迁移到新默认
-const LEGACY_MINIMAX_MODEL = 'MiniMax-M3.1-Flash';
+const LEGACY_MINIMAX_MODEL = 'MiniMax-M3';
 // 单次请求的默认 token 预算；思考型模型会先花掉推理预算再输出正文，
 // 预算太小会让正文为空 —— 表现为「被 max_tokens 截断」
 const LLM_MAX_TOKENS = 65536;
+// 单次请求的超时：总时限（从发起到读完）+ 空闲时限（连接建好后多久没收到任何字节）
+// 空闲时限靠「收到一块数据就重置」实现，配合流式读取，思考期间不会误判超时
+const LLM_TIMEOUT_TOTAL = 180000;
+const LLM_TIMEOUT_IDLE = 60000;
 // 思考深度档位（映射到 output_config.effort，仅部分模型/厂商支持）：
 // 简单任务用 low，需要按规则推理的任务用 medium
 const LLM_EFFORT_SIMPLE = 'low';
@@ -6481,10 +6457,10 @@ const LLM_PROVIDERS = {
     label: 'MiniMax',
     // localStorage 键前缀 → poker_ai_apikey / poker_ai_model / poker_ai_base
     storagePrefix: 'poker_ai_',
-    defaultModel: 'MiniMax-M3',
+    defaultModel: 'MiniMax-M3.1-Flash',
     defaultBase: 'https://api.minimax.cn/anthropic/v1/messages',
     keyPlaceholder: 'MiniMax API Key (sk-cp-...)',
-    modelSuggestions: ['MiniMax-M3', 'MiniMax-M3.1-Flash'],
+    modelSuggestions: ['MiniMax-M3.1-Flash', 'MiniMax-M3'],
     // 单次请求的 max_tokens 上限（超出部分由 llmRequest 截断）
     // 官方建议 131072：max_tokens 含 thinking token，思考开启后要留足空间
     tokenCap: 131072,
@@ -6495,7 +6471,7 @@ const LLM_PROVIDERS = {
     // 所以 M3 不传（传了若被拒，llmRequest 会摘掉该字段重试，但每次都白跑一趟）。
     buildExtras: (effort, model) => {
       const extras = { thinking: { type: 'adaptive' } };
-      if (/M3\.1-Flash/i.test(model || '')) extras.output_config = { effort };
+      if (effort && /M3\.1-Flash/i.test(model || '')) extras.output_config = { effort };
       return extras;
     },
     extraHeaders: { 'anthropic-dangerous-direct-browser-access': 'true' },
@@ -6586,17 +6562,80 @@ function getEffectiveSystemPrompt() {
 }
 
 /**
+ * 读取 Anthropic 兼容的响应体，累积正文文本
+ * 事件格式（Anthropic 规范）：
+ *   event: content_block_delta / data: {"delta":{"type":"text_delta","text":"..."}}
+ *   event: message_delta      / data: {"delta":{"stop_reason":"end_turn"}}
+ *   event: error              / data: {"error":{"message":"..."}}
+ * 有些服务端会忽略 stream:true 直接返回一次性 JSON，这里一并兜住
+ * @param {Response} resp
+ * @param {Function} [onChunk] 每收到一块数据调一次（用来重置空闲超时计时）
+ * @returns {Promise<{text:string, stopReason:string}>}
+ */
+async function _abReadSSE(resp, onChunk) {
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let raw = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (onChunk) onChunk();
+    raw += decoder.decode(value, { stream: true });
+  }
+  raw += decoder.decode();
+
+  const trimmed = raw.trim();
+  if (!trimmed) return { text: '', stopReason: '' };
+  // 服务端没走 SSE，返回的是一次性 JSON
+  if (trimmed.startsWith('{')) {
+    const data = JSON.parse(trimmed);
+    const textBlocks = (data.content || []).filter(c => c.type === 'text');
+    return { text: textBlocks.map(c => c.text || '').join(''), stopReason: data.stop_reason || '' };
+  }
+
+  let text = '', stopReason = '';
+  for (const block of trimmed.split(/\r?\n\r?\n/)) {
+    const datas = block.split(/\r?\n/)
+      .filter(l => l.startsWith('data:'))
+      .map(l => l.slice(5).trim());
+    for (const d of datas) {
+      if (!d || d === '[DONE]') continue;
+      let evt;
+      try { evt = JSON.parse(d); } catch (_) { continue; }
+      if (evt.type === 'content_block_delta' && evt.delta && evt.delta.type === 'text_delta') {
+        text += evt.delta.text || '';
+      } else if (evt.choices && evt.choices[0] && evt.choices[0].delta) {
+        // 兜底 OpenAI 风格的分片
+        text += evt.choices[0].delta.content || '';
+      } else if (evt.type === 'message_delta' && evt.delta && evt.delta.stop_reason) {
+        stopReason = evt.delta.stop_reason;
+      } else if (evt.type === 'error') {
+        throw new Error('流式返回错误: ' + ((evt.error && evt.error.message) || JSON.stringify(evt)));
+      } else if (evt.stop_reason) {
+        stopReason = evt.stop_reason;
+      }
+    }
+  }
+  return { text, stopReason };
+}
+
+/**
  * 统一 LLM 调用（Anthropic 兼容协议），按当前厂商适配请求体
  * 各厂商差异（thinking 参数、output_config、额外 header）都收敛在 LLM_PROVIDERS 里
- * @param {{userPrompt?:string, system?:string, messages?:Array, maxTokens?:number, effort?:string}} opts
+ * 一律走流式（SSE）：思考期间也持续有字节返回，不会被网关当成「长时间无响应」掐掉
+ * @param {{userPrompt?:string, system?:string, messages?:Array, maxTokens?:number,
+ *          effort?:string, model?:string, timeoutMs?:number}} opts
  *   userPrompt  - 单条 user 消息内容（与 messages 二选一）
  *   messages    - 完整消息数组（优先于 userPrompt）
  *   effort      - 推理深度档位（low / medium），决定 thinking 与 output_config 的写法
+ *   model       - 覆盖面板里选的模型（不传就用面板里的设置）
+ *   timeoutMs   - 单次请求总时限（默认 LLM_TIMEOUT_TOTAL）
  * @returns {Promise<{text:string, stopReason:string}>}
  */
 async function llmRequest(opts) {
-  const { apiKey, model, baseUrl, provider, tokenCap } = getApiCreds();
+  const { apiKey, model: panelModel, baseUrl, provider, tokenCap } = getApiCreds();
   const p = LLM_PROVIDERS[provider];
+  const model = (opts.model || panelModel).trim();
   const body = {
     model,
     max_tokens: Math.min(opts.maxTokens || LLM_MAX_TOKENS, tokenCap),
@@ -6612,39 +6651,70 @@ async function llmRequest(opts) {
     ...p.extraHeaders
   };
 
+  const totalMs = opts.timeoutMs || LLM_TIMEOUT_TOTAL;
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const totalTimer = setTimeout(() => { timedOut = true; ctrl.abort(); }, totalMs);
+  // 空闲超时：从收到响应头开始算，多久没收到任何数据就掐掉（思考卡住 / 服务端不吐字）
+  let idleTimer = null;
+  const resetIdle = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => { timedOut = true; ctrl.abort(); }, LLM_TIMEOUT_IDLE);
+  };
+
   const doFetch = (maxTokens) => fetch(baseUrl, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ ...body, max_tokens: maxTokens })
+    body: JSON.stringify({ ...body, max_tokens: maxTokens, stream: true }),
+    signal: ctrl.signal
   });
 
-  let response = await doFetch(body.max_tokens);
-  if (!response.ok && response.status === 400) {
-    const errText = await response.text();
-    if (/max_tokens/i.test(errText) && body.max_tokens > 8192) {
-      // 模型输出上限低于请求值 → 降一档重试
-      response = await doFetch(8192);
-    } else if (/output_config|effort/i.test(errText) && body.output_config) {
-      // 该厂商/模型不接受 output_config.effort → 摘掉重试
-      const retryBody = { ...body };
-      delete retryBody.output_config;
-      response = await fetch(baseUrl, {
-        method: 'POST', headers,
-        body: JSON.stringify({ ...retryBody, max_tokens: body.max_tokens })
-      });
-    } else {
+  try {
+    let response = await doFetch(body.max_tokens);
+    if (!response.ok && response.status === 400) {
+      const errText = await response.text();
+      if (/max_tokens/i.test(errText) && body.max_tokens > 8192) {
+        // 模型输出上限低于请求值 → 降一档重试
+        response = await doFetch(8192);
+      } else if (/output_config|effort/i.test(errText) && body.output_config) {
+        // 该厂商/模型不接受 output_config.effort → 摘掉重试
+        const retryBody = { ...body };
+        delete retryBody.output_config;
+        response = await fetch(baseUrl, {
+          method: 'POST', headers, signal: ctrl.signal,
+          body: JSON.stringify({ ...retryBody, max_tokens: body.max_tokens, stream: true })
+        });
+      } else {
+        throw new Error(`HTTP ${response.status}: ${errText.substring(0, 200)}`);
+      }
+    } else if (!response.ok && (response.status === 429 || response.status >= 500)) {
+      // 限流 / 服务端临时故障 → 等一下重试一次
+      await response.text();
+      await new Promise(r => setTimeout(r, 2000));
+      response = await doFetch(body.max_tokens);
+    }
+    if (!response.ok) {
+      const errText = await response.text();
       throw new Error(`HTTP ${response.status}: ${errText.substring(0, 200)}`);
     }
-  }
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`HTTP ${response.status}: ${errText.substring(0, 200)}`);
-  }
+    resetIdle();
 
-  const data = await response.json();
-  // 聚合所有 text 块（thinking 模式下可能多个 text 块混合在 thinking 之间）
-  const textBlocks = (data.content || []).filter(c => c.type === 'text');
-  return { text: textBlocks.map(c => c.text || '').join(''), stopReason: data.stop_reason };
+    // 流式读正文；拿不到 body 读流（老浏览器 / 代理）时退回一次性 JSON
+    if (response.body && response.body.getReader) {
+      const { text, stopReason } = await _abReadSSE(response, resetIdle);
+      return { text, stopReason };
+    }
+    const data = await response.json();
+    // 聚合所有 text 块（thinking 模式下可能多个 text 块混合在 thinking 之间）
+    const textBlocks = (data.content || []).filter(c => c.type === 'text');
+    return { text: textBlocks.map(c => c.text || '').join(''), stopReason: data.stop_reason };
+  } catch (err) {
+    if (timedOut) throw new Error('LLM 请求超时');
+    throw err;
+  } finally {
+    clearTimeout(totalTimer);
+    clearTimeout(idleTimer);
+  }
 }
 
 /* ----- API Key 加载：优先 localStorage，没有则弹窗要求输入 -----
@@ -6703,7 +6773,7 @@ function loadOrPromptApiKey() {
   const sysEl = document.getElementById('apiSystemPromptInput');
   if (sysEl) sysEl.value = localStorage.getItem('poker_ai_systemprompt') || '';
   const keyEl = document.getElementById('apiKeyInput');
-  if (keyEl && !keyEl.value) {
+  if (keyEl && !keyEl.value && !document.querySelector('meta[name="battle-openai-model"]')) {
     // 首次使用该厂商 → 弹窗要求输入
     promptForApiKey();
   }
@@ -6726,8 +6796,7 @@ function promptForApiKey() {
     <div style="background:#2d3436;color:#fff;padding:24px 28px;border-radius:8px;max-width:480px;width:90%;box-shadow:0 4px 20px rgba(0,0,0,0.5);">
       <h3 style="margin:0 0 8px;font-size:16px;color:#74b9ff;">🔑 请输入 ${p.label} API Key</h3>
       <p style="margin:0 0 14px;font-size:12px;color:#b2bec3;line-height:1.5;">
-        这是首次使用本程序。Key 将保存在<strong style="color:#ffeaa7;">浏览器 localStorage</strong>（仅本机本浏览器），
-        不会上传到任何服务器。后续打开会自动读取。
+        Key 保存在<strong style="color:#ffeaa7;">本机浏览器</strong>。调用 AI 时，浏览器会向设置的 API 地址发送 Key 和本次请求内容。只填写你信任的服务地址；点「稍后」可使用本地对战。
       </p>
       <input id="apiKeyModalInput" type="password" placeholder="${p.keyPlaceholder}" style="width:100%;padding:8px;font-size:13px;border:1px solid #636e72;border-radius:4px;background:#1e2426;color:#fff;box-sizing:border-box;font-family:monospace;" />
       <div style="margin-top:6px;font-size:11px;color:#636e72;">Base URL 和 Model 可在 AI 设置面板里修改</div>
@@ -7081,22 +7150,20 @@ document.getElementById('showOnlyInRange').addEventListener('change', renderRank
 function updatePotOdds() {
   const pot = parseFloat(document.getElementById('poPot').value) || 0;
   const call = parseFloat(document.getElementById('poCall').value) || 0;
-  const opps = parseInt(document.getElementById('poOpp').value) || 1;
   const totalPot = pot + call;
   const required = call / totalPot * 100;
-  const oppsAdj = 1 - Math.pow(1 - required/100, opps);
   const resultEl = document.getElementById('poResult');
-  resultEl.querySelector('.result-value').textContent = required.toFixed(1) + '%';
+  resultEl.querySelector('.result-value').textContent = totalPot > 0 && pot >= 0 && call >= 0 ? required.toFixed(1) + '%' : '—';
   resultEl.className = 'calc-result ' + (required < 25 ? 'good' : required < 40 ? 'warn' : 'bad');
 
   // Implied odds reverse calc
   const ipPot = parseFloat(document.getElementById('ipPot').value) || 0;
-  const ipEq = parseFloat(document.getElementById('ipEquity').value) || 0;
-  if (ipEq > 0 && ipEq < 100) {
+  const ipEq = document.getElementById('ipEquity').valueAsNumber;
+  if (ipPot >= 0 && ipEq >= 0 && ipEq < 100) {
     const maxCall = ipPot * (ipEq / (100 - ipEq));
     document.getElementById('ipResult').querySelector('.result-value').textContent = maxCall.toFixed(1);
   } else {
-    document.getElementById('ipResult').querySelector('.result-value').textContent = '∞';
+    document.getElementById('ipResult').querySelector('.result-value').textContent = ipPot >= 0 && ipEq === 100 ? '无限制（仍受筹码限制）' : '—';
   }
 
   // M-Zone calc
@@ -7105,8 +7172,8 @@ function updatePotOdds() {
   const m = stack / blind;
   let zone = '';
   let strategy = '';
-  if (m < 1) { zone = '🪦 死亡'; strategy = '等下一手'; }
-  else if (m < 5) { zone = '🔴 红区'; strategy = '任意两张牌全下'; }
+  if (m < 1) { zone = '🪦 死亡'; strategy = '盲注压力极高，结合位置判断是否还有弃牌率'; }
+  else if (m < 5) { zone = '🔴 红区'; strategy = '结合位置、筹码和奖金结构评估推弃范围'; }
   else if (m < 10) { zone = '🟠 橙区'; strategy = 'Push/Fold 主导'; }
   else if (m < 20) { zone = '🟡 黄区'; strategy = '激进短码策略'; }
   else if (m < 40) { zone = '🟢 浅筹码'; strategy = '标准策略'; }
@@ -7116,7 +7183,7 @@ function updatePotOdds() {
      <div style="font-size:11px; color:#636e72; margin-top:4px;">${strategy}</div>`;
 }
 
-['poPot','poCall','poOpp','ipPot','ipEquity','mStack','mBlind'].forEach(id => {
+['poPot','poCall','ipPot','ipEquity','mStack','mBlind'].forEach(id => {
   document.getElementById(id).addEventListener('input', updatePotOdds);
 });
 
@@ -7130,9 +7197,9 @@ const OUTS_OPTIONS = [
   { name:'翻牌一对 → 暗三', outs:2, desc:'中牌翻一对' },
   { name:'翻牌一对 → 两对', outs:3, desc:'一张翻牌' },
   { name:'翻牌两对 → 葫芦', outs:4, desc:'翻一对' },
-  { name:'翻牌三条 → 葫芦/金刚', outs:1, desc:'翻一张' },
+  { name:'暗三 → 四条', outs:1, desc:'只数剩下的同点数牌；葫芦另计' },
   { name:'双卡顺听 (Double Gutshot)', outs:8, desc:'两头卡顺' },
-  { name:'高牌 → 对子', outs:3, desc:'3 张补牌' },
+  { name:'一张高牌配对', outs:3, desc:'例如 AK 只数 A；A 和 K 都算则为 6' },
   { name:'组合：顺+同花', outs:15, desc:'15 outs (强听)' },
   { name:'组合：卡顺+同花', outs:11, desc:'11 outs' },
   { name:'自定义', outs:0, desc:'输入自定义 outs 数' },
@@ -7154,7 +7221,7 @@ function renderOutsGrid() {
                      ${opt.outs > 0 ? `<div style="font-size:14px; color:#0984e3; font-weight:bold; margin-top:2px;">${opt.outs} outs</div>` : ''}`;
     if (opt.name === '自定义') {
       const inp = document.createElement('input');
-      inp.type = 'number'; inp.min = '1'; inp.max = '46'; inp.value = '8';
+      inp.type = 'number'; inp.min = '0'; inp.max = '47'; inp.value = '8';
       inp.style.cssText = 'width:60px; margin-top:4px; padding:2px; font-size:14px; text-align:center;';
       inp.id = 'customOuts';
       inp.addEventListener('input', updateOuts);
@@ -7186,14 +7253,14 @@ function updateOuts() {
     }
   }
 
-  const remaining = 46; // cards we don't know
-  const unseen = remaining;
-  const turnEq = outs / unseen * 100;
-  const riverEq = (1 - Math.pow((unseen - outs) / unseen, 2)) * 100;
+  outs = Math.max(0, Math.min(47, outs));
+  const misses = 47 - outs;
+  const turnEq = outs / 47 * 100;
+  const riverEq = (1 - misses * (misses - 1) / (47 * 46)) * 100;
 
   document.getElementById('outsCountStat').textContent = outs;
-  document.getElementById('outsRule2').textContent = (outs * 2) + '%';
-  document.getElementById('outsRule4').textContent = (outs * 4) + '%';
+  document.getElementById('outsRule2').textContent = outs <= 10 ? (outs * 2) + '%' : '看精确值';
+  document.getElementById('outsRule4').textContent = outs <= 10 ? (outs * 4) + '%' : '看精确值';
   document.getElementById('outsEquity').textContent = riverEq.toFixed(1) + '%';
 
   const resultEl = document.getElementById('outsResult');
@@ -7603,18 +7670,7 @@ function buildSeatRing(gameType) {
     ];
   }
   if (gt.startsWith('9max')) {
-    // 9 seats clockwise from UTG at top
-    return [
-      { key:'utg',  angle: 90  },
-      { key:'utg1', angle: 50  },
-      { key:'mp1',  angle: 10  },
-      { key:'mp2',  angle:-30  },
-      { key:'lj',   angle:-70  },
-      { key:'hj',   angle:-110 },
-      { key:'co',   angle:-150 },
-      { key:'btn',  angle: 170 },
-      { key:'sb',   angle: 130 },
-    ];
+    return AB_POSITIONS_9MAX.map((key, i) => ({key, angle: 90 - i * 40}));
   }
   // 6max default (also covers mtt by mapping to 6max ring)
   return [
@@ -7639,7 +7695,7 @@ function parseVillainActions(text) {
   if (!text || typeof text !== 'string') return out;
   const segments = text.split(/[，。,;；]+/).filter(Boolean);
   // Order of action types in regex
-  const typeRe = /(全押|全下|all[\s-]?in|弃牌|fold|跟注|call|加注到|加注|raise\s+to|3[\s-]?bet|3bet|4[\s-]?bet|4bet|下注|bet)/i;
+  const typeRe = /(全押|全下|all[\s-]?in|弃牌|fold|跟注|call|加注到|加注|raise\s+to|跛入|limp|3[\s-]?bet|3bet|4[\s-]?bet|4bet|下注|bet)/i;
   const posRe = /(UTG\+?[12]|UTG|HJ|LJ|MP[1-3]|CO|BTN|SB|BB)/i;
   const amtRe = /(\d+(?:\.\d+)?)\s*(BB|bb)/i;
   for (const seg of segments) {
@@ -7653,6 +7709,7 @@ function parseVillainActions(text) {
     if (action.includes('弃牌') || action === 'fold') canonical = 'fold';
     else if (action.includes('跟注') || action === 'call') canonical = 'call';
     else if (action.includes('全押') || action.includes('全下') || action.includes('allin') || action.includes('all-in')) canonical = 'allin';
+    else if (action.includes('跛入') || action.includes('limp')) canonical = 'raise';
     else if (action.includes('加注') || action.includes('raise')) canonical = 'raise';
     else if (action.includes('3bet') || action.includes('3-bet')) canonical = '3-bet';
     else if (action.includes('4bet') || action.includes('4-bet')) canonical = '4-bet';
@@ -7676,12 +7733,12 @@ function parseVillainActions(text) {
  * @param {number} [overridePot] 若提供则覆盖从 villainAction 推算的底池
  * @returns {string} HTML 字符串
  */
-function renderBattleTable(s, overridePot) {
+function renderBattleTable(s, overridePot, liveSeats) {
   const seats = buildSeatRing(s.gameType);
   let posKey = normalizePosKey(s.position);
   // 单挑的按钮位在座位环里叫 'sb'，但外部可能传 'btn'（单挑里 BTN 就是 SB）
   if (String(s.gameType || '').startsWith('hu') && posKey === 'btn') posKey = 'sb';
-  const actions = parseVillainActions(s.villainAction);
+  const actions = liveSeats ? [] : parseVillainActions(s.villainAction);
   const stackBB = Number(s.stackBB) || 100;
 
   // Build action lookup
@@ -7703,9 +7760,14 @@ function renderBattleTable(s, overridePot) {
     boardHtml = '<span class="battle-table-board-empty">翻牌前 (无公共牌)</span>';
   }
 
-  const seatsHtml = seats.map(seat =>
-    _renderBattleSeat(seat, actionByPos, posKey, s.hand, heroCardsHtml, stackBB)
-  ).join('');
+  const seatsHtml = seats.map(seat => {
+    const live = liveSeats?.find(p => p.pos === seat.key);
+    if (live) {
+      actionByPos[seat.key] = live.folded ? {action: 'fold'} : live.allIn ? {action: 'allin'} :
+        autoBattle.actionHistory.findLast(a => a.pos === seat.key && (a.street || 'preflop') === autoBattle.street);
+    }
+    return _renderBattleSeat(seat, actionByPos, posKey, s.hand, heroCardsHtml, live ? Number(live.stack.toFixed(1)) : stackBB, !s.board, !!live && autoBattle.active && live === autoBattle.seats[autoBattle.actorIdx] && abBetLimits(live).needsAction);
+  }).join('');
 
   return `
     <div class="battle-table-wrap">
@@ -7753,12 +7815,12 @@ function _computeBattlePot(s, actions, actionByPos, seats, overridePot) {
  *   位置 + 筹码 + 动作 chip + （hero 时）手牌
  * 座位坐标按椭圆映射：水平半径 45%，垂直半径 40%
  */
-function _renderBattleSeat(seat, actionByPos, heroPosKey, heroHandRaw, heroCardsHtml, stackBB) {
+function _renderBattleSeat(seat, actionByPos, heroPosKey, heroHandRaw, heroCardsHtml, stackBB, showBlinds, acting) {
   const k = seat.key;
   const isHero = (k === heroPosKey);
   const a = actionByPos[k];
 
-  const { html: actionHtml, folded } = _renderBattleActionLabel(a, k);
+  const { html: actionHtml, folded } = _renderBattleActionLabel(a, k, showBlinds);
 
   // Cards: hero's hand; others hidden preflop, otherwise empty
   let cardsHtml = '';
@@ -7768,6 +7830,7 @@ function _renderBattleSeat(seat, actionByPos, heroPosKey, heroHandRaw, heroCards
 
   const classes = ['battle-seat'];
   if (isHero) classes.push('hero');
+  if (acting) classes.push('acting');
   if (folded) classes.push('folded');
 
   // Convert angle to top/left % (oval mapping)
@@ -7789,7 +7852,7 @@ function _renderBattleSeat(seat, actionByPos, heroPosKey, heroHandRaw, heroCards
  * 返回 { html, folded } — folded 用于给座位加 .folded 样式
  * 未显式行动且是 SB/BB 时默认显示盲注
  */
-function _renderBattleActionLabel(a, posKey) {
+function _renderBattleActionLabel(a, posKey, showBlinds) {
   let html = '';
   let folded = false;
   if (a) {
@@ -7809,8 +7872,10 @@ function _renderBattleActionLabel(a, posKey) {
       html = `<div class="seat-action allin">全下${amt}</div>`;
     } else if (a.action === 'bet') {
       html = `<div class="seat-action bet">下注${amt}</div>`;
+    } else if (a.action === 'check') {
+      html = '<div class="seat-action">过牌</div>';
     }
-  } else if (posKey === 'sb' || posKey === 'bb') {
+  } else if (showBlinds && (posKey === 'sb' || posKey === 'bb')) {
     // 默认显示盲注
     const blind = (posKey === 'sb') ? '0.5' : '1';
     html = `<div class="seat-action call">盲注 ${blind}BB</div>`;
@@ -7918,9 +7983,9 @@ async function startBattle() {
     例："UTG limp，CO 加注到 5BB（isolate）" — 你处于 CO/btn 之后位置面对 limp，选择隔离或 over-limps
 - correctAction: 必须是以下之一（**翻前/翻后都适用**）：
   · 翻前: fold / call / 3-bet / 4-bet / all-in
-  · 翻后: fold / check / call / bet / raise / all-in
+  · 翻后未面对下注：check / bet / all-in；面对下注：fold / call / raise / all-in。首选和备选都必须合法。
 - alternatives: 数组，可空 []，或包含次选动作（同上枚举）
-- explanation: 简要解释（30-80 字）说明为什么这是 GTO 正确动作
+- explanation: 简要解释（30-80 字）说明首选动作的理由，以及哪个条件改变时应选备选动作
 
 **输出前自查（必做）**：
 1. 列出每个"在局中"玩家的总贡献额（含 SB 0.5、BB 1）
@@ -7962,6 +8027,13 @@ async function startBattle() {
       throw new Error(`AI 返回${truncated ? '被 max_tokens 截断' : '异常'}，无法解析为完整 JSON: ${detail}`);
     }
 
+    if (['flop', 'turn', 'river'].includes(scenario.street)) {
+      const choices = abPostflopChoices(scenario.toCallBB);
+      if (!Number.isFinite(scenario.toCallBB) || scenario.toCallBB < 0 || !choices.includes(scenario.correctAction)) {
+        throw new Error('题目给出的跟注额或首选动作不合法，请重新出题。');
+      }
+      scenario.alternatives = Array.isArray(scenario.alternatives) ? scenario.alternatives.filter(a => choices.includes(a)) : [];
+    }
     battle.scenario = scenario;
     battle.answered = false;
     renderBattleScenario(scenario);
@@ -7972,7 +8044,7 @@ async function startBattle() {
   } catch (err) {
     document.getElementById('battleStage').innerHTML =
       `<div class="battle-pending" style="color:#ff7675;">❌ 出题失败: ${escapeHtml(err.message)}<br><br>
-       <span style="font-size:11px; color:#b2bec3;">检查 AI 设置面板里的 Key / Base URL 是否正确，或确认浏览器已禁用 CORS 限制</span></div>`;
+       <span style="font-size:11px; color:#b2bec3;">请检查本题错误详情；若请求失败，确认 Key、API 地址及服务端跨域配置。</span></div>`;
     btn.disabled = false;
     btn.textContent = '🎲 开始新场景';
   }
@@ -8284,8 +8356,10 @@ function renderBattleScenario(s) {
  * @param {number} toCallBB 需跟注额（BB）
  * @returns {string} HTML 字符串
  */
+function abPostflopChoices(toCallBB) {
+  return toCallBB > 0 ? ['fold', 'call', 'raise', 'all-in'] : ['check', 'bet', 'all-in'];
+}
 function abBattleActionButtons(street, toCallBB) {
-  const canCheck = !toCallBB || toCallBB <= 0;
   if (street === 'preflop') {
     return `
       <button class="battle-action-btn fold" data-action="fold">😐 弃牌</button>
@@ -8295,16 +8369,9 @@ function abBattleActionButtons(street, toCallBB) {
       <button class="battle-action-btn allin" data-action="all-in">💀 全下</button>
     `;
   }
-  // 翻后
-  return `
-    <button class="battle-action-btn fold" data-action="fold">😐 弃牌</button>
-    ${canCheck
-      ? `<button class="battle-action-btn call" data-action="check">✋ 看牌</button>`
-      : `<button class="battle-action-btn call" data-action="call">📞 跟注 ${toCallBB.toFixed(1)}BB</button>`}
-    <button class="battle-action-btn raise" data-action="bet">💰 下注</button>
-    <button class="battle-action-btn reraise" data-action="raise">⚡ 加注</button>
-    <button class="battle-action-btn allin" data-action="all-in">💀 全下</button>
-  `;
+  const labels = {fold:'弃牌', check:'过牌', call:`跟注 ${Number(toCallBB).toFixed(1)}BB`, bet:'下注', raise:'加注', 'all-in':'全下'};
+  const classes = {fold:'fold', check:'call', call:'call', bet:'raise', raise:'reraise', 'all-in':'allin'};
+  return abPostflopChoices(toCallBB).map(a => `<button class="battle-action-btn ${classes[a]}" data-action="${a}">${labels[a]}</button>`).join('');
 }
 
 /**
@@ -8319,7 +8386,9 @@ function submitBattleAction(action) {
   battle.total++;
   const s = battle.scenario;
   const correct = s.correctAction;
-  const isCorrect = action === correct;
+  const isPreferred = action === correct;
+  const alternatives = Array.isArray(s.alternatives) ? s.alternatives.filter(a => a !== correct) : [];
+  const isCorrect = isPreferred || alternatives.includes(action);
   if (isCorrect) battle.correct++;
 
   // Disable action buttons
@@ -8329,26 +8398,22 @@ function submitBattleAction(action) {
   const fb = document.getElementById('battleFeedback');
   fb.className = 'battle-feedback show ' + (isCorrect ? 'correct' : 'wrong');
   const verdictIcon = isCorrect ? '✅' : '❌';
-  const verdictText = isCorrect ? '正确！' : '不够理想';
+  const verdictText = isPreferred ? '选中本题首选' : isCorrect ? '可接受的备选（计分）' : '不在本题参考选项内';
   const actionLabels = {
     fold:'弃牌', call:'跟注', check:'看牌',
     '3-bet':'3-bet', '4-bet':'4-bet',
     bet:'下注', raise:'加注',
     'all-in':'全下',
   };
-  const actionLabel = actionLabels[action] || action;
-  const correctLabel = actionLabels[correct] || correct;
-
-  let alternativesHtml = '';
-  if (s.alternatives && s.alternatives.length) {
-    const altLabels = s.alternatives.map(a => actionLabels[a] || a);
-    alternativesHtml = `<div style="margin-top:4px; color:#b2bec3;">次选: ${altLabels.join(' / ')}</div>`;
-  }
+  const actionLabel = escapeHtml(actionLabels[action] || action);
+  const correctLabel = escapeHtml(actionLabels[correct] || correct);
+  const altLabels = alternatives.map(a => escapeHtml(actionLabels[a] || String(a)));
+  const alternativesHtml = altLabels.length ? `<div style="margin-top:4px; color:#b2bec3;">可接受备选：${altLabels.join(' / ')}</div>` : '';
 
   fb.innerHTML = `
     <div class="verdict"><span class="verdict-icon">${verdictIcon}</span>${verdictText}</div>
     <div>你的选择: <span class="correct-line">${actionLabel}</span>
-         ${isCorrect ? '' : `· GTO 推荐: <span class="correct-line">${correctLabel}</span>`}
+         ${isPreferred ? '' : `· 本题首选：<span class="correct-line">${correctLabel}</span>`}
     </div>
     ${alternativesHtml}
     <div class="reasoning">${escapeHtml(s.explanation || '')}</div>
@@ -8368,7 +8433,7 @@ function showBattleHint() {
   const fb = document.getElementById('battleFeedback');
   fb.className = 'battle-feedback show';
   fb.innerHTML = `<div class="reasoning" style="color:#ffeaa7;">
-    💡 提示: GTO 正确动作是 <span class="correct-line">${correctLabel}</span>。<br>
+    💡 提示：本题参考首选是 <span class="correct-line">${correctLabel}</span>。<br>
     这是参考建议，不算分数。点"下一题"获取新题目。
   </div>`;
 }
@@ -8409,42 +8474,34 @@ function resetBattleScore() {
    - abAdvanceActor 自动跳过已弃牌 / 已全下玩家
    - 全 all-in 时 abAdvanceStreetNoActor 自动跑完剩余街
    - 完整 5 张手牌评估器 abEval5 + abBestHandFrom7
-   - TODO: 实现真正的 side pot（目前按 winner 数量平均分底池）
+   - 派彩按各层边池分别比较牌力，未跟注的超额投入退回
    - TODO: 实现 9-max（目前只支持 6-max）
    ===================================================================== */
 const AB_POSITIONS_6MAX = ['utg','hj','co','btn','sb','bb'];
-const AB_POSITIONS_9MAX = ['utg','utg1','mp','mp1','lj','hj','co','btn','sb','bb'];
+const AB_POSITIONS_9MAX = ['utg','utg1','mp','lj','hj','co','btn','sb','bb'];
 // 翻牌后的行动顺序：从 SB/BB 开始，绕回 BTN 结束（BTN 翻牌后位子最好，必须最后行动）
 const AB_POSTFLOP_ORDER_6MAX = ['sb','bb','utg','hj','co','btn'];
-const AB_POSTFLOP_ORDER_9MAX = ['sb','bb','utg','utg1','mp','mp1','lj','hj','co','btn'];
-// 单挑（heads-up）：BTN 就是 SB，只有 2 个座位
-//   翻前：SB 先行动（BTN 先动），BB 后动
-//   翻后：BB 先行动，BTN/SB 最后行动（有位置）—— 和多人桌的顺序相反，别写反
-const AB_POSITIONS_HU = ['sb','bb'];
-const AB_POSTFLOP_ORDER_HU = ['bb','sb'];
+const AB_POSTFLOP_ORDER_9MAX = ['sb','bb', ...AB_POSITIONS_9MAX.slice(0, -2)];
 const AB_RANK_ORDER = '23456789TJQKA';
 const AB_SUITS = ['s','h','d','c'];
 
 /**
- * 根据 gameType 返回对应的位置顺序数组（6-max / 9-max / 单挑）
+ * 根据 gameType 返回对应的位置顺序数组（6-max / 9-max）
  * @param {string} gameType
  * @returns {string[]}
  */
 function abPositionsFor(gameType) {
-  if (gameType.startsWith('hu')) return AB_POSITIONS_HU;
   return gameType.startsWith('9max') ? AB_POSITIONS_9MAX : AB_POSITIONS_6MAX;
 }
 
 /**
  * 返回当前街的行动顺序：翻牌前从 UTG 开始，翻牌后从 SB/BB 开始、BTN 最后
- * 单挑例外：翻前 sb→bb，翻后 bb→sb（BTN 在翻后有位置）
  * @param {string} gameType
  * @param {string} street 'preflop' / 'flop' / 'turn' / 'river'
  * @returns {string[]}
  */
 function abActionOrder(gameType, street) {
   if (street && street !== 'preflop') {
-    if (gameType.startsWith('hu')) return AB_POSTFLOP_ORDER_HU;
     return gameType.startsWith('9max') ? AB_POSTFLOP_ORDER_9MAX : AB_POSTFLOP_ORDER_6MAX;
   }
   return abPositionsFor(gameType);
@@ -8462,11 +8519,10 @@ function abStackBBFor(gameType) {
 const autoBattle = {
   gameType: '6max-100bb',
   userPos: null,
-  mode: 'multi',        // 'multi' 多人对战 | 'hu' 单挑场景
-  spot: null,           // 单挑场景 key（srp/vsopen/threebet/fourbet）
-  spotLabel: '',        // 单挑场景中文名
-  spotSource: '',       // 场景来源（AI 出题 / 内置模板）
-  stackBB: 0,           // 单挑场景的有效筹码深度
+  mode: 'multi',        // 'multi' 多人对战 | 'preset' 预设场景
+  presetLabel: '',      // 预设场景线型标签（SRP 底池 / 3-bet 底池 …）
+  presetSource: '',     // 场景来源（AI 出题 / 内置模板）
+  stackBB: 0,           // 有效筹码深度
   // seats: [{pos, isUser, stack, holeCards, folded, contributed, totalContrib, hasActed, lastAction, allIn}]
   //   contributed  = 本街已投入的筹码（每街归零，用于跟注/收口判断）
   //   totalContrib = 本手牌累计投入的筹码（跨街累加，用于边池分配和盈亏结算）
@@ -8475,6 +8531,8 @@ const autoBattle = {
   pot: 0,
   highBet: 0, // current bet to match (preflop = BB; postflop = highest bet this street)
   minRaise: 0,
+  turnVersion: 0,
+  pendingAI: null,
   actionHistory: [],
   street: 'preflop',
   actorIdx: 0,
@@ -8522,6 +8580,8 @@ function abCardLabel(c) {
  * 不清空累积的 stats
  */
 function abReset() {
+  autoBattle.turnVersion++;
+  autoBattle.active = false;
   autoBattle.seats = [];
   autoBattle.board = [];
   autoBattle.pot = 0;
@@ -8599,9 +8659,11 @@ function _abOpenRangeMap(gameType, pos) {
  * @returns {Map<string, number>|null} 手牌 key → 百分比(0-100)，取不到返回 null
  */
 function _abRangeMapFor(gameType, pos, field) {
-  const db = RANGE_DB[gameType];
+  const db = RANGE_DB[gameType] || RANGE_DB['6max-100bb'];
   if (!db) return null;
-  const entry = db[AB_RANGE_POS_ALIAS[pos] || pos];
+  // 位置别名兜底：50/25BB 的库里 HJ 叫 mp，9-max 的 utg1/mp1 叫 utg/mp
+  const alias = AB_POS_RANGE_ALIAS[pos] || pos;
+  const entry = db[pos] || db[alias] || db['utg'] || db['co'] || db['btn'];
   if (!entry) return null;
   const str = (entry[field] || '').trim();
   if (!str) return null;
@@ -8681,18 +8743,6 @@ function _abDealFromMap(deck, map) {
 }
 
 /**
- * 按指定位置 + 指定场景范围发一手牌（单挑模式用；field 见 _abRangeMapFor）
- * @param {string[]} deck 牌堆（会被修改）
- * @param {string} gameType 牌局类型，如 'hu-100bb'
- * @param {string} pos 位置 key（'sb'/'bb'）
- * @param {string} field 范围字段名
- * @returns {{cards:string[], hand:string}|null}
- */
-function _abDealFromRange(deck, gameType, pos, field) {
-  return _abDealFromMap(deck, _abRangeMapFor(gameType, pos, field));
-}
-
-/**
  * 起一手自动对战：重置状态 → 创建 seats → 发牌 → 下盲注 → 写日志 → 进入事件循环
  */
 function abStartHand() {
@@ -8753,250 +8803,521 @@ function abStartHand() {
 }
 
 /* ============================================================================
-   单挑场景模式（Heads-up spot practice）
+   预设场景模式（Preset scenario）
    ----------------------------------------------------------------------------
-   牌桌上只有「用户 + 1 个 AI 对手」两个座位，这一手不从零开始，而是从一个随机生成的
-   翻牌前 spot 进入，之后完整打到摊牌。单挑里 BTN 就是 SB，翻牌前 SB 先行动：
-     srp      — 未开池底池，用户在按钮位(SB)先行动
-     vsopen   — 面对开池：对手(SB/按钮位)加注后轮到用户(BB)
-     threebet — 3-bet 底池：用户(SB)开池 → 对手(BB)3-bet → 用户面对 3-bet
-     fourbet  — 4-bet 底池：对手(SB)开池 → 用户(BB)3-bet → 对手4-bet → 用户面对 4-bet
-   spot 由 LLM 出题（只出尺寸，底池/最小加注由引擎算），LLM 不可用或输出非法时回退本地模板。
+   牌桌保持 6 人，但翻牌前的整条动作线由 AI（或内置模板）预先给出：
+       { flop: "As Kd 7c", actions: [{pos, act, to}, ...] }
+   剧本里没出现的位置一律弃牌，所以翻牌后牌桌上只剩两个人：
+     · 最后一个加注 / 跛入的人 = 对手（villain）
+     · 最后一个跟注的人       = 用户（hero，必须是用户自己）
+   线型按动作形状推导：0 次加注 → SRP；1 次加注（无跛入）→ 开池跟注；
+   1 次加注（有跛入）→ 隔离；2 次加注（无跛入）→ 3-bet；
+   2 次加注（有跛入）→ 挤压；3 次加注 → 4-bet。
    ============================================================================ */
-const AB_HU_SPOTS = {
-  srp: {
-    label: 'SRP 未开池',
-    heroPos: 'sb', villainPos: 'bb',
-    heroField: 'open', villainField: 'vsOpen',
-    heroRangeLabel: 'BTN 开池范围', villainRangeLabel: 'BB 防守范围',
-    history: [],
-  },
-  vsopen: {
-    label: '面对开池',
-    heroPos: 'bb', villainPos: 'sb',
-    heroField: 'vsOpen', villainField: 'open',
-    heroRangeLabel: 'BB 面对开池范围', villainRangeLabel: 'BTN 开池范围',
-    history: [{ who: 'villain', act: 'raise', key: 'openTo' }],
-  },
-  threebet: {
-    label: '3-bet 底池',
-    heroPos: 'sb', villainPos: 'bb',
-    heroField: 'vs3bet', villainField: 'threebet',
-    heroRangeLabel: 'BTN 面对 3-bet 范围', villainRangeLabel: 'BB 3-bet 范围',
-    history: [
-      { who: 'hero', act: 'raise', key: 'openTo' },
-      { who: 'villain', act: 'raise', key: 'threebetTo' },
-    ],
-  },
-  fourbet: {
-    label: '4-bet 底池',
-    heroPos: 'bb', villainPos: 'sb',
-    heroField: 'vs4bet', villainField: 'fourbet',
-    heroRangeLabel: 'BB 面对 4-bet 范围', villainRangeLabel: 'BTN 4-bet 范围',
-    history: [
-      { who: 'villain', act: 'raise', key: 'openTo' },
-      { who: 'hero', act: 'raise', key: 'threebetTo' },
-      { who: 'villain', act: 'raise', key: 'fourbetTo' },
-    ],
-  },
+
+/**
+ * 预设场景的线型模板
+ *   actors = 翻前角色顺序（不含用户），最后一个角色永远是对手
+ *   srp 的对手是跛入，其余线型的对手都是加注
+ */
+const AB_PRESET_LINES = {
+  srp:      { label: 'SRP 底池',   actors: ['villain'] },
+  open:     { label: '开池跟注',   actors: ['villain'] },
+  iso:      { label: '隔离底池',   actors: ['limper', 'villain'] },
+  threebet: { label: '3-bet 底池', actors: ['opener', 'villain'] },
+  squeeze:  { label: '挤压底池',   actors: ['limper', 'opener', 'villain'] },
+  fourbet:  { label: '4-bet 底池', actors: ['opener', 'threebettor', 'villain'] },
 };
-// 可选的有效筹码深度（双方相同）
-const AB_HU_DEPTHS = [20, 25, 30, 40, 50, 75, 100, 150, 200];
 
 /**
- * 把一组加注尺寸收口成「合法且用户始终还能加注」的一串
- *   · 对手最后一次加注的尺寸不能超过有效筹码的一半，否则用户面对这个尺寸时
- *     连最小加注都凑不出来，界面上只剩弃牌/跟注/全下，练习场景就废了
- *   · 尺寸必须单调递增（开池 < 3-bet < 4-bet），且都不超过有效筹码
- *   · 统一保留到 0.1BB，避免底池/最小加注出现 2.3104623… 这种脏数字
- * @param {string} spot 场景 key
- * @param {number} stackBB 有效筹码 BB
- * @param {number} openTo 开池尺寸
- * @param {number} threebetTo 3-bet 尺寸
- * @param {number} fourbetTo 4-bet 尺寸
- * @returns {{openTo:number, threebetTo:number, fourbetTo:number}}
+ * 某个用户位置下可用的线型
+ *   对手必须在用户之前行动，而且前面要放得下其余角色
+ * @param {string} gameType 牌局类型
+ * @param {string} heroPos 用户位置
+ * @returns {string[]} 线型 key 列表
  */
-function _abFitHUSizes(spot, stackBB, openTo, threebetTo, fourbetTo) {
-  const cap = stackBB / 2;
-  if (spot === 'threebet') {
-    threebetTo = Math.min(threebetTo, cap);
-    openTo = Math.min(openTo, Math.max(1.8, threebetTo / 2.5));
-    fourbetTo = threebetTo * 2;
-  } else if (spot === 'fourbet') {
-    fourbetTo = Math.min(fourbetTo, cap);
-    threebetTo = Math.min(threebetTo, fourbetTo / 1.6);
-    openTo = Math.min(openTo, Math.max(1.8, threebetTo / 2.5));
-  } else {
-    // srp / vsopen：最后一次加注就是开池本身
-    openTo = Math.min(openTo, cap);
-    threebetTo = openTo * 3;
-    fourbetTo = threebetTo * 2;
+function _abPresetShapesFor(gameType, heroPos) {
+  const order = abPositionsFor(gameType);
+  const hIdx = order.indexOf(heroPos);
+  if (hIdx <= 0) return [];
+  return Object.keys(AB_PRESET_LINES).filter(k => hIdx >= AB_PRESET_LINES[k].actors.length);
+}
+
+/**
+ * 生成一个合法的加注尺寸：不低于最小加注线，也不超过有效筹码
+ * @param {number} prevTo 当前最高注
+ * @param {number} minRaise 当前最小加注额
+ * @param {number} stack 有效筹码
+ * @param {number} mult 相对当前最高注的倍数下限
+ * @returns {number} 加注到的总注额（BB）
+ */
+function _abPickRaiseTo(prevTo, minRaise, stack, mult) {
+  const minTo = Math.max(prevTo + minRaise, prevTo * mult);
+  const maxTo = Math.min(stack * 0.6, Math.max(minTo * 1.6, minTo + 0.5));
+  const ceilHalf = v => Math.ceil(v * 2 - 1e-9) / 2;
+  let to = ceilHalf(minTo + Math.random() * Math.max(maxTo - minTo, 0));
+  if (to > maxTo) to = ceilHalf(maxTo);
+  if (to < minTo) to = ceilHalf(minTo);
+  return Math.min(to, stack);
+}
+
+/**
+ * 按线型在本地生成一条翻前剧本（LLM 不可用 / 输出非法时的兜底）
+ * @param {string} shape 线型 key
+ * @param {string} heroPos 用户位置
+ * @param {{gameType:string, stackBB:number}} opts
+ * @returns {{flop:string[], actions:Array}|null}
+ */
+function _abBuildPresetScript(shape, heroPos, opts) {
+  const def = AB_PRESET_LINES[shape];
+  const order = abPositionsFor(opts.gameType);
+  const hIdx = order.indexOf(heroPos);
+  if (!def || hIdx < def.actors.length) return null;
+  const stack = opts.stackBB;
+
+  // 对手位置：前面要放得下其余角色
+  const cand = [];
+  for (let v = def.actors.length - 1; v < hIdx; v++) cand.push(order[v]);
+  if (!cand.length) return null;
+  const villain = cand[Math.floor(Math.random() * cand.length)];
+  const vIdx = order.indexOf(villain);
+
+  // 中途的角色从对手前面的 AI 位置里挑，按翻前顺序分配
+  const pool = order.slice(0, vIdx);
+  const picked = [];
+  for (let i = 0; i < def.actors.length - 1; i++) {
+    picked.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
   }
-  const r = (v) => Math.round(Math.min(Math.max(v, 0.5), stackBB) * 10) / 10;
-  openTo = r(openTo);
-  threebetTo = r(Math.max(threebetTo, openTo + 0.5));
-  fourbetTo = r(Math.max(fourbetTo, threebetTo + 0.5));
-  return { openTo, threebetTo, fourbetTo };
+  picked.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  const rolePos = {};
+  def.actors.forEach((role, i) => {
+    rolePos[role] = i === def.actors.length - 1 ? villain : picked[i];
+  });
+
+  // 生成动作
+  const actions = [];
+  let highBet = 1, minRaise = 1, raiseCount = 0;
+  for (const role of def.actors) {
+    const pos = rolePos[role];
+    if (role === 'limper' || (role === 'villain' && shape === 'srp')) {
+      actions.push({ pos, act: 'limp', to: highBet });
+    } else {
+      const mult = raiseCount === 0 ? 2.2 : (raiseCount === 1 ? 2.0 : 2.2);
+      const to = _abPickRaiseTo(highBet, minRaise, stack, mult);
+      actions.push({ pos, act: 'raise', to });
+      minRaise = to - highBet;
+      highBet = to;
+      raiseCount++;
+    }
+  }
+  actions.push({ pos: heroPos, act: 'call', to: highBet });
+  return { flop: [], actions };
 }
 
 /**
- * 本地模板随机生成一个单挑场景（LLM 出题失败 / 没配 API Key 时的兜底）
- * @param {string|null} pinnedSpot 锁定的场景 key（null = 随机）
- * @param {number|null} pinnedDepth 锁定的有效筹码 BB（null = 随机）
- * @returns {{spot:string, stackBB:number, openTo:number, threebetTo:number, fourbetTo:number}}
+ * 校验一个牌字符串是不是合法牌（牌面 + 花色字母，10 用 T）
+ * @param {string} c
+ * @returns {boolean}
  */
-function _abFallbackHUSpot(pinnedSpot, pinnedDepth) {
-  const keys = Object.keys(AB_HU_SPOTS);
-  const spot = (pinnedSpot && AB_HU_SPOTS[pinnedSpot])
-    ? pinnedSpot
-    : keys[Math.floor(Math.random() * keys.length)];
-  const stackBB = pinnedDepth || AB_HU_DEPTHS[Math.floor(Math.random() * AB_HU_DEPTHS.length)];
-  const openTo = 2 + Math.random();                       // 2.0 ~ 3.0
-  const threebetTo = openTo * (2.8 + Math.random() * 1.2); // openTo 的 2.8~4.0 倍
-  const fourbetTo = threebetTo * (1.8 + Math.random() * 0.7); // threebetTo 的 1.8~2.5 倍
-  const fit = _abFitHUSizes(spot, stackBB, openTo, threebetTo, fourbetTo);
-  return { spot, stackBB, ...fit };
+function _abIsValidCard(c) {
+  return typeof c === 'string' && c.length === 2
+    && AB_RANK_ORDER.includes(c[0].toUpperCase())
+    && AB_SUITS.includes(c[1].toLowerCase());
 }
 
 /**
- * 校验 / 夹紧 LLM 返回的单挑场景参数
- *   · spot 非法或筹码不合范围 → 返回 null（调用方回退本地模板）
- *   · 尺寸只是略偏 → 夹紧到合法区间（尺寸超过有效筹码 = 全下）
- * @param {object} obj LLM 返回的 JSON 对象
- * @returns {{spot:string, stackBB:number, openTo:number, threebetTo:number, fourbetTo:number}|null}
+ * 解析翻牌：接受 "As Kd 7c" 或 ['As','Kd','7c']，必须是 3 张互不重复的合法牌
+ * @param {string|string[]} src
+ * @returns {string[]|null}
  */
-function _abValidateHUSpot(obj) {
+function _abParseFlopCards(src) {
+  let parts;
+  if (Array.isArray(src)) parts = src.map(x => String(x).trim()).filter(Boolean);
+  else if (typeof src === 'string') parts = src.split(/[\s,，]+/).filter(Boolean);
+  else return null;
+  if (parts.length !== 3) return null;
+  const cards = parts.map(p => p[0].toUpperCase() + p[1].toLowerCase());
+  if (new Set(cards).size !== 3) return null;
+  if (!cards.every(_abIsValidCard)) return null;
+  return cards;
+}
+
+/**
+ * 校验 / 归一化一条预设剧本，非法返回 null
+ * @param {object} obj {flop, actions}
+ * @param {{gameType:string, heroPos:string, stackBB:number}} opts
+ * @returns {{flop:string[], actions:Array, villain:string, villainRaiseIdx:number, label:string}|null}
+ */
+function _abValidatePresetLine(obj, opts) {
   if (!obj || typeof obj !== 'object') return null;
-  const spot = String(obj.spot || '').trim();
-  if (!AB_HU_SPOTS[spot]) return null;
-  const stackBB = Math.round(Number(obj.stackBB));
-  if (!isFinite(stackBB) || stackBB < 15 || stackBB > 300) return null;
-  const num = (v, dflt) => { const n = Number(v); return (isFinite(n) && n > 0) ? n : dflt; };
-  let openTo = num(obj.openTo, 2.5);
-  let threebetTo = num(obj.threebetTo, openTo * 3.2);
-  let fourbetTo = num(obj.fourbetTo, threebetTo * 2.1);
-  openTo = Math.min(Math.max(openTo, 1.8), 3.5);
-  threebetTo = Math.min(Math.max(threebetTo, openTo * 2.2), openTo * 4.5);
-  fourbetTo = Math.min(Math.max(fourbetTo, threebetTo * 1.5), threebetTo * 3);
-  const fit = _abFitHUSizes(spot, stackBB, openTo, threebetTo, fourbetTo);
-  return { spot, stackBB, ...fit };
+  const order = abPositionsFor(opts.gameType);
+  const hIdx = order.indexOf(opts.heroPos);
+  if (hIdx < 0) return null;
+  const stack = opts.stackBB;
+
+  const raw = Array.isArray(obj.actions) ? obj.actions : [];
+  if (!raw.length || raw.length > order.length) return null;
+
+  const flop = _abParseFlopCards(obj.flop) || [];
+  let highBet = 1, minRaise = 1, raiseCount = 0, limpSeen = false;
+  let villain = null, villainRaiseIdx = 0, caller = null;
+  const seen = new Set();
+  const acts = [];
+  let lastIdx = -1;
+
+  for (const a of raw) {
+    if (!a || typeof a !== 'object') return null;
+    const pos = String(a.pos || '').trim().toLowerCase();
+    const act = String(a.act || a.action || '').trim().toLowerCase();
+    if (!order.includes(pos) || seen.has(pos)) return null;
+    const idx = order.indexOf(pos);
+    if (idx <= lastIdx) return null;          // 必须严格按翻前顺序
+    lastIdx = idx;
+    seen.add(pos);
+
+    // 弃牌由引擎按位置顺序自动补，这里直接忽略 LLM 给的 fold
+    if (act === 'fold') continue;
+
+    if (act === 'limp') {
+      if (raiseCount > 0) return null;         // 加注之后不能再跛入
+      const to = a.to === undefined ? highBet : Number(a.to);
+      if (!isFinite(to) || Math.abs(to - highBet) > 0.05) return null;
+      acts.push({ pos, act: 'limp', to: highBet });
+      limpSeen = true;
+      villain = pos; villainRaiseIdx = 0;
+      continue;
+    }
+
+    if (act === 'raise') {
+      let to = Number(a.to);
+      if (!isFinite(to) || to <= 0) return null;
+      to = Math.round(to * 10) / 10;
+      if (to < highBet + minRaise - 0.05) return null;   // 必须是合法加注
+      if (to > stack + 0.05) return null;                 // 不能超过有效筹码
+      minRaise = to - highBet;
+      highBet = to;
+      raiseCount++;
+      villain = pos; villainRaiseIdx = raiseCount;
+      acts.push({ pos, act: 'raise', to });
+      continue;
+    }
+
+    if (act === 'call') {
+      acts.push({ pos, act: 'call', to: highBet });
+      caller = pos;
+      continue;
+    }
+    return null;
+  }
+
+  if (!villain) return null;                            // 必须有人加注或跛入
+  if (!caller) return null;                             // 必须有人跟注
+  if (caller !== opts.heroPos) return null;             // 跟注的必须是用户
+  if (order.indexOf(villain) >= order.indexOf(caller)) return null;  // 用户必须在对手之后
+
+  return {
+    flop,
+    actions: acts,
+    villain,
+    villainRaiseIdx,
+    label: _abPresetLabel(acts),
+  };
 }
 
 /**
- * 让 LLM 出一个单挑翻牌前场景（只出类型/深度/尺寸，底池和最小加注由引擎算）
- * 失败（没 Key / 请求报错 / 返回不是 JSON / 参数非法）一律返回 null，由调用方回退本地模板
- * @param {string|null} pinnedSpot 锁定的场景 key
- * @param {number|null} pinnedDepth 锁定的有效筹码 BB
- * @returns {Promise<{spot:string, stackBB:number, openTo:number, threebetTo:number, fourbetTo:number}|null>}
+ * 按动作形状推导线型标签
+ * @param {Array<{act:string}>} actions
+ * @returns {string}
  */
-async function _abRequestHUSpot(pinnedSpot, pinnedDepth) {
-  const { apiKey } = getApiCreds();
-  if (!apiKey) return null;
+function _abPresetLabel(actions) {
+  let raiseCount = 0, limpSeen = false, limpBefore = false;
+  for (const a of actions) {
+    if (a.act === 'limp') { limpSeen = true; continue; }
+    if (a.act === 'raise') {
+      raiseCount++;
+      if (limpSeen) limpBefore = true;
+    }
+  }
+  if (raiseCount === 0) return 'SRP 底池';
+  if (raiseCount === 1) return limpBefore ? '隔离底池' : '开池跟注';
+  if (raiseCount === 2) return limpBefore ? '挤压底池' : '3-bet 底池';
+  return '4-bet 底池';
+}
 
-  const fixed = [];
-  if (pinnedSpot && AB_HU_SPOTS[pinnedSpot]) fixed.push(`场景固定为 ${pinnedSpot}（${AB_HU_SPOTS[pinnedSpot].label}）`);
-  if (pinnedDepth) fixed.push(`有效筹码固定为 ${pinnedDepth}BB`);
+/**
+ * LLM 不可用时的本地兜底剧本：随机线型 + 随机位置 + 随机尺寸
+ * @param {{gameType:string, heroPos:string, stackBB:number}} opts
+ * @returns {object|null}
+ */
+function _abFallbackPresetLine(opts) {
+  const shapes = _abPresetShapesFor(opts.gameType, opts.heroPos);
+  if (!shapes.length) return null;
+  for (let i = 0; i < 20; i++) {
+    const shape = shapes[Math.floor(Math.random() * shapes.length)];
+    const script = _abBuildPresetScript(shape, opts.heroPos, opts);
+    if (!script) continue;
+    const line = _abValidatePresetLine(script, opts);
+    if (line) return line;
+  }
+  return null;
+}
 
-  const prompt = `你是一名德州扑克 GTO 教练。我要给你一个「单挑(Heads-up)翻牌前练习场景」的参数，你只需要决定这个 spot 的类型、筹码深度和几个下注尺寸。
+/**
+ * 让 LLM 预设一条翻前剧本（出题）；失败返回 null，由调用方回退到本地模板
+ * @param {{gameType:string, heroPos:string, stackBB:number}} opts
+ * @returns {Promise<object|null>}
+ */
+const battleOpenAIModel = document.querySelector('meta[name="battle-openai-model"]')?.content || '';
+let battleOfflineReason = '';
 
-只输出一个 JSON 对象，不要任何解释文字或代码块：
-{"spot":"srp|vsopen|threebet|fourbet","stackBB":100,"openTo":2.5,"threebetTo":8,"fourbetTo":20}
+async function abRequestOpenAI(kind, prompt) {
+  const response = await fetch('/api/battle', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind, prompt }), signal: AbortSignal.timeout(22000),
+  });
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+  return payload.text;
+}
 
-四种场景的含义（单挑里 BTN 就是小盲 SB，翻牌前 SB 先行动，翻牌后 BB 先行动）：
-- srp      未开池底池：用户在按钮位(SB)先行动，底池只有盲注 1.5BB
-- vsopen   面对开池：对手在按钮位开池到 openTo，用户在大盲位面对这个开池
-- threebet 3-bet 底池：用户在按钮位开池到 openTo，对手在大盲位 3-bet 到 threebetTo，用户面对 3-bet
-- fourbet  4-bet 底池：对手在按钮位开池到 openTo，用户在大盲位 3-bet 到 threebetTo，对手再 4-bet 到 fourbetTo，用户面对 4-bet
+function abShowEngine() {
+  document.getElementById('abEngine').textContent = battleOfflineReason ? `本手使用本地策略 · ${battleOfflineReason}` :
+    battleOpenAIModel ? `对战模型：OpenAI · ${battleOpenAIModel}` : '对战模型：本地策略（未连接 OpenAI）';
+}
 
-参数要求：
-- stackBB：有效筹码（双方相同），从 20 / 25 / 30 / 40 / 50 / 75 / 100 / 150 / 200 里挑一个
-- openTo：开池尺寸，2.0~3.0 BB
-- threebetTo：3-bet 尺寸，openTo 的 2.8~4.0 倍
-- fourbetTo：4-bet 尺寸，threebetTo 的 1.8~2.5 倍
-- 任何尺寸都不能超过 stackBB
-- 尺寸要符合该深度的常规打法：短码时 3-bet/4-bet 会更接近全下；深码时可以稍小一点
-- 多样性：每次给出的组合尽量和上次不同
-${fixed.length ? '- ' + fixed.join('\n- ') : ''}`;
+async function _abRequestPresetLine(opts) {
+  if (!battleOpenAIModel || battleOfflineReason) return null;
+  const version = autoBattle.turnVersion;
+  const shapes = _abPresetShapesFor(opts.gameType, opts.heroPos);
+  if (!shapes.length) return null;
+  const order = abPositionsFor(opts.gameType);
+  const hIdx = order.indexOf(opts.heroPos);
 
-  const doRequest = (async () => {
-    const { text } = await llmRequest({
-      userPrompt: prompt,
-      system: '你是德州扑克 GTO 教练。只输出一个 JSON 对象，不要任何其他文字。',
-      maxTokens: 2000,
-      effort: LLM_EFFORT_SIMPLE,
+  // 按线型造一段示例（位置取用户前面的几个座位，尺寸只作参考）
+  const sampleFor = (shapeKey) => {
+    const roles = AB_PRESET_LINES[shapeKey].actors;
+    const parts = [];
+    roles.forEach((role, i) => {
+      const pos = order[hIdx - roles.length + i];
+      if (role === 'limper' || (role === 'villain' && shapeKey === 'srp')) {
+        parts.push(`{"pos":"${pos}","act":"limp","to":1.0}`);
+      } else {
+        const to = role === 'opener' ? 2.5 : (role === 'threebettor' ? 9.0 : 22.0);
+        parts.push(`{"pos":"${pos}","act":"raise","to":${to}}`);
+      }
     });
-    const m = (text || '').match(/\{[\s\S]*?\}/);
-    if (!m) return null;
-    return _abValidateHUSpot(JSON.parse(m[0]));
-  })();
+    parts.push(`{"pos":"${opts.heroPos}","act":"call"}`);
+    return parts.join(',');
+  };
 
-  // 请求卡住时不要阻塞牌局：15 秒没回就回退本地模板
-  const timeout = new Promise(resolve => setTimeout(() => resolve(null), 15000));
+  const prompt = `你是一位德州扑克 GTO 教练。请为下面这手练习局预设翻牌前的整条动作线和翻牌。
+
+【牌桌】
+- 6 人桌，有效筹码 ${opts.stackBB}BB
+- 翻牌前行动顺序：${order.join(' → ')}
+- 用户（hero）坐在 ${opts.heroPos.toUpperCase()}，是这条线里最后一个跟注（call）的人
+- 对手（villain）是最后一个加注或跛入的人，必须坐在用户之前，即 ${order.slice(0, hIdx).join(' / ')} 之一
+
+【线型】本手请从这些线型里随机挑一个：${shapes.map(k => AB_PRESET_LINES[k].label).join('、')}
+
+【示例】（位置可以换，尺寸按下面的规则调整）
+- SRP 底池：${sampleFor('srp')}
+- 开池跟注：${sampleFor('open')}
+- 隔离底池：${sampleFor('iso')}
+- 3-bet 底池：${sampleFor('threebet')}
+- 挤压底池：${sampleFor('squeeze')}
+- 4-bet 底池：${sampleFor('fourbet')}
+
+【规则】
+- 只有对手和用户留在底池里，其余位置都弃牌，不用写进 actions
+- 跛入（limp）的 to 固定 1.0，且只能出现在任何加注之前
+- 跟注（call）不用写金额，引擎按当前最高注自动算
+- actions 必须严格按翻牌前顺序排列
+- 尺寸：起始最高注是大盲 1.0BB；第一次加注最小 2.0BB（一般 2.5~3.5）；
+  3-bet 至少是开池的 2 倍；4-bet 至少是 3-bet 的 2 倍；任何加注都不能超过 ${opts.stackBB}BB
+- flop 是 3 张互不重复的牌，格式 "As Kd 7c"（10 用 T，牌面 + 花色字母）
+
+【输出格式】只输出一个 JSON 对象，不要解释、不要 Markdown：
+{"flop":"As Kd 7c","actions":[${sampleFor('open')}]}`;
+
   try {
-    return await Promise.race([doRequest, timeout]);
+    const text = await abRequestOpenAI('preset', prompt);
+    const m = String(text || '').match(/\{[\s\S]*\}/);
+    if (!m) return null;
+    return _abValidatePresetLine(JSON.parse(m[0]), opts);
   } catch (err) {
-    console.warn('[abHUSpot] LLM 出题失败，回退本地模板: ' + (err && err.message));
+    if (version === autoBattle.turnVersion && !(err instanceof SyntaxError)) {
+      battleOfflineReason = err.message;
+      abShowEngine();
+    }
     return null;
   }
 }
 
 /**
- * 重放一条「已经发生」的翻牌前动作：只改筹码状态
- * 和 abApplyAction 的区别：abApplyAction 会推进 actorIdx、设 hasActed、可能误设 allIn，
- * 而前置历史是既成事实，必须由 setup 统一收口到「轮到用户决策」。
- * @param {object} seat 座位
- * @param {{action:string, amount:number}} action raise 的 amount = 本街总注额
+ * 决定发牌用哪个范围字段
+ *   villain = 最后加注的人（他加到第几手决定他该用什么范围）
+ *   hero    = 跟注的人（他面对的是第几手加注决定他该用什么范围）
+ * @param {'villain'|'hero'} role
+ * @param {number} raiseIndex 最终加注者的加注序号（1=开池，2=3-bet，3=4-bet）
+ * @returns {string} RANGE_DB 里的字段名
  */
-function _abReplayPreflop(seat, action) {
-  const amt = action.amount;
-  const pay = Math.min(Math.max(amt - seat.contributed, 0), seat.stack);
-  seat.stack -= pay;
-  seat.contributed += pay;
-  seat.totalContrib += pay;
-  autoBattle.pot += pay;
-  if (seat.stack <= 0) seat.allIn = true;
-  const raiseSize = amt - autoBattle.highBet;
-  if (raiseSize > 0) autoBattle.minRaise = raiseSize;
-  autoBattle.highBet = amt;
-  seat.hasActed = true;
-  seat.lastAction = { action: action.action, amount: amt };
-  autoBattle.actionHistory.push({ pos: seat.pos, action: action.action, amount: amt });
+function _abPresetRangeField(role, raiseIndex) {
+  if (role === 'hero') {
+    if (raiseIndex >= 3) return 'vs4bet';
+    if (raiseIndex === 2) return 'call3bet';
+    return 'callOpen';
+  }
+  if (raiseIndex >= 3) return 'vs3bet';
+  if (raiseIndex === 2) return 'vsOpen';
+  return 'open';
 }
 
 /**
- * 单挑场景开局：出题 → 建 2 个座位 → 发牌 → 下盲注 → 重放前置翻牌动作 → 交给你决策
+ * 按范围字段发一手牌，字段取不到时按 vsOpen → open 兜底
+ * @param {string[]} deck 牌堆（会被修改）
+ * @param {string} gameType
+ * @param {string} pos 位置
+ * @param {string} field 范围字段名
+ * @returns {{cards:string[], hand:string}|null}
  */
-async function abStartHUSpot() {
-  const spotSel = document.getElementById('abHuSpot').value;
-  const depthSel = document.getElementById('abHuDepth').value;
-  const pinnedSpot = (spotSel && spotSel !== 'random') ? spotSel : null;
-  const pinnedDepth = (depthSel && depthSel !== 'random') ? parseInt(depthSel, 10) : null;
-
-  // 两个都锁定时不必再问 AI（尺寸用模板即可）
-  let params = null;
-  if (!(pinnedSpot && pinnedDepth)) {
-    params = await _abRequestHUSpot(pinnedSpot, pinnedDepth);
+function _abDealPresetHand(deck, gameType, pos, field) {
+  for (const f of [field, 'vsOpen', 'open']) {
+    const map = _abRangeMapFor(gameType, pos, f);
+    if (!map) continue;
+    const deal = _abDealFromMap(deck, map);
+    if (deal) return deal;
   }
-  const fromAI = !!params;
-  if (!params) params = _abFallbackHUSpot(pinnedSpot, pinnedDepth);
+  return null;
+}
 
-  const spotDef = AB_HU_SPOTS[params.spot];
-  autoBattle.mode = 'hu';
-  autoBattle.spot = params.spot;
-  autoBattle.spotLabel = spotDef.label;
-  autoBattle.spotSource = fromAI ? 'AI 出题' : '内置模板';
-  autoBattle.stackBB = params.stackBB;
-  autoBattle.gameType = `hu-${params.stackBB}bb`;
-  autoBattle.userPos = spotDef.heroPos;
+/**
+ * 把剧本展开成完整的翻前动作序列（含所有弃牌，顺序符合真实牌局）
+ *   剧本只描述「谁加注 / 谁跟注」，其余位置的弃牌由这里按翻前顺序补出来：
+ *     1) 对手之前的座位：剧本里的角色按顺序行动，其余位置在这里弃牌
+ *     2) 对手加注
+ *     3) 对手加注后，中途的加注者弃牌（被加注后可以弃牌）
+ *     4) 对手与用户之间的位置弃牌
+ *     5) 用户跟注
+ *     6) 用户之后的位置：牌局已经 heads-up，直接弃牌
+ * @param {Array} actors 剧本里的加注/跟注动作
+ * @param {string[]} order 翻牌前位置顺序
+ * @param {string} heroPos 用户位置
+ * @returns {Array}
+ */
+function _abExpandPresetActions(actors, order, heroPos) {
+  const actorMap = new Map(actors.map(a => [a.pos, a]));
+  const others = actors.filter(a => a.pos !== heroPos);
+  const heroAct = actors.find(a => a.pos === heroPos);
+  const out = [];
+  const idxOf = p => order.indexOf(p);
+  const villainPos = others.length ? others[others.length - 1].pos : null;
 
+  // 1) 对手之前的座位
+  for (const p of order) {
+    if (villainPos && idxOf(p) >= idxOf(villainPos)) break;
+    const a = actorMap.get(p);
+    if (a) out.push(a);
+    else out.push({ pos: p, act: 'fold' });
+  }
+  // 2) 对手加注
+  const villainAct = villainPos ? actorMap.get(villainPos) : null;
+  if (villainAct) out.push(villainAct);
+  // 3) 中途的加注者被加注后弃牌
+  for (const a of others) {
+    if (a.pos !== villainPos) out.push({ pos: a.pos, act: 'fold' });
+  }
+  // 4) 对手与用户之间的位置弃牌
+  if (villainPos) {
+    for (const p of order) {
+      const i = idxOf(p);
+      if (i > idxOf(villainPos) && i < idxOf(heroPos)) out.push({ pos: p, act: 'fold' });
+    }
+  }
+  // 5) 用户跟注
+  if (heroAct) out.push(heroAct);
+  // 6) 用户之后的位置
+  for (const p of order) {
+    if (idxOf(p) > idxOf(heroPos)) out.push({ pos: p, act: 'fold' });
+  }
+  return out;
+}
+
+/**
+ * 执行预设剧本（不推进行动者，行动顺序由剧本决定）
+ * @param {Array<{pos:string, act:string, to?:number}>} actions
+ */
+function _abExecutePresetScript(actions) {
+  for (const a of actions) {
+    const seat = autoBattle.seats.find(s => s.pos === a.pos);
+    if (!seat) continue;
+    if (a.act === 'fold') {
+      seat.folded = true;
+      seat.hasActed = true;
+      seat.lastAction = { action: 'fold', amount: 0 };
+      autoBattle.actionHistory.push({ pos: seat.pos, action: 'fold', amount: 0 });
+      continue;
+    }
+    const pay = abBB(Math.min(Math.max((a.to || 0) - seat.contributed, 0), seat.stack));
+    seat.stack = abBB(seat.stack - pay);
+    seat.contributed = abBB(seat.contributed + pay);
+    seat.totalContrib = abBB(seat.totalContrib + pay);
+    autoBattle.pot = abBB(autoBattle.pot + pay);
+    if (seat.stack === 0) seat.allIn = true;
+    if (a.act === 'raise' || a.act === 'limp') {
+      const raiseSize = abBB(seat.contributed - autoBattle.highBet);
+      if (raiseSize >= autoBattle.minRaise) autoBattle.minRaise = raiseSize;
+      if (raiseSize > 0) autoBattle.highBet = seat.contributed;
+    }
+    seat.hasActed = true;
+    const action = a.act === 'call'
+      ? { action: 'call', amount: pay }
+      : { action: 'raise', amount: a.to, limp: a.act === 'limp' };
+    seat.lastAction = action;
+    autoBattle.actionHistory.push({ pos: seat.pos, ...action });
+  }
+}
+
+/**
+ * 预设场景开局：出题 → 建座位 → 发牌 → 下盲注 → 执行剧本 → 发翻牌 → 交给你决策
+ */
+async function _abStartPresetHand() {
   abReset();
+  autoBattle.mode = 'preset';
+  autoBattle.gameType = document.getElementById('abGameType').value;
+  const positions = abPositionsFor(autoBattle.gameType);
+  const stackBB = abStackBBFor(autoBattle.gameType);
+  autoBattle.stackBB = stackBB;
 
-  // 两个座位：SB(按钮位) 和 BB
-  for (const p of AB_POSITIONS_HU) {
+  // 用户位置：预设场景里用户是最后的跟注者，必须排在对手之后，所以 UTG 除外
+  const heroPos = _abPickPresetHeroPos(positions);
+  autoBattle.userPos = heroPos;
+
+  // 出题：优先让 AI 出，失败或非法就回退到内置模板
+  const opts = { gameType: autoBattle.gameType, heroPos, stackBB };
+  const version = autoBattle.turnVersion;
+  let line = await _abRequestPresetLine(opts);
+  if (version !== autoBattle.turnVersion) return;
+  let source = 'AI 出题';
+  if (!line) {
+    line = _abFallbackPresetLine(opts);
+    source = '内置模板';
+  }
+  if (!line) {
+    abLog('<span class="fold">[错误] 无法生成预设场景</span>');
+    abStopAutoBattle();
+    document.getElementById('abStatus').textContent = '未能生成预设场景，请再试一次。';
+    return;
+  }
+  autoBattle.presetLabel = line.label;
+  autoBattle.presetSource = source;
+
+  // 建座位
+  for (const p of positions) {
     autoBattle.seats.push({
       pos: p,
-      isUser: p === spotDef.heroPos,
-      stack: params.stackBB,
+      isUser: p === heroPos,
+      stack: stackBB,
       holeCards: [],
       folded: false,
       contributed: 0,
@@ -9007,18 +9328,28 @@ async function abStartHUSpot() {
     });
   }
 
-  // 发牌：双方都按该 spot 的 GTO 范围发；先对手后我（窄范围先占位，避免窄范围被抽空）
-  const rangeKey = params.stackBB <= 30 ? 'hu-25bb' : 'hu-100bb';
+  // 牌堆：先把翻牌从牌堆里拿走，结构上杜绝翻牌和底牌重复
   const deck = abShuffle(abBuildDeck());
-  const villainSeat = autoBattle.seats.find(s => s.pos === spotDef.villainPos);
-  const heroSeat = autoBattle.seats.find(s => s.pos === spotDef.heroPos);
-  const villainDeal = _abDealFromRange(deck, rangeKey, spotDef.villainPos, spotDef.villainField);
-  const heroDeal = _abDealFromRange(deck, rangeKey, spotDef.heroPos, spotDef.heroField);
-  villainSeat.holeCards = villainDeal ? villainDeal.cards : [deck.pop(), deck.pop()];
-  heroSeat.holeCards = heroDeal ? heroDeal.cards : [deck.pop(), deck.pop()];
+  let flop = _abParseFlopCards(line.flop);
+  if (!flop || !flop.every(c => deck.includes(c))) {
+    flop = [deck.pop(), deck.pop(), deck.pop()];
+  } else {
+    for (const c of flop) deck.splice(deck.indexOf(c), 1);
+  }
+
+  // 发牌：对手范围窄先占位，然后用户，最后其余位置随机
+  const villainDeal = _abDealPresetHand(deck, autoBattle.gameType, line.villain,
+    _abPresetRangeField('villain', line.villainRaiseIdx));
+  const heroDeal = _abDealPresetHand(deck, autoBattle.gameType, heroPos,
+    _abPresetRangeField('hero', line.villainRaiseIdx));
+  for (const s of autoBattle.seats) {
+    if (s.pos === line.villain) s.holeCards = villainDeal ? villainDeal.cards : [deck.pop(), deck.pop()];
+    else if (s.isUser) s.holeCards = heroDeal ? heroDeal.cards : [deck.pop(), deck.pop()];
+    else s.holeCards = [deck.pop(), deck.pop()];
+  }
   autoBattle.deck = deck;
 
-  // 下盲注：SB 0.5 / BB 1（单挑里 SB 就是按钮位）
+  // 盲注
   const sbSeat = autoBattle.seats.find(s => s.pos === 'sb');
   const bbSeat = autoBattle.seats.find(s => s.pos === 'bb');
   if (sbSeat) { sbSeat.stack -= 0.5; sbSeat.contributed = 0.5; sbSeat.totalContrib = 0.5; }
@@ -9027,34 +9358,53 @@ async function abStartHUSpot() {
   autoBattle.highBet = 1;
   autoBattle.minRaise = 1;
 
-  // 重放前置翻牌动作（每条模板都以「对手刚加完注、我还没行动」结束）
-  const sizes = { openTo: params.openTo, threebetTo: params.threebetTo, fourbetTo: params.fourbetTo };
-  for (const h of spotDef.history) {
-    const seat = h.who === 'hero' ? heroSeat : villainSeat;
-    _abReplayPreflop(seat, { action: h.act, amount: sizes[h.key] });
+  // 执行翻前剧本
+  _abExecutePresetScript(_abExpandPresetActions(line.actions, positions, heroPos));
+
+  // 发翻牌
+  autoBattle.board = flop;
+  autoBattle.street = 'flop';
+  autoBattle.highBet = 0;
+  autoBattle.minRaise = 1;
+  for (const s of autoBattle.seats) {
+    if (!s.folded) { s.hasActed = false; s.contributed = 0; }
+  }
+  // 翻牌后行动顺序里第一个未弃牌的位置先行动
+  const postflopOrder = abActionOrder(autoBattle.gameType, 'flop');
+  for (const pos of postflopOrder) {
+    const i = autoBattle.seats.findIndex(s => s.pos === pos);
+    if (i >= 0 && !autoBattle.seats[i].folded && !autoBattle.seats[i].allIn) {
+      autoBattle.actorIdx = i;
+      break;
+    }
   }
 
-  // 轮到用户
-  autoBattle.actorIdx = autoBattle.seats.indexOf(heroSeat);
   autoBattle.active = true;
-
-  const posName = spotDef.heroPos === 'sb' ? 'BTN/SB' : 'BB';
-  const callAmt = autoBattle.highBet - heroSeat.contributed;
-  const effStack = Math.min(heroSeat.stack, villainSeat.stack);
-  abLog(`<span class="info">━━ 单挑场景 · ${params.stackBB}BB · ${spotDef.label} · ${autoBattle.spotSource} ━━</span>`);
-  abLog(`<span class="info">你（${posName}）: ${abCardLabel(heroSeat.holeCards[0])} ${abCardLabel(heroSeat.holeCards[1])}` +
-        (heroDeal ? ` <span class="hand-tag">${heroDeal.hand} · ${spotDef.heroRangeLabel}</span>` : '') +
-        `</span>`);
-  if (spotDef.history.length) {
-    abLog(`<span class="info">翻牌前: ${abFormatActionHistory()}</span>`);
-  } else {
-    abLog(`<span class="info">翻牌前: 只有盲注 0.5 / 1.0，底池 ${autoBattle.pot.toFixed(1)} BB</span>`);
-  }
-  abLog(`<span class="info">底池 ${autoBattle.pot.toFixed(1)} BB | 需跟注 ${callAmt.toFixed(1)} BB | ` +
-        `你的筹码 ${heroSeat.stack.toFixed(1)} BB | SPR ${(effStack / autoBattle.pot).toFixed(1)}</span>`);
-  abLog(`<span class="street">━━━ 翻牌前 ━━━</span>`);
+  const userSeat = autoBattle.seats.find(s => s.isUser);
+  const effStack = Math.min(userSeat.stack, autoBattle.seats.find(s => s.pos === line.villain).stack);
+  const gameLabel = ({'6max-100bb':'6人 100BB','6max-50bb':'6人 50BB','6max-25bb':'6人 25BB'})[autoBattle.gameType] || autoBattle.gameType;
+  abLog(`<span class="info">━━ 预设场景 · ${gameLabel} · ${line.label} · ${source} ━━</span>`);
+  abLog(`<span class="info">翻牌前: ${abFormatActionHistory(true)}</span>`);
+  abLog(`<span class="info">你的手牌: ${abCardLabel(userSeat.holeCards[0])} ${abCardLabel(userSeat.holeCards[1])}` +
+        (heroDeal ? ` <span class="hand-tag">${heroDeal.hand}</span>` : '') + `</span>`);
+  abLog(`<span class="info">翻牌: ${flop.map(abCardLabel).join(' ')}</span>`);
+  abLog(`<span class="info">底池 ${autoBattle.pot.toFixed(1)} BB | 你的筹码 ${userSeat.stack.toFixed(1)} BB | ` +
+        `SPR ${(effStack / autoBattle.pot).toFixed(1)}</span>`);
+  abLog(`<span class="street">━━━ 翻牌 ━━━</span>`);
   abUpdateUI();
   abRunNext();
+}
+
+/**
+ * 预设场景的用户位置：用户必须是最后的跟注者，所以排除 UTG
+ * @param {string[]} positions 位置顺序
+ * @returns {string}
+ */
+function _abPickPresetHeroPos(positions) {
+  const valid = positions.filter(p => p !== 'utg');
+  const sel = document.getElementById('abUserPos').value;
+  if (sel !== 'random' && valid.includes(sel)) return sel;
+  return valid[Math.floor(Math.random() * valid.length)];
 }
 
 /**
@@ -9125,47 +9475,22 @@ function abRenderScenarioInStage() {
     hand: abHoleCardsNotation(userCards),
     board: autoBattle.board.join(' '),
     stackBB: Math.round(autoBattle.seats.find(x => x.isUser)?.stack || 0),
-    villainAction: abFormatActionHistory(true),
+    villainAction: '',
   };
-  // Update each seat's action label with our live state
-  // Patch: renderBattleTable reads villainAction, but we want live state.
-  // For simplicity we just feed current action history as text; the 2D table
-  // shows hero + community cards clearly.
-  const stage = document.getElementById('battleStage');
+  const stage = document.getElementById('abStage');
   // Inject 2D table at top, board+hand in current cards section
   // 传 overridePot：_computeBattlePot 从自由文本反推底池，多动作场景下会算错
-  const tableHtml = renderBattleTable(s, autoBattle.pot);
-  const boardDisplay = abBoardChips();
+  const tableHtml = renderBattleTable(s, autoBattle.pot, autoBattle.seats);
   const handDisplay = abCardChipsHtml(autoBattle.seats.find(x => x.isUser)?.holeCards);
   const userStack = autoBattle.seats.find(x => x.isUser);
-  const isHU = autoBattle.gameType.startsWith('hu');
-  const gameLabel = isHU
-    ? `单挑 ${autoBattle.stackBB}BB`
-    : ({'6max-100bb':'6人 100BB','6max-50bb':'6人 50BB','6max-25bb':'6人 25BB','9max-100bb':'9人 100BB'})[autoBattle.gameType] || autoBattle.gameType;
-  // 单挑里 SB 就是按钮位，显示成 BTN/SB 更清楚
-  const posLabel = isHU
-    ? (autoBattle.userPos === 'sb' ? 'BTN/SB' : 'BB')
-    : (autoBattle.userPos ? autoBattle.userPos.toUpperCase() : '-');
-  const spotRow = isHU && autoBattle.spotLabel
-    ? `<div><span class="label">场景:</span><span class="value">${escapeHtml(autoBattle.spotLabel)} · ${escapeHtml(autoBattle.spotSource || '')}</span></div>`
+  const gameLabel = ({'6max-100bb':'6人 100BB','6max-50bb':'6人 50BB','6max-25bb':'6人 25BB','9max-100bb':'9人 100BB'})[autoBattle.gameType] || autoBattle.gameType;
+  const posLabel = autoBattle.userPos ? autoBattle.userPos.toUpperCase() : '-';
+  const spotRow = autoBattle.presetLabel
+    ? `<div><span class="label">场景:</span><span class="value">${escapeHtml(autoBattle.presetLabel)} · ${escapeHtml(autoBattle.presetSource || '')}</span></div>`
     : '';
   stage.className = 'battle-stage';
-  stage.innerHTML = `
-    ${tableHtml}
-    <div class="battle-card">
-      <div class="battle-card-title">当前场景</div>
-      <div class="battle-card-body">
-        <div><span class="label">游戏:</span><span class="value">${escapeHtml(gameLabel)}</span></div>
-        ${spotRow}
-        <div><span class="label">你的位置:</span><span class="value">${posLabel}</span></div>
-        <div><span class="label">手牌:</span>${handDisplay || '(无)'}</div>
-        <div><span class="label">公共牌:</span>${boardDisplay}</div>
-        <div><span class="label">筹码:</span><span class="value">${Math.round(userStack?.stack || 0)} BB</span></div>
-        <div><span class="label">底池:</span><span class="value">${autoBattle.pot.toFixed(1)} BB</span></div>
-        <div><span class="label">需跟注:</span><span class="value">${(autoBattle.highBet - (autoBattle.seats.find(x=>x.isUser)?.contributed || 0)).toFixed(1)} BB</span></div>
-      </div>
-    </div>
-  `;
+  const street = {preflop:'翻牌前', flop:'翻牌', turn:'转牌', river:'河牌', showdown:'摊牌'}[autoBattle.street];
+  stage.innerHTML = `${tableHtml}<div class="ab-hand-strip"><b>${street} · ${posLabel}</b>${handDisplay}<span>后手 ${userStack?.stack.toFixed(1)} BB</span><span>${escapeHtml(gameLabel)}</span>${spotRow}</div>`;
 }
 
 /**
@@ -9190,7 +9515,8 @@ function abFormatActionHistory(byPos) {
 function abActionText(a) {
   if (a.action === 'fold') return '弃牌';
   if (a.action === 'check') return '看牌';
-  if (a.action === 'call') return `跟注 ${a.amount.toFixed(1)}BB`;
+  if (a.action === 'call') return a.amount > 0 ? `跟注 ${a.amount.toFixed(1)}BB` : '看牌';
+  if (a.limp) return `跛入 ${a.amount.toFixed(1)}BB`;
   if (a.action === 'bet') return `下注 ${a.amount.toFixed(1)}BB`;
   if (a.action === 'raise') return `加注到 ${a.amount.toFixed(1)}BB`;
   if (a.action === 'allin') return `全下 ${a.amount.toFixed(1)}BB`;
@@ -9203,6 +9529,23 @@ function abActionText(a) {
  */
 function abActivePlayers() {
   return autoBattle.seats.filter(s => !s.folded);
+}
+
+const abBB = n => Math.round(n * 10) / 10;
+function abBetLimits(seat) {
+  const owed = Math.max(0, abBB(autoBattle.highBet - seat.contributed));
+  const opponent = autoBattle.seats.some(s => s !== seat && !s.folded && !s.allIn && s.stack > 0);
+  return {
+    call: Math.min(owed, seat.stack), max: abBB(seat.stack + seat.contributed),
+    min: abBB(autoBattle.highBet + autoBattle.minRaise),
+    // 已行动者只有面对至少一个完整增量时才重开（可由多个短全下累计）。
+    canRaise: !seat.folded && !seat.allIn && opponent && seat.stack > owed && (!seat.hasActed || owed >= autoBattle.minRaise),
+    needsAction: !seat.folded && !seat.allIn && seat.stack > 0 && (owed > 0 || (!seat.hasActed && opponent))
+  };
+}
+function abScheduleNext(delay) {
+  const version = autoBattle.turnVersion;
+  setTimeout(() => { if (version === autoBattle.turnVersion) abRunNext(); }, delay);
 }
 
 /**
@@ -9223,87 +9566,73 @@ function abUpdateUI() {
 
   // Action buttons (only when it's user's turn)
   const actions = document.getElementById('abActions');
+  abLockSettings(autoBattle.active);
   const status = document.getElementById('abStatus');
   const result = document.getElementById('abResult');
   if (autoBattle.handOver) {
     actions.innerHTML = '';
-    status.textContent = '';
+    status.textContent = '本手已结束，可查看复盘或再来一手。';
+    document.getElementById('abStopBtn').disabled = true;
     result.style.display = 'block';
     return;
   }
   const actor = autoBattle.seats[autoBattle.actorIdx];
-  if (!actor || !actor.isUser) {
-    actions.innerHTML = '<span class="info">等待 AI 行动中…</span>';
+  if (!actor || !autoBattle.active || !abBetLimits(actor).needsAction || abActivePlayers().length < 2) {
+    actions.innerHTML = '';
+    status.textContent = '';
+    return;
+  }
+  if (!actor.isUser) {
+    actions.replaceChildren();
     status.textContent = `轮到: ${actor ? actor.pos.toUpperCase() : '-'} (AI)`;
   } else {
-    const callAmt = autoBattle.highBet - actor.contributed;
-    const canCheck = callAmt <= 0;
+    const { call: callAmt, max: maxTotal, canRaise, min: minTotal } = abBetLimits(actor);
+    const canCheck = callAmt === 0;
     const isPreflop = autoBattle.street === 'preflop';
-    const maxTotal = actor.contributed + actor.stack;
 
-    // Generate sizing options for raise/bet
-    let sizingBtns = '';
-    if (isPreflop) {
-      // 翻前：按当前最高注的倍数给尺度（未开池时 highBet=1，结果与旧的固定预设一致）
-      // 3-bet/4-bet 底池的 highBet 很大，用固定预设会被全部过滤光，所以必须按倍数生成
-      // 金额一律向上取整到 0.1BB：向下取整会让按钮金额掉到最小加注线以下（=非法加注）
-      const ceilBB = (x) => Math.ceil(x * 10 - 1e-9) / 10;
-      const minTotal = autoBattle.highBet + autoBattle.minRaise;
-      const mults = [2, 2.5, 3, 3.5, 4, 5, 6];
-      const cands = mults.map(m => autoBattle.highBet * m).concat([minTotal]);
-      const seen = new Set();
-      const sizes = cands
-        .map(ceilBB)
-        .filter(bb => bb >= minTotal - 0.001 && bb <= maxTotal + 0.001)
-        .filter(bb => { if (seen.has(bb)) return false; seen.add(bb); return true; })
-        .sort((a, b) => a - b);
-      // 兜底：至少给一个最小合法加注，绝不能让用户无牌可打
-      if (!sizes.length) {
-        const min = ceilBB(minTotal);
-        if (min <= maxTotal + 0.001) sizes.push(min);
+    const kind = autoBattle.highBet === 0 ? 'bet' : 'raise';
+    const verb = kind === 'bet' ? '下注' : '加注到';
+    const sizes = new Map();
+    if (canRaise) {
+      const addSize = (bb, label) => {
+        if (bb >= minTotal && bb < maxTotal && !sizes.has(bb)) sizes.set(bb, label);
+      };
+      addSize(minTotal, '最小');
+      if (isPreflop) {
+        for (const m of [2, 2.5, 3, 3.5, 4, 5, 6]) addSize(Math.ceil(autoBattle.highBet * m * 10 - 1e-9) / 10, `${m} 倍`);
+      } else {
+        for (const [m, label] of [[1/3,'1/3'],[1/2,'1/2'],[2/3,'2/3'],[3/4,'3/4'],[1,'1'],[1.25,'1.25'],[1.5,'1.5']]) {
+          addSize(abBB(autoBattle.highBet + autoBattle.pot * m), `${label} 池`);
+        }
       }
-      sizingBtns = sizes
-        .map(bb => `<button class="battle-action-btn raise" data-ab-action="raise" data-amount="${bb.toFixed(1)}">⚡ 加注到 ${bb.toFixed(1)}BB</button>`)
-        .join('');
-    } else {
-      // 翻后：底池倍数（1/3、1/2、2/3、3/4、1x、1.25x、1.5x）
-      const isBet = autoBattle.highBet === 0;
-      const fractions = [
-        {mult: 1/3, label: '1/3P'},
-        {mult: 1/2, label: '1/2P'},
-        {mult: 2/3, label: '2/3P'},
-        {mult: 3/4, label: '3/4P'},
-        {mult: 1.0, label: '1P'},
-        {mult: 1.25, label: '1.25P'},
-        {mult: 1.5, label: '1.5P'},
-      ];
-      sizingBtns = fractions.map(f => {
-        const total = isBet
-          ? f.mult * autoBattle.pot
-          : autoBattle.highBet + f.mult * autoBattle.pot;
-        // 至少要达到最小加注（highBet + minRaise）才合法
-        const minLegal = autoBattle.highBet + autoBattle.minRaise;
-        if (total < minLegal - 0.001) return '';
-        if (total > maxTotal + 0.001) return '';
-        const action = isBet ? 'bet' : 'raise';
-        const icon = isBet ? '💰' : '⚡';
-        const verb = isBet ? '下注' : '加注';
-        return `<button class="battle-action-btn raise" data-ab-action="${action}" data-amount="${total.toFixed(1)}">${icon} ${verb} ${f.label} (${total.toFixed(1)}BB)</button>`;
-      }).join('');
+      sizes.set(maxTotal, '全下');
     }
 
     actions.innerHTML = `
       <span class="info">你的行动 (需跟注: <b>${callAmt > 0 ? callAmt.toFixed(1)+'BB' : '0'}</b>, 底池: ${autoBattle.pot.toFixed(1)}BB)</span>
-      <button class="battle-action-btn fold" data-ab-action="fold">😐 弃牌</button>
+      ${canCheck ? '' : '<button class="battle-action-btn fold" data-ab-action="fold">弃牌</button>'}
       ${canCheck
         ? `<button class="battle-action-btn call" data-ab-action="check">✋ 看牌</button>`
         : `<button class="battle-action-btn call" data-ab-action="call">📞 跟注 ${callAmt.toFixed(1)}BB</button>`}
-      ${sizingBtns}
-      <button class="battle-action-btn allin" data-ab-action="allin">💀 全下 ${actor.stack.toFixed(1)}BB</button>
+      ${canRaise ? `<div class="ab-size-row"><label>本街总额 <select data-ab-size><option value="">选择尺度</option>${[...sizes].map(([bb,label]) => `<option value="${bb}">${label} · ${bb.toFixed(1)} BB</option>`).join('')}</select></label><button class="battle-action-btn raise" data-ab-confirm disabled>确认${verb}</button></div>` : ''}
     `;
-    status.textContent = `轮到你行动`;
-    document.querySelectorAll('#abActions .battle-action-btn').forEach(btn => {
-      btn.addEventListener('click', () => abUserAct(btn.dataset.abAction, btn.dataset.amount));
+    status.textContent = '轮到你行动';
+    const version = autoBattle.turnVersion;
+    const select = actions.querySelector('[data-ab-size]');
+    if (select) {
+      const confirmBtn = actions.querySelector('[data-ab-confirm]');
+      select.onchange = () => {
+        const total = Number(select.value);
+        confirmBtn.disabled = !sizes.has(total);
+        confirmBtn.textContent = total ? `确认${total === maxTotal ? '全下到' : verb} ${total.toFixed(1)} BB` : `确认${verb}`;
+      };
+      confirmBtn.onclick = () => {
+        const total = Number(select.value);
+        if (version === autoBattle.turnVersion && sizes.has(total)) abUserAct(total === maxTotal ? 'allin' : kind, total);
+      };
+    }
+    actions.querySelectorAll('[data-ab-action]').forEach(btn => {
+      btn.addEventListener('click', () => { if (version === autoBattle.turnVersion) abUserAct(btn.dataset.abAction, btn.dataset.amount); });
     });
   }
 }
@@ -9329,8 +9658,9 @@ async function abRunNext() {
     abEndHand([active[0].pos], '其他人都弃牌');
     return;
   }
-  // If everyone is all-in, run out remaining streets automatically
-  if (active.every(s => s.allIn)) {
+  // 无人可应注时直接发到底；唯一有筹码者若尚欠跟注，仍须先决定跟或弃。
+  const funded = active.filter(s => !s.allIn && s.stack > 0);
+  if (!funded.length || (funded.length === 1 && !abBetLimits(funded[0]).needsAction)) {
     abUpdateUI();
     while (autoBattle.street !== 'showdown' && !autoBattle.handOver) {
       abAdvanceStreetNoActor();
@@ -9342,7 +9672,7 @@ async function abRunNext() {
     abAdvanceStreet();
     if (autoBattle.handOver) return;
     if (autoBattle.street !== 'showdown') {
-      setTimeout(abRunNext, 250);
+      abScheduleNext(250);
       return;
     }
   }
@@ -9352,18 +9682,25 @@ async function abRunNext() {
   if (actor.isUser) return; // wait for user
   // AI turn: ask LLM
   document.getElementById('abStatus').textContent = `AI ${actor.pos.toUpperCase()} 思考中…`;
+  const version = autoBattle.turnVersion;
+  if (autoBattle.pendingAI === version) return;
+  autoBattle.pendingAI = version;
+  const current = () => autoBattle.active && !autoBattle.handOver && version === autoBattle.turnVersion;
+  let action;
   try {
-    const action = await abAskAI(actor);
-    abApplyAction(actor, action);
-    abLogAction(actor, action);
-    abUpdateUI();
-    setTimeout(abRunNext, 350);
+    action = await abAskAI(actor);
   } catch (err) {
-    abLog(`<span class="fold">[错误] AI 决策失败: ${escapeHtml(err.message)} — ${actor.pos.toUpperCase()} 默认弃牌</span>`);
-    abApplyAction(actor, { action: 'fold', amount: 0 });
-    abUpdateUI();
-    setTimeout(abRunNext, 200);
+    if (!current()) return;
+    abLog(`<span class="fold">[错误] AI 决策失败: ${escapeHtml(err.message)}</span>`);
+    action = { action: 'fold' };
+  } finally {
+    if (autoBattle.pendingAI === version) autoBattle.pendingAI = null;
   }
+  if (!current()) return;
+  const applied = abApplyAction(actor, action);
+  if (applied) abLogAction(actor, applied);
+  abUpdateUI();
+  abScheduleNext(350);
 }
 
 /**
@@ -9385,6 +9722,7 @@ function abStreetClosed() {
  * 发新公共牌、重置 hasActed/highBet/minRaise、设置首位行动者（SB 后的第一位活跃玩家）
  */
 function abAdvanceStreet() {
+  autoBattle.turnVersion++;
   // Reset per-street flags
   for (const s of autoBattle.seats) {
     if (!s.folded) {
@@ -9438,6 +9776,7 @@ function abAdvanceStreet() {
  * 不重置行动者，因为不再需要任何人行动
  */
 function abAdvanceStreetNoActor() {
+  autoBattle.turnVersion++;
   for (const s of autoBattle.seats) {
     if (!s.folded) s.contributed = 0;
   }
@@ -9478,13 +9817,16 @@ function abAdvanceStreetNoActor() {
  * @param {object} seat 座位对象
  * @param {{action:string, amount:number}} action 动作
  */
-function abApplyAction(seat, action) {
+function abApplyAction(seat, request) {
+  if (!autoBattle.active || autoBattle.handOver || !seat || autoBattle.seats[autoBattle.actorIdx] !== seat ||
+      abActivePlayers().length < 2 || !abBetLimits(seat).needsAction) return null;
+  const action = abNormalizeAction(request, seat);
   const amt = action.amount || 0;
   const payChips = (pay) => {
-    seat.stack -= pay;
-    seat.contributed += pay;
-    seat.totalContrib += pay;
-    autoBattle.pot += pay;
+    seat.stack = abBB(seat.stack - pay);
+    seat.contributed = abBB(seat.contributed + pay);
+    seat.totalContrib = abBB(seat.totalContrib + pay);
+    autoBattle.pot = abBB(autoBattle.pot + pay);
     if (seat.stack === 0) seat.allIn = true;
   };
   if (action.action === 'fold') {
@@ -9494,25 +9836,19 @@ function abApplyAction(seat, action) {
   } else if (action.action === 'call') {
     // amount 已是增量，直接投入（不能当成总额，否则 SB 会算出 0 差额而永远配不平）
     payChips(Math.min(Math.max(amt, 0), seat.stack));
-  } else if (action.action === 'raise' || action.action === 'bet') {
-    const need = amt - seat.contributed;
-    payChips(Math.min(Math.max(need, 0), seat.stack));
-    const raiseSize = amt - autoBattle.highBet;
-    if (raiseSize > 0) autoBattle.minRaise = raiseSize;
-    autoBattle.highBet = amt;
-  } else if (action.action === 'allin') {
-    payChips(Math.min(Math.max(amt, 0), seat.stack));
-    seat.allIn = true;
-    const raiseSize = amt - autoBattle.highBet;
-    if (raiseSize > 0) autoBattle.minRaise = raiseSize;
-    autoBattle.highBet = Math.max(autoBattle.highBet, amt);
+  } else { // bet / raise / allin 都是本街总额；短码跟注已规范化成 call
+    payChips(abBB(amt - seat.contributed));
+    const raiseSize = abBB(seat.contributed - autoBattle.highBet);
+    if (raiseSize >= autoBattle.minRaise) autoBattle.minRaise = raiseSize;
+    autoBattle.highBet = seat.contributed;
   }
   seat.hasActed = true;
   seat.lastAction = action;
   autoBattle.actionHistory.push({ pos: seat.pos, ...action });
 
-  // Advance to next actor (clockwise), skipping folded/all-in
+  autoBattle.turnVersion++;
   abAdvanceActor();
+  return action;
 }
 
 /**
@@ -9528,12 +9864,13 @@ function abAdvanceActor() {
   for (let i = 1; i <= positions.length; i++) {
     const nextPos = positions[(startIdx + i) % positions.length];
     const nextIdx = autoBattle.seats.findIndex(s => s.pos === nextPos);
-    if (nextIdx >= 0 && !autoBattle.seats[nextIdx].folded && !autoBattle.seats[nextIdx].allIn) {
+    if (nextIdx >= 0 && abBetLimits(autoBattle.seats[nextIdx]).needsAction) {
       autoBattle.actorIdx = nextIdx;
       return true;
     }
   }
-  return false; // no more actors — all remaining are all-in
+  autoBattle.actorIdx = -1;
+  return false; // 无待行动者，下一步过街/结算
 }
 
 /**
@@ -9549,6 +9886,12 @@ function abLogAction(seat, action) {
   if (action.action === 'allin') cls = 'allin';
   if (action.action === 'raise' || action.action === 'bet') cls = 'raise';
   if (action.action === 'call') cls = 'call';
+  const entry = autoBattle.actionHistory[autoBattle.actionHistory.length - 1];
+  if (entry && entry.pos === seat.pos) entry.street = autoBattle.street;
+  if (seat.reviewContext && !seat.isUser) {
+    if (entry && entry.pos === seat.pos) entry.review = seat.reviewContext;
+    seat.reviewContext = '';
+  }
   const prefix = seat.isUser ? 'user ' : '';
   abLog(`<span class="${prefix}${cls}">${who}: ${txt}</span>`);
 }
@@ -9644,7 +9987,7 @@ function _abPreflopHeuristicDecision(seat, callAmt, minRaise) {
      - 成牌：按牌型给基础分；一对再细分「超对 / 顶对 / 中对 / 底对 / 公共牌对子」
      - 听牌：同花听牌（4 张同花）、顺子听牌（开挂 / 卡挂）、两者兼具
      - 超牌：底牌比牌面最大牌还大的张数
-   strength ≈ 对随机一手牌的胜率（0~1），用于决定下注 / 跟注 / 加注 / 弃牌。
+   strength 只用于本地策略排序，不代表对对手范围的胜率。
    ============================================================================ */
 
 /**
@@ -9658,36 +10001,18 @@ function _abCardsLeft(street) {
   return 0;
 }
 
-/**
- * 顺子听牌检测：找出所有「只差 1 张就能成顺子」的补牌
- * @param {string[]} cards 手牌 + 公共牌
- * @returns {{outs:number, type:string|null}} outs=补牌点数种类数（1=卡挂，>=2=开挂）
- */
-function _abStraightDrawInfo(cards) {
-  const have = new Set(cards.map(abRankIndex));
-  const windows = [
-    [12, 0, 1, 2, 3],                                        // A2345（轮子）
-    [0, 1, 2, 3, 4], [1, 2, 3, 4, 5], [2, 3, 4, 5, 6], [3, 4, 5, 6, 7],
-    [4, 5, 6, 7, 8], [5, 6, 7, 8, 9], [6, 7, 8, 9, 10], [7, 8, 9, 10, 11],
-    [8, 9, 10, 11, 12]
-  ];
-  const missing = new Set();
-  for (const w of windows) {
-    let hit = 0;
-    for (const r of w) if (have.has(r)) hit++;
-    if (hit === 4) for (const r of w) if (!have.has(r)) missing.add(r);
+function _abStraightDrawRanks(hole, board) {
+  const ranks = new Set(hole.concat(board).map(abRankIndex));
+  const shared = new Set(board.map(abRankIndex));
+  const draws = new Set();
+  for (let top = 3; top <= 12; top++) {
+    const window = Array.from({length: 5}, (_, i) => (top - i + 13) % 13);
+    const missing = window.filter(r => !ranks.has(r));
+    if (missing.length === 1 && window.filter(r => !shared.has(r)).length > 1) draws.add(missing[0]);
   }
-  if (!missing.size) return { outs: 0, type: null };
-  return { outs: missing.size, type: missing.size >= 2 ? 'open' : 'gut' };
+  return draws;
 }
 
-/**
- * 翻牌后手牌强度评估：返回对随机一手牌的近似胜率（0~1）
- * @param {string[]} hole 底牌
- * @param {string[]} board 公共牌
- * @param {string} street 当前街（flop/turn/river）
- * @returns {{strength:number, hasMade:boolean, hasDraw:boolean, desc:string, cat:number}}
- */
 function _abPostflopEval(hole, board, street) {
   const all = hole.concat(board);
   const allRanks = all.map(abRankIndex);
@@ -9735,32 +10060,42 @@ function _abPostflopEval(hole, board, street) {
     base = 0.20 + overcards * 0.09 + (boardTop <= 5 ? 0.06 : 0);
   }
 
-  // 公共牌自己成的顺子/同花：我们的底牌没提升牌型，大概率落后
-  if (board.length === 5 && (best.cat === 4 || best.cat === 5)) {
-    if (abEval5(board).cat === best.cat) base *= 0.5;
-  }
+  const playsBoard = board.length === 5 && abEval5(board).score === best.score;
+  const privatePair = holeRanks[0] === holeRanks[1] || holeRanks.some(r => boardRanks.includes(r));
+  const sharedSet = best.cat <= 3 && !privatePair;
+  if (playsBoard || sharedSet) base = 0.20;
+  const suitCounts = AB_SUITS.map(s => all.filter(c => abSuit(c) === s).length);
+  const flushSuit = left && best.cat < 5 ? AB_SUITS.find((s, i) => suitCounts[i] === 4 && hole.some(c => abSuit(c) === s)) : null;
+  const straightRanks = left && best.cat < 4 ? _abStraightDrawRanks(hole, board) : new Set();
+  const drawOuts = (flushSuit ? 9 : 0) + straightRanks.size * (flushSuit ? 3 : 4);
+  const draw = [flushSuit && '同花听牌', straightRanks.size >= 2 ? '双向顺听牌' : straightRanks.size ? '卡顺听牌' : null].filter(Boolean).join('＋');
+  const lockedSplit = playsBoard && (best.cat === 9 || (best.cat === 4 && boardRanks.includes(12) && boardRanks.includes(11) && AB_SUITS.every(s => board.filter(c => abSuit(c) === s).length < 3)));
+  return { strength: base, playsBoard, lockedSplit, drawOuts, draw, desc: best.desc, cat: best.cat };
+}
 
-  // ---------- 听牌 ----------
-  const suitTotal = {}, suitHole = {};
-  for (const c of all) suitTotal[abSuit(c)] = (suitTotal[abSuit(c)] || 0) + 1;
-  for (const c of hole) suitHole[abSuit(c)] = (suitHole[abSuit(c)] || 0) + 1;
-  const flushDraw = left >= 1 && AB_SUITS.some(s => suitTotal[s] === 4 && suitHole[s] >= 1);
-  const straight = _abStraightDrawInfo(all);
-  const straightDraw = left >= 1 && straight.outs > 0;
-
-  let drawBonus = 0;
-  if (flushDraw && straightDraw) drawBonus = street === 'flop' ? 0.30 : 0.18;
-  else if (flushDraw) drawBonus = street === 'flop' ? 0.22 : 0.14;
-  else if (straightDraw) drawBonus = straight.outs >= 2 ? (street === 'flop' ? 0.16 : 0.11) : (street === 'flop' ? 0.08 : 0.05);
-  if (base >= 0.72) drawBonus *= 0.5;            // 已经是强牌，听牌只是锦上添花
-
-  return {
-    strength: Math.min(0.99, base + drawBonus),
-    hasMade: best.cat >= 1,
-    hasDraw: flushDraw || straightDraw,
-    desc: best.desc,
-    cat: best.cat
-  };
+function _abPostflopSpot(seat, callAmt) {
+  const {board, street, pot, highBet} = autoBattle;
+  const hand = _abPostflopEval(seat.holeCards, board, street);
+  const texture = _analyzeBoard(board);
+  const active = abActivePlayers();
+  const order = abActionOrder(autoBattle.gameType, street);
+  const inPosition = active.filter(s => !s.allIn).every(s => order.indexOf(s.pos) <= order.indexOf(seat.pos));
+  const effective = Math.min(seat.stack, Math.max(0, ...active.filter(s => s !== seat).map(s => Math.max(0, s.stack + s.contributed - seat.contributed))));
+  const price = Math.min(seat.stack, callAmt);
+  const ceiling = seat.totalContrib + price;
+  const eligiblePot = autoBattle.seats.reduce((sum, s) => sum + Math.min(s.totalContrib, ceiling), 0);
+  const odds = price ? price / (eligiblePot + price) : 0;
+  const card = board[board.length - 1];
+  const earlier = board.slice(0, -1);
+  const completesFlush = board.length > 3 && earlier.filter(c => abSuit(c) === abSuit(card)).length === 2;
+  const overcard = board.length > 3 && earlier.every(c => abRankIndex(c) < abRankIndex(card));
+  const changed = [completesFlush && '新牌带来第三张同花', overcard && '新牌高于此前牌面'].filter(Boolean).join('、');
+  const preflopRaise = autoBattle.actionHistory.filter(a => (!a.street || a.street === 'preflop') && ['raise', 'bet', 'allin'].includes(a.action)).at(-1);
+  const canCbet = street === 'flop' && preflopRaise?.pos === seat.pos && !seat.hasActed;
+  const wet = texture.category === '湿润' || texture.isMonotone || AB_SUITS.some(s => board.filter(c => abSuit(c) === s).length >= 3);
+  const streets = {flop:'翻牌', turn:'转牌', river:'河牌'};
+  const note = `${streets[street]} ${board.map(abCardLabel).join(' ')} · ${active.length} 人${inPosition ? '，最后行动' : '，非最后行动'} · ${texture.category}面${changed ? '（' + changed + '）' : ''} · ${hand.desc}${hand.playsBoard ? '（公牌即最佳五张）' : ''}${hand.draw ? '，' + hand.draw : ''} · 有效后手 ${effective.toFixed(1)} BB，底池 ${pot.toFixed(1)} BB${price ? `，跟注 ${price.toFixed(1)} BB（直接赔率门槛 ${(100 * odds).toFixed(0)}%）` : '，可过牌'}`;
+  return {hand, wet, completesFlush, overcard, canCbet, inPosition, multiway: active.length > 2, pot, highBet, price, odds, effective, note};
 }
 
 /**
@@ -9776,57 +10111,36 @@ function _abSizeToAction(total, maxTotal, facingBet) {
   return { action: facingBet ? 'raise' : 'bet', amount: amt };
 }
 
-/**
- * 翻牌后兜底决策（无 LLM 时使用）：
- *   - 无人下注：强牌价值下注（约 40%~60% 底池），其余看牌
- *   - 面对下注：把手牌强度和底池赔率比较，决定加注 / 跟注 / 弃牌
- * @param {object} seat AI 座位
- * @param {number} callAmt 当前需跟注额
- * @param {number} minRaise 最低加注到
- * @returns {{action:string, amount:number}}
- */
-function _abPostflopHeuristicDecision(seat, callAmt, minRaise) {
-  const ev = _abPostflopEval(seat.holeCards, autoBattle.board, autoBattle.street);
-  const s = ev.strength;
-  const pot = autoBattle.pot;
-  const maxTotal = seat.contributed + seat.stack;
-
-  if (callAmt <= 0) {
-    if (s >= 0.72) return _abSizeToAction(Math.max(pot * 0.6, minRaise), maxTotal, false);   // 强牌价值下注
-    if (s >= 0.55) return _abSizeToAction(Math.max(pot * 0.4, minRaise), maxTotal, false);   // 顶对/好牌小注
-    return { action: 'check', amount: 0 };
+function _abPostflopHeuristicDecision(seat, callAmt, minRaise, spot = _abPostflopSpot(seat, callAmt)) {
+  const {hand, wet, completesFlush, overcard, canCbet, inPosition, multiway, pot, highBet, price, odds, effective} = spot;
+  const s = hand.strength;
+  const maxTotal = seat.stack + seat.contributed;
+  const call = {action: price ? 'call' : 'check', amount: price};
+  if (hand.lockedSplit) return call;
+  const size = fraction => _abSizeToAction(Math.min(seat.contributed + effective, Math.max(minRaise, highBet + pot * fraction)), maxTotal, price > 0);
+  if (!price) {
+    if (s >= 0.62) return size(wet ? 0.70 : 0.50);
+    if (s >= 0.55 && !multiway && !completesFlush && (!wet || inPosition)) return size(0.33);
+    if (canCbet && inPosition && !wet && !multiway && s >= 0.28 && effective > pot) return size(0.33);
+    if (hand.drawOuts >= 8 && inPosition && !multiway && effective >= pot) return size(0.50);
+    return call;
   }
-
-  // 面对下注：底池赔率 = 跟注额 / (底池 + 跟注额)
-  const potOdds = callAmt / (pot + callAmt);
-  if (s >= 0.72) return _abSizeToAction(Math.max(autoBattle.highBet + pot * 0.6, minRaise), maxTotal, true);
-  if (s >= potOdds + 0.08) return { action: 'call', amount: Math.min(callAmt, seat.stack) };
-  if (s >= potOdds && (ev.hasMade || ev.hasDraw)) return { action: 'call', amount: Math.min(callAmt, seat.stack) };
-  return { action: 'fold', amount: 0 };
+  if (s >= (wet || multiway ? 0.82 : 0.72) && effective > price) return size(0.65);
+  if (s >= 0.72) return call;
+  const largeBet = odds >= 0.30;
+  const requiredStrength = (largeBet ? 0.55 : odds >= 0.19 ? 0.43 : 0.34) + (multiway ? 0.08 : 0) + (wet && largeBet ? 0.05 : 0) + (overcard && s < 0.55 ? 0.03 : 0);
+  if (s >= requiredStrength) return call;
+  // 成听牌的补牌不一定能赢；不把两街命中率用于只购买一张牌的跟注。
+  if (hand.drawOuts && hand.drawOuts / (50 - autoBattle.board.length) * (multiway ? 0.75 : 0.90) >= odds) return call;
+  return {action: 'fold', amount: 0};
 }
 
 /**
- * 无 LLM 时的统一兜底决策入口：按当前街选择翻牌前 HS 逻辑或翻牌后成牌/听牌逻辑
- * @param {object} seat AI 座位
- * @param {number} callAmt 当前需跟注额
- * @param {number} minRaise 最低加注到
- * @returns {{action:string, amount:number}}
- */
-function _abHeuristicDecision(seat, callAmt, minRaise) {
-  if (autoBattle.board.length > 0) return _abPostflopHeuristicDecision(seat, callAmt, minRaise);
-  return _abPreflopHeuristicDecision(seat, callAmt, minRaise);
-}
-
-// 没填 API Key 时只在第一次提示弹窗，避免每个 AI 回合都弹出挡住牌桌
-let _abApiKeyPrompted = false;
-
-/**
- * 位置显示名：单挑里 SB 就是按钮位，显示成 BTN/SB 更清楚
+ * 位置显示名
  * @param {string} pos 位置 key
  * @returns {string}
  */
 function abPosDisplayName(pos) {
-  if (autoBattle.mode === 'hu' && pos === 'sb') return 'BTN/SB';
   return String(pos || '').toUpperCase();
 }
 
@@ -9838,47 +10152,36 @@ function abPosDisplayName(pos) {
  * @returns {Promise<{action:string, amount:number}>} 规范化后的决策
  */
 async function abAskAI(seat) {
-  const { apiKey, provider } = getApiCreds();
   const callAmt = autoBattle.highBet - seat.contributed;
-  const minRaise = Math.max(autoBattle.highBet + autoBattle.minRaise, autoBattle.highBet * 2);
+  const limits = abBetLimits(seat);
+  const minRaise = limits.min;
+  const turn = autoBattle.turnVersion;
 
-  // 没填 Key 时不再抛错阻塞流程，而是提示用户并回退到启发式决策（弹窗只弹一次，不挡牌局）
-  if (!apiKey) {
-    if (!_abApiKeyPrompted && typeof promptForApiKey === 'function') {
-      _abApiKeyPrompted = true;
-      promptForApiKey();
-    }
-    console.warn('[abAskAI] 未设置 API Key，回退到启发式决策');
-    return _abHeuristicDecision(seat, callAmt, minRaise);
-  }
-
-  const systemPrompt = getEffectiveSystemPrompt();
+  const spot = autoBattle.board.length ? _abPostflopSpot(seat, callAmt) : null;
+  const localDecision = () => {
+    if (!spot) return _abPreflopHeuristicDecision(seat, callAmt, minRaise);
+    const decision = abNormalizeAction(_abPostflopHeuristicDecision(seat, callAmt, minRaise, spot), seat);
+    const reason = decision.action === 'fold' ? '这手牌不足以支付当前价格' :
+      decision.action === 'check' ? '免费保留摊牌机会，不扩大底池' :
+      decision.action === 'call' ? (spot.hand.lockedSplit ? '公牌锁定平局' : '按当前价格继续，不主动扩大底池') :
+      spot.hand.strength >= 0.55 ? '向较弱的牌收取价值' : spot.hand.drawOuts ? '用听牌半诈唬，弃牌与补牌都可能获益' : '利用单挑位置和翻前主动权小注';
+    seat.reviewContext = `本地策略 · ${reason} · ${spot.note}`;
+    return decision;
+  };
+  if (!battleOpenAIModel || battleOfflineReason) return localDecision();
 
   const handTxt = seat.holeCards.map(abCardLabel).join(' ');
   const boardTxt = autoBattle.board.length ? autoBattle.board.map(abCardLabel).join(' ') : '(翻牌前无公共牌)';
   const historyTxt = autoBattle.actionHistory.length ? autoBattle.actionHistory.map(a => {
-    return `${a.pos.toUpperCase()} ${abActionText(a)}`;
+    return `[${a.street || 'preflop'}] ${a.pos.toUpperCase()} ${abActionText(a)}`;
   }).join('；') : '(无人行动)';
-  const validActions = callAmt <= 0
-    ? 'check / bet / raise / allin'
-    : `fold / call ${callAmt.toFixed(1)}BB / raise / allin (你还有 ${seat.stack.toFixed(1)}BB 筹码)`;
+  const validActions = [limits.call > 0 ? `fold / call ${limits.call.toFixed(1)}BB` : 'check',
+    limits.canRaise && limits.max >= minRaise ? (autoBattle.highBet > 0 ? 'raise' : 'bet') : '',
+    limits.canRaise ? 'allin' : ''].filter(Boolean).join(' / ');
 
-  // 翻牌后额外上下文：街、剩余公共牌、成牌、存活人数、位置关系、底池赔率
-  const streetNames = { flop: '翻牌', turn: '转牌', river: '河牌' };
-  const streetName = streetNames[autoBattle.street] || autoBattle.street;
-  const leftCards = _abCardsLeft(autoBattle.street);
-  const activeSeats = abActivePlayers();
-  const activeCount = activeSeats.length;
-  const order = abActionOrder(autoBattle.gameType, autoBattle.street);
-  const lastActing = activeSeats.slice().sort((a, b) => order.indexOf(b.pos) - order.indexOf(a.pos))[0];
-  const inPosition = !!(lastActing && lastActing.pos === seat.pos);
-  const potOddsPct = callAmt > 0 ? Math.round(100 * callAmt / (autoBattle.pot + callAmt)) : 0;
-  const postflopCtx = autoBattle.board.length ? `街: ${streetName}（还剩 ${leftCards} 张公共牌）
-你的成牌: ${abBestHandFrom7(seat.holeCards, autoBattle.board).desc}
-牌局中还有 ${activeCount} 人未弃牌 | 位置关系: ${inPosition ? '有位置（最后行动）' : '无位置（前面还有人行动）'}${callAmt > 0 ? `
-跟注需要的底池赔率: ${potOddsPct}%（牌力需要至少 ${potOddsPct}% 胜率才值得跟注）` : ''}` : '';
+  const postflopCtx = spot ? `${spot.note}。结合本街和前街的下注线选择价值下注、半诈唬、控池或抓诈唬；河牌不再有听牌。不要将成牌等级视为权益。` : '';
 
-  const basePrompt = `你是德州扑克 GTO AI，正在自动对战中。你扮演 ${abPosDisplayName(seat.pos)} 位置。${autoBattle.mode === 'hu' ? '\n【单挑底池】这桌只有你和对手 2 个人（单挑里 BTN 就是小盲 SB）。' : ''}
+  const basePrompt = `你正在进行无限注德州扑克训练。你扮演 ${abPosDisplayName(seat.pos)} 位置。按实际行动史判断主动方，不要假定对手的底牌。
 
 【关键】你必须只输出一个 JSON 对象，不要任何其他文字、解释、Markdown 或代码块标记。
 
@@ -9907,44 +10210,34 @@ ${validActions}
 
 直接输出 JSON：`;
 
-  const fallbackPrompt = `回复格式: {"action":"<fold|call|check|raise|allin>","amount":<n>}
+  const fallbackPrompt = `可选动作: ${validActions}。下注/加注填本街目标总额，最小 ${minRaise.toFixed(1)} BB（短码全下除外）。回复格式: {"action":"动作","amount":数字}
 你扮演 ${abPosDisplayName(seat.pos)}，底牌 ${handTxt}，公共牌 ${boardTxt}，底池 ${autoBattle.pot.toFixed(1)}BB，需跟注 ${callAmt.toFixed(1)}BB，筹码 ${seat.stack.toFixed(1)}BB。
 ${postflopCtx}
 行动史: ${historyTxt || '(无)'}
 请只输出一个 JSON 对象:`;
 
-  async function callOnce(prompt) {
-    const messages = [{ role: 'user', content: prompt }];
-    // MiniMax 在自定义系统提示词下偶发空回复，用 assistant 前缀续写规避
-    if (provider === 'minimax' && systemPrompt && systemPrompt !== DEFAULT_SYSTEM_PROMPT) {
-      messages.push({ role: 'assistant', content: ' ' });
-    }
-    const { text } = await llmRequest({
-      messages,
-      system: '你是德州扑克 GTO AI 玩家。严格按照 JSON 格式输出决策，不输出任何其他文字。',
-      effort: LLM_EFFORT_SIMPLE
-    });
-    return text;
-  }
-
   let raw = '';
   let err = null;
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (turn !== autoBattle.turnVersion) throw new Error('该行动已结束');
     const prompt = attempt === 0 ? basePrompt : fallbackPrompt;
     try {
-      raw = await callOnce(prompt);
+      raw = await abRequestOpenAI('decision', prompt);
       const obj = abParseAIDecision(raw);
       if (obj) {
+        if (spot) seat.reviewContext = '模型决策 · ' + spot.note;
         return abNormalizeAction(obj, seat, callAmt, minRaise);
       }
       err = new Error('解析失败 (尝试 ' + (attempt + 1) + ')');
     } catch (e) {
       err = e;
+      break;
     }
   }
-  // LLM 两次都失败：回退到启发式决策，避免卡住对战流程
-  console.warn('[abAskAI] LLM 解析失败，回退到启发式决策: ' + (err ? err.message : 'unknown'), raw ? raw.substring(0, 100) : '(空响应)');
-  return _abHeuristicDecision(seat, callAmt, minRaise);
+  if (turn !== autoBattle.turnVersion) throw new Error('该行动已结束');
+  battleOfflineReason = err?.message || 'OpenAI 回复无效';
+  abShowEngine();
+  return localDecision();
 }
 
 // Parse the LLM response, accepting JSON or fallback plain-text
@@ -9964,23 +10257,14 @@ function abParseAIDecision(raw) {
   if (jsonMatch) {
     try {
       const obj = JSON.parse(jsonMatch[0]);
-      if (obj.action) return obj;
+      if (/^(fold|call|check|raise|bet|all[ -]?in|[34]-?bet)$/i.test(String(obj.action))) return obj;
+      return null;
     } catch (_) {}
   }
-  // Fallback: extract action keyword + optional number
-  const lower = s.toLowerCase();
-  let action = null, amount = 0;
-  if (/\ball[\s-]?in\b/.test(lower) || /全下/.test(s)) action = 'allin';
-  else if (/\bcall\b/.test(lower) || /跟注/.test(s)) action = 'call';
-  else if (/\bcheck\b/.test(lower) || /看牌/.test(s)) action = 'check';
-  else if (/\braise\b/.test(lower) || /加注/.test(s)) action = 'raise';
-  else if (/\bbet\b/.test(lower) || /下注/.test(s)) action = 'bet';
-  else if (/\bfold\b/.test(lower) || /弃牌/.test(s)) action = 'fold';
-  if (!action) return null;
-  // Find a number near the action
-  const numMatch = s.match(/(?:amount|到|加到|raise\s*to|bet)?\s*[:：]?\s*(\d+(?:\.\d+)?)/i);
-  if (numMatch) amount = parseFloat(numMatch[1]);
-  return { action, amount };
+  const plain = s.match(/^(all[ -]?in|call|check|raise|bet|fold|全下|跟注|过牌|看牌|加注|下注|弃牌)(?:\s*(?:to|到)?\s*(\d+(?:\.\d+)?)\s*(?:BB)?)?[。.!]?$/i);
+  if (!plain) return null;
+  const names = {全下:'allin',跟注:'call',过牌:'check',看牌:'check',加注:'raise',下注:'bet',弃牌:'fold'};
+  return {action: names[plain[1]] || plain[1].toLowerCase(), amount: Number(plain[2] || 0)};
 }
 
 // Normalize action to valid game action with proper amount
@@ -9996,33 +10280,18 @@ function abParseAIDecision(raw) {
  * @param {number} minRaise 最小合法加注总额
  * @returns {{action:string, amount:number}} 规范化后的动作
  */
-function abNormalizeAction(obj, seat, callAmt, minRaise) {
-  let action = String(obj.action || 'fold').toLowerCase().replace(/[\s-]+/g, '');
+function abNormalizeAction(obj, seat) {
+  const { call, min, max, canRaise } = abBetLimits(seat);
+  let action = String(obj?.action || 'fold').toLowerCase().replace(/[\s-]+/g, '');
   if (action === 'all') action = 'allin';
-  if (action === '3bet' || action === '3-bet') action = 'raise';
-  if (action === '4bet' || action === '4-bet') action = 'raise';
-  let amount = parseFloat(obj.amount);
-  if (!isFinite(amount)) amount = 0;
-  if (action === 'check') {
-    // 面对下注时不能看牌（否则本街永远配不平，牌局会卡死）→ 自动转成跟注
-    if (callAmt > 0) return { action: 'call', amount: Math.min(callAmt, seat.stack) };
-    return { action: 'check', amount: 0 };
+  if (action === '3bet' || action === '4bet') action = 'raise';
+  if (['raise', 'bet', 'allin'].includes(action) && canRaise) {
+    const requested = parseFloat(obj.amount);
+    const amount = action === 'allin' ? max : Math.min(max, Math.max(min, Number.isFinite(requested) ? abBB(requested) : min));
+    return { action: amount === max ? 'allin' : autoBattle.highBet ? 'raise' : 'bet', amount };
   }
-  if (action === 'fold') {
-    return { action, amount: 0 };
-  }
-  if (action === 'call') {
-    return { action: 'call', amount: Math.min(callAmt, seat.stack) };
-  }
-  if (action === 'raise' || action === 'bet') {
-    if (!amount || amount <= 0) amount = minRaise;
-    if (amount < autoBattle.highBet + autoBattle.minRaise) amount = autoBattle.highBet + autoBattle.minRaise;
-    amount = Math.min(amount, seat.stack + seat.contributed);
-    return { action: amount >= seat.stack + seat.contributed ? 'allin' : 'raise', amount };
-  }
-  if (action === 'allin') {
-    return { action: 'allin', amount: seat.stack + seat.contributed };
-  }
+  if (!call) return { action: 'check', amount: 0 };
+  if (['check', 'call', 'allin', 'bet', 'raise'].includes(action)) return { action: 'call', amount: call };
   return { action: 'fold', amount: 0 };
 }
 
@@ -10032,18 +10301,13 @@ function abNormalizeAction(obj, seat, callAmt, minRaise) {
  * @param {number|string} [amount] raise/bet 时按钮带的目标总注额（BB）
  */
 function abUserAct(action, amount) {
-  const seat = autoBattle.seats.find(s => s.isUser);
-  if (!seat) return;
-  if (action === 'raise' || action === 'bet') amount = parseFloat(amount);
-  if (action === 'allin') amount = seat.stack + seat.contributed;
-  if (action === 'call') {
-    const callAmt = autoBattle.highBet - seat.contributed;
-    amount = Math.min(callAmt, seat.stack);
-  }
-  abApplyAction(seat, { action, amount });
-  abLogAction(seat, { action, amount });
+  const seat = autoBattle.seats[autoBattle.actorIdx];
+  if (!seat?.isUser) return;
+  const applied = abApplyAction(seat, { action, amount });
+  if (!applied) return;
+  abLogAction(seat, applied);
   abUpdateUI();
-  setTimeout(abRunNext, 200);
+  abScheduleNext(200);
 }
 
 /* ----- 5-card hand evaluator (returns higher = better) -----
@@ -10105,9 +10369,8 @@ function abEval5(cards) {
     if (countVals[0] === 2) return 1; // one pair
     return 0; // high card
   })();
-  // Tiebreakers: cat, then countRanks ordering, then individual kickers
-  const tiebreakers = countRanks.map(([r,c]) => [r, c]).concat(ranks.map(r => [r, 0])).slice(0, 8);
-  const score = cat * 1e10 + tiebreakers.reduce((acc, [r, c], i) => acc + r * Math.pow(20, 6 - i*1), 0);
+  const kickers = isStraight ? [straightHigh] : countRanks.map(([r]) => r);
+  const score = cat * 1e10 + kickers.reduce((sum, rank, i) => sum + rank * 13 ** (4 - i), 0);
   const labels = ['高牌','一对','两对','三条','顺子','同花','葫芦','四条','同花顺','皇家同花顺'];
   return { cat, score, desc: `${labels[cat]} (${ranks.map(r => AB_RANK_ORDER[r]).join('')})` };
 }
@@ -10156,16 +10419,8 @@ function abBestHandFrom7(hole, board) {
  * 然后调用 abEndHand 收尾
  */
 function abShowdown() {
-  const active = abActivePlayers();
-  const results = active.map(s => ({
-    seat: s,
-    hand: abBestHandFrom7(s.holeCards, autoBattle.board),
-  }));
-  results.sort((a, b) => b.hand.score - a.hand.score);
-  const winners = [];
-  const topScore = results[0].hand.score;
-  for (const r of results) if (r.hand.score === topScore) winners.push(r);
-  abEndHand(winners.map(r => r.seat.pos), 'showdown');
+  const scores = new Map(abActivePlayers().map(s => [s.pos, abBestHandFrom7(s.holeCards, autoBattle.board).score]));
+  abEndHand([], 'showdown', scores);
 }
 
 /**
@@ -10174,11 +10429,11 @@ function abShowdown() {
  *   2. 每个层 L：把 "从上一层到 L" 这部分乘以"投入 ≥ L 的人数"作为新一层底池
  *   3. 该层底池的合格赢家 = "投入 ≥ L 且未弃牌"的位置
  *
- * 例：A=100、B=200、C=300 三人都到摊牌 → 3 池：300 (A+B+C) / 200 (B+C) / 100 (C)
- * 例：A=100 弃牌，B=100、C=300 到摊牌 → 2 池：200 (B+C，A 已弃不计入) / 200 (C)
+ * 例：A=100、B=200、C=300 三人摊牌 → 主池 300，边池 200，退 C 100。
+ * 例：A=100 弃牌，B=100、C=300 到摊牌 → 主池 300（只有 B/C 有资格），退 C 200。
  *
  * @param {Array} seats 座位数组，每项含 {pos, totalContrib, folded}
- * @returns {Array<{amount:number, eligible:string[]}>}
+ * @returns {Array<{amount:number, eligible?:string[], refund?:string}>}
  */
 function _calcBattleSidePots(seats) {
   const sortedContribs = [...new Set(seats.map(s => s.totalContrib))].sort((a, b) => a - b);
@@ -10186,37 +10441,44 @@ function _calcBattleSidePots(seats) {
   let prev = 0;
   for (const lvl of sortedContribs) {
     if (lvl <= prev) continue;
-    const tierDelta = lvl - prev;
-    const contributorsCount = seats.filter(s => s.totalContrib >= lvl).length;
-    const eligible = seats.filter(s => s.totalContrib >= lvl && !s.folded).map(s => s.pos);
-    if (tierDelta > 0 && contributorsCount > 0 && eligible.length > 0) {
-      pots.push({ amount: tierDelta * contributorsCount, eligible });
+    const contributors = seats.filter(s => s.totalContrib >= lvl);
+    const eligible = contributors.filter(s => !s.folded).map(s => s.pos);
+    const amount = abBB((lvl - prev) * contributors.length);
+    const last = pots[pots.length - 1];
+    if (contributors.length === 1) {
+      pots.push({ amount, refund: contributors[0].pos });
+    } else if (last && (eligible.length === 0 || last.eligible.length === eligible.length)) {
+      last.amount = abBB(last.amount + amount);
+    } else {
+      pots.push({ amount, eligible });
     }
     prev = lvl;
   }
   return pots;
 }
 
-/**
- * 计算用户在该手牌的最终获得（只在用户是赢家时有意义）：
- *   把每层边池在用户合格 + 是赢家时累加 (pot / 该层赢家数)
- *
- * @param {Array} seats 座位数组
- * @param {string[]} winnerPositions 摊牌赢家位置 key 列表
- * @param {string} userPos 用户位置 key
- * @returns {number} 用户本手赢得的 BB 数（0 表示不是赢家或不合格）
- */
-function _calcBattleUserPayout(seats, winnerPositions, userPos) {
-  const winnerSet = new Set(winnerPositions);
-  const pots = _calcBattleSidePots(seats);
-  let payout = 0;
-  for (const pot of pots) {
-    if (!pot.eligible.includes(userPos)) continue;
-    const eligibleWinners = pot.eligible.filter(p => winnerSet.has(p));
-    if (eligibleWinners.length === 0) continue;
-    payout += pot.amount / eligibleWinners.length;
+// 每层只比较该层有资格的玩家；平局零头从按钮左边起顺时针发放。
+function abSettlePots(scores) {
+  const winners = new Set();
+  const payouts = new Map();
+  const order = abActionOrder(autoBattle.gameType, 'river');
+  const credit = (pos, bb) => payouts.set(pos, abBB((payouts.get(pos) || 0) + bb));
+  for (const pot of _calcBattleSidePots(autoBattle.seats)) {
+    if (pot.refund) {
+      credit(pot.refund, pot.amount);
+      autoBattle.pot = abBB(autoBattle.pot - pot.amount); // 结果卡展示实际可争夺的底池
+      abLog(`<span class="info">${pot.refund.toUpperCase()} 未被跟注，退回 ${pot.amount.toFixed(1)} BB</span>`);
+      continue;
+    }
+    const best = Math.max(...pot.eligible.map(pos => scores.get(pos)));
+    const tied = order.filter(pos => pot.eligible.includes(pos) && scores.get(pos) === best);
+    const chips = Math.round(pot.amount * 10);
+    tied.forEach((pos, i) => {
+      winners.add(pos);
+      credit(pos, (Math.floor(chips / tied.length) + (i < chips % tied.length ? 1 : 0)) / 10);
+    });
   }
-  return payout;
+  return { payouts, winners: [...winners] };
 }
 
 /**
@@ -10241,7 +10503,8 @@ function abLogAllHands(winnerPositions, title) {
  * @returns {string}
  */
 function abAllHandsHtml(winnerPositions) {
-  return autoBattle.seats.map(s => {
+  const review = autoBattle.actionHistory.filter(a => a.review).map(a => `<div>${escapeHtml(a.pos.toUpperCase() + ' ' + abActionText(a) + ' · ' + a.review)}</div>`).join('');
+  const hands = autoBattle.seats.map(s => {
     const who = s.isUser ? '你' : s.pos.toUpperCase();
     const winner = winnerPositions.includes(s.pos);
     const hand = abBestHandFrom7(s.holeCards, autoBattle.board);
@@ -10250,6 +10513,7 @@ function abAllHandsHtml(winnerPositions) {
     }
     return `<div style="color:${winner ? '#ffeaa7' : '#b2bec3'}">${who}: ${abCardChipsHtml(s.holeCards)} → <b>${hand.desc}</b>${winner ? ' 🏆' : ''}</div>`;
   }).join('');
+  return hands + (review ? `<details><summary>翻后复盘：AI 行动时看到了什么</summary>${review}</details>` : '');
 }
 
 /**
@@ -10257,17 +10521,23 @@ function abAllHandsHtml(winnerPositions) {
  * @param {string[]} winnerPositions 赢家位置 key 列表（多人平分底池）
  * @param {string} reason 结束原因，如 'showdown'、'user_folded'、'其他人都弃牌'
  */
-function abEndHand(winnerPositions, reason) {
+function abEndHand(winnerPositions, reason, scores) {
+  if (autoBattle.handOver) return;
+  autoBattle.turnVersion++;
   autoBattle.handOver = true;
   autoBattle.active = false;
   const userSeat = autoBattle.seats.find(s => s.isUser);
+  let wonAmount = 0;
+  const active = abActivePlayers();
+  // 用户提前弃牌且仍有多人争池时不虚构赢家；只记录用户已经投入的损失。
+  if (scores || active.length === 1) {
+    const settlement = abSettlePots(scores || new Map([[active[0].pos, 0]]));
+    winnerPositions = settlement.winners;
+    for (const s of autoBattle.seats) s.stack = abBB(s.stack + (settlement.payouts.get(s.pos) || 0));
+    wonAmount = settlement.payouts.get(userSeat.pos) || 0;
+  }
   const userWon = winnerPositions.includes(userSeat.pos);
-  // 真正的边池分配：每人按 totalContrib（整手累计投入）归入自己的边池，再按赢家摊牌排名分摊。
-  // 原实现是 "底池 / 赢家数" 平均分，忽略了有人 all-in 后只投了一部分的情况。
-  const wonAmount = userWon
-    ? _calcBattleUserPayout(autoBattle.seats, winnerPositions, userSeat.pos)
-    : 0;
-  const net = userWon ? (wonAmount - userSeat.totalContrib) : -userSeat.totalContrib;
+  const net = abBB(wonAmount - userSeat.totalContrib);
   if (userWon) autoBattle.stats.wins++;
   autoBattle.stats.hands++;
   autoBattle.stats.net += net;
@@ -10320,13 +10590,25 @@ function abEndHand(winnerPositions, reason) {
 /**
  * 启动自动对战 UI 状态：禁用开始按钮、启用停止按钮、清空日志、起一手
  */
+function abLockSettings(locked) {
+  for (const id of ['abMode','abGameType','abUserPos']) document.getElementById(id).disabled = locked;
+}
+
 async function abStartAutoBattle() {
+  battleOfflineReason = '';
+  abShowEngine();
+  abLockSettings(true);
+  document.getElementById('abStage').replaceChildren();
+  document.getElementById('abStatus').textContent = '正在准备牌局…';
+  const result = document.getElementById("abResult");
+  result.replaceChildren();
+  result.style.display = "none";
   document.getElementById('abStartBtn').disabled = true;
   document.getElementById('abAgainBtn').disabled = true;
   document.getElementById('abStopBtn').disabled = false;
   document.getElementById('abLog').innerHTML = '';
-  if (document.getElementById('abMode').value === 'hu') {
-    await abStartHUSpot();
+  if (document.getElementById('abMode').value === 'preset') {
+    await _abStartPresetHand();
   } else {
     abStartHand();
   }
@@ -10336,25 +10618,23 @@ async function abStartAutoBattle() {
  * 停止自动对战：把 active/handOver 置位让事件循环退出；恢复按钮可用
  */
 function abStopAutoBattle() {
+  autoBattle.turnVersion++;
+  document.getElementById('abActions').innerHTML = '';
   autoBattle.active = false;
   autoBattle.handOver = true;
-  document.getElementById('abStatus').textContent = '已停止';
+  abLockSettings(false);
+  if (autoBattle.seats.length) abRenderScenarioInStage();
+  document.getElementById('abStatus').textContent = '已停止，本手不计入成绩。';
   document.getElementById('abStartBtn').disabled = false;
   document.getElementById('abAgainBtn').disabled = false;
   document.getElementById('abStopBtn').disabled = true;
 }
 
-/**
- * 完整重置自动对战：停止当前手、清零 stats、清空日志/结果卡
- */
-function abResetAutoBattle() {
+function abConfirmStop() {
+  if (document.getElementById('abStopBtn').disabled) return true;
+  if (!window.confirm('结束当前手牌？本手不计入成绩，之前的成绩会保留。')) return false;
   abStopAutoBattle();
-  autoBattle.stats = { hands: 0, wins: 0, net: 0 };
-  document.getElementById('abLog').innerHTML = '';
-  document.getElementById('abResult').style.display = 'none';
-  abUpdateUI();
-  document.getElementById('abStartBtn').disabled = false;
-  document.getElementById('abAgainBtn').disabled = true;
+  return true;
 }
 
 /**
@@ -10362,29 +10642,40 @@ function abResetAutoBattle() {
  * @param {boolean} show true 显示，false 隐藏
  */
 function abToggleAutoBattleUI(show) {
+  if (show) abShowEngine();
+  document.getElementById('abPracticePanel').hidden = show;
   document.getElementById('autoBattleWrap').style.display = show ? 'block' : 'none';
+  document.getElementById(show ? 'abBack' : 'autoBattleBtn').focus();
 }
 
 /**
  * 按当前模式切换自动对战面板的控件可见性
- *   单挑场景：显示「深度/场景」，隐藏「桌型/位置」（单挑的位置由场景决定）
- *   多人对战：显示「桌型/位置」，隐藏「深度/场景」
+ *   预设场景：6 人桌，AI 预设整条翻前动作线，翻牌后你和最后的加注者单挑
+ *   多人对战：从翻牌前自由开打
  */
 function abApplyModeUI() {
-  const isHU = document.getElementById('abMode').value === 'hu';
-  autoBattle.mode = isHU ? 'hu' : 'multi';
-  const show = (id, on) => {
-    const el = document.getElementById(id);
-    if (el) el.style.display = on ? '' : 'none';
-  };
-  show('abGameTypeLabel', !isHU); show('abGameType', !isHU);
-  show('abUserPosLabel', !isHU); show('abUserPos', !isHU);
-  show('abHuDepthLabel', isHU); show('abHuDepth', isHU);
-  show('abHuSpotLabel', isHU); show('abHuSpot', isHU);
+  const isPreset = document.getElementById('abMode').value === 'preset';
+  autoBattle.mode = isPreset ? 'preset' : 'multi';
+  // 预设翻前剧本使用 6 人桌的位置序列
+  const gameTypeSel = document.getElementById('abGameType');
+  if (gameTypeSel) {
+    for (const opt of gameTypeSel.options) {
+      opt.disabled = isPreset && opt.value.startsWith('9max');
+    }
+    if (isPreset && gameTypeSel.value.startsWith('9max')) {
+      gameTypeSel.value = '6max-100bb';
+    }
+  }
+  // 预设场景里用户是最后的跟注者，必须排在对手之后，所以 UTG 不可选
+  const userPosSel = document.getElementById('abUserPos');
+  const previousPos = userPosSel.value;
+  const positions = abPositionsFor(gameTypeSel.value).filter(pos => !isPreset || pos !== "utg");
+  userPosSel.replaceChildren(new Option("随机", "random"), ...positions.map(pos => new Option(POS_DISPLAY[pos] || pos.toUpperCase(), pos)));
+  userPosSel.value = positions.includes(previousPos) ? previousPos : "random";
   const hint = document.getElementById('abModeHint');
   if (hint) {
-    hint.textContent = isHU
-      ? '单挑：你的位置由场景决定（SRP / 3-bet 你在 BTN/SB，面对开池 / 4-bet 你在 BB）。场景由 AI 出题，AI 不可用时回退到内置模板。'
+    hint.textContent = isPreset
+      ? '预设场景：AI 随机出一条翻前动作线（开池 / SRP / 隔离 / 3-bet / 挤压 / 4-bet），其余位置弃牌，翻牌后你和最后的加注者单挑。AI 不可用时回退到内置模板。'
       : '提示: 每手结束后可点"再来一手"重置状态继续下一局。';
   }
 }
@@ -10405,18 +10696,15 @@ document.getElementById('battleStartBtn').addEventListener('click', startBattle)
 document.getElementById('battleNextBtn').addEventListener('click', startBattle);
 document.getElementById('battleShowBtn').addEventListener('click', showBattleHint);
 document.getElementById('battleResetBtn').addEventListener('click', resetBattleScore);
-document.getElementById('autoBattleBtn').addEventListener('click', () => {
-  abToggleAutoBattleUI(true);
-  abResetAutoBattle();
-});
-document.getElementById('autoBattleResetBtn').addEventListener('click', () => {
-  abResetAutoBattle();
-  abToggleAutoBattleUI(false);
+document.getElementById('autoBattleBtn').addEventListener('click', () => abToggleAutoBattleUI(true));
+document.getElementById('abBack').addEventListener('click', () => {
+  if (abConfirmStop()) abToggleAutoBattleUI(false);
 });
 document.getElementById('abStartBtn').addEventListener('click', abStartAutoBattle);
 document.getElementById('abAgainBtn').addEventListener('click', abStartAutoBattle);
-document.getElementById('abStopBtn').addEventListener('click', abStopAutoBattle);
+document.getElementById('abStopBtn').addEventListener('click', abConfirmStop);
 document.getElementById('abMode').addEventListener('change', abApplyModeUI);
+document.getElementById('abGameType').addEventListener('change', abApplyModeUI);
 abApplyModeUI();
 
 /* ============================================================
@@ -10726,82 +11014,110 @@ function _weightedPick(arr) {
   return arr[arr.length - 1];
 }
 
-function _calcEquityMonteCarlo({ hero, villain, board = [], samples = 500 }) {
-  // 1) 规范化公共牌并扩展双方范围
-  const normalizedBoard = board.map(_normalizeCard).filter(Boolean);
-  const blockedFromBoard = new Set(normalizedBoard);
-  const heroCombos = _rangeToWeightedCombos(hero, [...blockedFromBoard]);
-  const villainCombos = _rangeToWeightedCombos(villain, [...blockedFromBoard]);
-
-  if (heroCombos.length === 0 || villainCombos.length === 0) {
-    return { equity: 0, wins: 0, ties: 0, losses: 0, total: 0, error: '无效范围或无可用组合' };
+function _calcRangeMap(text) {
+  const map = new Map();
+  for (const token of text.trim().split(/[\s,]+/).filter(Boolean)) {
+    const m = /^([a-z\d]+(?:\+|-[a-z\d]+)?)(?::(\d+(?:\.\d+)?|\.\d+))?$/i.exec(token);
+    if (!m) return null;
+    const pct = m[2] === undefined ? 100 : Number(m[2]);
+    const keys = expandRange(m[1]);
+    if (pct > 100 || !keys.length) return null;
+    for (const key of keys) map.set(key, pct);
   }
+  return map.size ? map : null;
+}
 
-  // 2) 构建 52 张牌池（扣除公共牌；hero/villain 的 combo 不预先占用，靠加权抽样+冲突跳过处理）
-  const used = new Set([...blockedFromBoard]);
-  const deck = [];
-  for (const r of RANKS) {
-    for (const s of SUITS) {
-      const card = r + s.name;
-      if (!used.has(card)) deck.push(card);
+function _calcExplicitHand(text) {
+  const m = /^((?:10|[2-9TJQKA])[cdhs])[\s,]*((?:10|[2-9TJQKA])[cdhs])$/i.exec(text.trim());
+  return m && m.slice(1).map(_normalizeCard);
+}
+
+function _calcRangeCombos(text, board) {
+  const cards = _calcExplicitHand(text);
+  if (cards) {
+    if (cards[0] === cards[1]) return { error: '底牌重复' };
+    if (cards.some(c => board.includes(c))) return { error: '底牌与公共牌冲突' };
+    return [{ cards, weight: 1, handKey: cards.join('') }];
+  }
+  const map = _calcRangeMap(text);
+  if (!map) return { error: '范围格式错误' };
+  const combos = [];
+  for (const [handKey, pct] of map) {
+    if (!pct) continue;
+    for (const cards of _handToCombos(handKey)) {
+      if (!cards.some(c => board.includes(c))) combos.push({ cards, weight: pct / 100, handKey });
     }
   }
+  return combos;
+}
 
-  const cardsNeeded = 5 - normalizedBoard.length;  // 还需要发几张公共牌
+function _equityInputs(hero, villain, board, samples) {
+  if (!Number.isSafeInteger(samples) || samples < 1) return { error: '采样数须为正整数' };
+  if (board.length > 5) return { error: '公共牌最多 5 张' };
+  if (board.some(c => !/^(?:10|[2-9TJQKA])[cdhs]$/i.test(c))) return { error: '公共牌格式错误' };
+  board = board.map(_normalizeCard);
+  if (new Set(board).size !== board.length) return { error: '公共牌重复' };
+  const hc = _calcRangeCombos(hero, board), vc = _calcRangeCombos(villain, board);
+  if (hc.error || vc.error) return { error: hc.error ? '我方：' + hc.error : '对手：' + vc.error };
+  return { hc, vc, board };
+}
+
+function _calcEquityMonteCarlo({ hero, villain, board = [], samples = 500 }) {
+  const input = _equityInputs(hero, villain, board, samples);
+  const result = !input.error && _simulateLegalPairs(input.hc, input.vc, input.board, samples);
+  return result || { error: input.error || '双方无合法对局组合', equity: null, wins: 0, ties: 0, losses: 0, total: 0 };
+}
+
+function _simulateLegalPairs(hero, villain, board, samples) {
+  // 每个合法对局的概率正比于 w(h)×w(v)，故按 w(h) × 兼容对手的总权重选 h。
+  const legal = (h, v) => !h.cards.includes(v.cards[0]) && !h.cards.includes(v.cards[1]);
+  const rows = [];
+  for (const h of hero) {
+    const mass = villain.reduce((s, v) => legal(h, v) ? s + v.weight : s, 0);
+    if (mass > 0) rows.push({ h, weight: h.weight * mass });
+  }
+  if (!rows.length) return null;
+  const deck = _buildDeck(board);
   let wins = 0, ties = 0, losses = 0, total = 0;
 
   for (let i = 0; i < samples; i++) {
-    const pool = deck.slice();
-    const drawnBoard = _drawCards(pool, cardsNeeded);
-    const fullBoard = normalizedBoard.concat(drawnBoard);
-    // 按权重抽 hero / villain combo（修复混合范围偏置）
-    const hc = _weightedPick(heroCombos);
-    const vc = _weightedPick(villainCombos);
-    if (!hc || !vc) continue;
-    // 防御：若双方牌冲突（极小概率），跳过这次采样
-    const usedCards = new Set([hc.cards[0], hc.cards[1], vc.cards[0], vc.cards[1]]);
-    if (usedCards.size !== 4) continue;
-    const heroBest = abBestHandFrom7(hc.cards, fullBoard);
-    const villBest = abBestHandFrom7(vc.cards, fullBoard);
-    if (!heroBest || !villBest) continue;
-    const pairWeight = hc.weight * vc.weight;
-    total += pairWeight;
-    if (heroBest.score > villBest.score) wins += pairWeight;
-    else if (heroBest.score === villBest.score) ties += pairWeight;
-    else losses += pairWeight;
+    const { h } = _weightedPick(rows);
+    const v = _weightedPick(villain.filter(v => legal(h, v)));
+    const fullBoard = board.length === 5 ? board : board.concat(_drawCards(
+      deck.filter(c => !h.cards.includes(c) && !v.cards.includes(c)), 5 - board.length));
+    const diff = abBestHandFrom7(h.cards, fullBoard).score - abBestHandFrom7(v.cards, fullBoard).score;
+    total++;
+    if (diff > 0) wins++;
+    else if (diff === 0) ties++;
+    else losses++;
   }
 
   const equity = total > 0 ? (wins + ties * 0.5) / total : 0;
   return { equity, wins, ties, losses, total };
 }
 
+function _calcSampleCount(id) {
+  const el = document.getElementById(id), n = el.valueAsNumber;
+  return Number.isSafeInteger(n) && n >= Number(el.min) && n <= Number(el.max) ? n : null;
+}
+
+let _eqTimer, _edTimer, _rpTimer;
 function runEquityCalc() {
+  clearTimeout(_eqTimer);
   const heroStr = (document.getElementById('eqHero').value || '').trim();
   const villStr = (document.getElementById('eqVillain').value || '').trim();
   const boardStr = (document.getElementById('eqBoard').value || '').trim();
-  const samples = parseInt(document.getElementById('eqSamples').value, 10) || 500;
-  if (!heroStr || !villStr) {
-    document.getElementById('eqFormula').textContent = '请输入你的手牌和对手范围';
-    return;
-  }
-  // 解析公共牌
-  const boardCards = boardStr ? boardStr.split(/[\s,]+/).map(_normalizeCard).filter(Boolean) : [];
-  if (boardStr && boardCards.length < boardStr.split(/[\s,]+/).filter(Boolean).length) {
-    document.getElementById('eqFormula').textContent = '⚠ 公共牌格式错误';
-    return;
-  }
-  if (boardCards.length > 5) {
-    document.getElementById('eqFormula').textContent = '⚠ 公共牌最多 5 张';
-    return;
-  }
+  const samples = _calcSampleCount('eqSamples');
+  const boardCards = boardStr ? boardStr.split(/[\s,]+/) : [];
   const eqResult = document.getElementById('eqEquity');
   const winsEl = document.getElementById('eqWins');
   const tiesEl = document.getElementById('eqTies');
   const lossEl = document.getElementById('eqLosses');
   const formulaEl = document.getElementById('eqFormula');
-  eqResult.textContent = '...';
-  formulaEl.textContent = '🎲 模拟中...';
-  setTimeout(() => {
+  for (const el of [eqResult, winsEl, tiesEl, lossEl]) el.textContent = '—';
+  if (!samples) { formulaEl.textContent = '采样数须为 100–5000 的整数'; return; }
+  formulaEl.textContent = '模拟中…';
+  _eqTimer = setTimeout(() => {
     const result = _calcEquityMonteCarlo({ hero: heroStr, villain: villStr, board: boardCards, samples });
     if (result.error) {
       eqResult.textContent = '—';
@@ -10816,7 +11132,7 @@ function runEquityCalc() {
     winsEl.textContent = winsPct + '%';
     tiesEl.textContent = tiesPct + '%';
     lossEl.textContent = lossPct + '%';
-    formulaEl.textContent = `采样 ${samples} 次 · 公共牌 ${boardCards.length} 张${boardCards.length < 5 ? '（自动补足至 5 张）' : ''}· 双方范围均为混合百分比`;
+    formulaEl.textContent = `有效采样 ${result.total} 次 · 公共牌 ${boardCards.length} 张${boardCards.length < 5 ? '（自动补足至 5 张）' : ''} · 平局计半个底池`;
   }, 50);
 }
 
@@ -10839,9 +11155,8 @@ document.getElementById('eqVillain').addEventListener('keydown', (e) => { if (e.
 function _calcDecisionEV(pot, call, equityPct, foldEqPct) {
   const e = equityPct / 100;
   const fE = foldEqPct / 100;
-  // 跟注 EV：胜时拿到 pot + call（包含对手的 call），败时失去 call
-  //   = e × (pot + call) − (1 − e) × call = e × pot + e × call − call + e × call = e × (pot + 2×call) − call
-  const callEV = e * (pot + call) - (1 - e) * call;
+  // 跟注场景的 pot 已含对手下注；仅扣本次新增成本。
+  const callEV = e * (pot + call) - call;
   // 诈唬 EV：下注 call 额。对手 fold 概率 fE，得 pot；call 概率 (1 − fE)，
   //   跟注后胜率 e，胜时拿到 pot + 2×call，败时输 call
   const bluffEV = fE * pot + (1 - fE) * (e * (pot + 2 * call) - call);
@@ -11109,51 +11424,43 @@ function _renderRangeVizGrid(heroMap, villMap) {
  * @returns {object} { heroPct, villPct, overlapPct, heroCombos, villCombos, sharedCombos }
  */
 function _calcRangeOverlapStats(heroMap, villMap) {
-  let heroPct = 0, villPct = 0, overlapPct = 0;
   let heroCombos = 0, villCombos = 0, sharedCombos = 0;
   const allKeys = new Set([...heroMap.keys(), ...villMap.keys()]);
   for (const key of allKeys) {
     const hp = heroMap.get(key) || 0;
     const vp = villMap.get(key) || 0;
-    heroPct += hp;
-    villPct += vp;
-    overlapPct += Math.min(hp, vp);
     const combos = comboCount(key);
     heroCombos += (hp / 100) * combos;
     villCombos += (vp / 100) * combos;
     sharedCombos += (Math.min(hp, vp) / 100) * combos;
   }
   return {
-    heroPct: Math.round(heroPct * 10) / 10,
-    villPct: Math.round(villPct * 10) / 10,
-    overlapPct: Math.round(overlapPct * 10) / 10,
-    heroCombos: Math.round(heroCombos * 10) / 10,
-    villCombos: Math.round(villCombos * 10) / 10,
-    sharedCombos: Math.round(sharedCombos * 10) / 10,
+    heroPct: heroCombos / 1326 * 100,
+    villPct: villCombos / 1326 * 100,
+    overlapPct: sharedCombos / 1326 * 100,
+    heroCombos, villCombos, sharedCombos,
   };
 }
 
 function runRangeViz() {
   const heroStr = (document.getElementById('rvHero').value || '').trim();
   const villStr = (document.getElementById('rvVillain').value || '').trim();
-  if (!heroStr || !villStr) {
-    document.getElementById('rvHeroPct').textContent = '—';
-    document.getElementById('rvVillainPct').textContent = '—';
-    document.getElementById('rvOverlapPct').textContent = '—';
-    document.getElementById('rvHeroCombos').textContent = '—';
-    document.getElementById('rvVillainCombos').textContent = '—';
-    document.getElementById('rvSharedCombos').textContent = '—';
+  const heroMap = _calcRangeMap(heroStr), villMap = _calcRangeMap(villStr);
+  const notice = document.getElementById('rvNotice');
+  if (!heroMap || !villMap) {
+    notice.textContent = `范围 ${!heroMap ? 'A' : 'B'} 为空或格式错误`;
+    document.getElementById('rvGrid').replaceChildren();
+    for (const el of document.querySelectorAll('#rvStats .result-value')) el.textContent = '—';
     return;
   }
-  const heroMap = parseRangeString(heroStr);
-  const villMap = parseRangeString(villStr);
+  notice.textContent = '';
   const stats = _calcRangeOverlapStats(heroMap, villMap);
-  document.getElementById('rvHeroPct').textContent = stats.heroPct.toFixed(1) + '%';
-  document.getElementById('rvVillainPct').textContent = stats.villPct.toFixed(1) + '%';
-  document.getElementById('rvOverlapPct').textContent = stats.overlapPct.toFixed(1) + '%';
-  document.getElementById('rvHeroCombos').textContent = stats.heroCombos.toFixed(0);
-  document.getElementById('rvVillainCombos').textContent = stats.villCombos.toFixed(0);
-  document.getElementById('rvSharedCombos').textContent = stats.sharedCombos.toFixed(0);
+  document.getElementById('rvHeroPct').textContent = stats.heroPct.toFixed(2) + '%';
+  document.getElementById('rvVillainPct').textContent = stats.villPct.toFixed(2) + '%';
+  document.getElementById('rvOverlapPct').textContent = stats.overlapPct.toFixed(2) + '%';
+  document.getElementById('rvHeroCombos').textContent = stats.heroCombos.toFixed(2);
+  document.getElementById('rvVillainCombos').textContent = stats.villCombos.toFixed(2);
+  document.getElementById('rvSharedCombos').textContent = stats.sharedCombos.toFixed(2);
   document.getElementById('rvGrid').innerHTML = _renderRangeVizGrid(heroMap, villMap);
 }
 
@@ -11175,47 +11482,17 @@ document.getElementById('rvVillain').addEventListener('keydown', (e) => { if (e.
  * @returns {Array<{key:string, equity:number, samples:number}>} 按 handKey 数组
  */
 function _calcPerHandEquity({ hero, villain, board = [], samplesPerHand = 80 }) {
-  const normalizedBoard = board.map(_normalizeCard).filter(Boolean);
-  const blockedFromBoard = new Set(normalizedBoard);
-  const heroCombos = _rangeToWeightedCombos(hero, [...blockedFromBoard]);
-  const villCombos = _rangeToWeightedCombos(villain, [...blockedFromBoard]);
-  if (heroCombos.length === 0 || villCombos.length === 0) return [];
-
-  const deck = [];
-  for (const r of RANKS) for (const s of SUITS) {
-    const card = r + s.name;
-    if (!blockedFromBoard.has(card)) deck.push(card);
-  }
-  const cardsNeeded = 5 - normalizedBoard.length;
-
-  // 按 handKey 分组
+  const input = _equityInputs(hero, villain, board, samplesPerHand);
+  if (input.error) return input;
   const perKey = new Map();
-  for (const c of heroCombos) {
+  for (const c of input.hc) {
     if (!perKey.has(c.handKey)) perKey.set(c.handKey, []);
     perKey.get(c.handKey).push(c);
   }
   const results = [];
   for (const [key, combos] of perKey) {
-    let wins = 0, ties = 0, total = 0;
-    for (let i = 0; i < samplesPerHand; i++) {
-      const pool = deck.slice();
-      const drawnBoard = _drawCards(pool, cardsNeeded);
-      const fullBoard = normalizedBoard.concat(drawnBoard);
-      const hc = _weightedPick(combos);
-      const vc = _weightedPick(villCombos);
-      if (!hc || !vc) continue;
-      const usedCards = new Set([hc.cards[0], hc.cards[1], vc.cards[0], vc.cards[1]]);
-      if (usedCards.size !== 4) continue;
-      const hb = abBestHandFrom7(hc.cards, fullBoard);
-      const vb = abBestHandFrom7(vc.cards, fullBoard);
-      if (!hb || !vb) continue;
-      const w = hc.weight * vc.weight;
-      total += w;
-      if (hb.score > vb.score) wins += w;
-      else if (hb.score === vb.score) ties += w;
-    }
-    const equity = total > 0 ? (wins + ties * 0.5) / total : 0;
-    results.push({ key, equity, samples: total });
+    const result = _simulateLegalPairs(combos, input.vc, input.board, samplesPerHand);
+    if (result) results.push({ key, equity: result.equity, samples: result.total });
   }
   return results;
 }
@@ -11224,34 +11501,26 @@ function runEqDist() {
   const heroStr = (document.getElementById('edHero').value || '').trim();
   const villStr = (document.getElementById('edVillain').value || '').trim();
   const boardStr = (document.getElementById('edBoard').value || '').trim();
-  const samplesPerHand = parseInt(document.getElementById('edSamples').value, 10) || 80;
-  if (!heroStr || !villStr) {
-    document.getElementById('edFormula').textContent = '⚠ 请输入范围';
-    return;
-  }
-  const boardCards = boardStr ? boardStr.split(/[\s,]+/).map(_normalizeCard).filter(Boolean) : [];
+  clearTimeout(_edTimer);
+  const samplesPerHand = _calcSampleCount('edSamples');
+  const boardCards = boardStr ? boardStr.split(/[\s,]+/) : [];
   const formulaEl = document.getElementById('edFormula');
-  formulaEl.textContent = '🎲 采样中...';
-  document.getElementById('edMean').textContent = '...';
-  document.getElementById('edMedian').textContent = '...';
-  document.getElementById('edStddev').textContent = '...';
-  document.getElementById('edMin').textContent = '...';
-  document.getElementById('edHigh').textContent = '...';
-  document.getElementById('edMid').textContent = '...';
-  document.getElementById('edLow').textContent = '...';
+  for (const el of document.querySelectorAll('#edStats .result-value')) el.textContent = '—';
   document.getElementById('edHistogram').innerHTML = '';
   document.getElementById('edTopHands').innerHTML = '';
-  setTimeout(() => {
+  if (!samplesPerHand) { formulaEl.textContent = '每手采样数须为 20–500 的整数'; return; }
+  formulaEl.textContent = '采样中…';
+  _edTimer = setTimeout(() => {
     const results = _calcPerHandEquity({ hero: heroStr, villain: villStr, board: boardCards, samplesPerHand });
-    if (results.length === 0) {
-      formulaEl.textContent = '⚠ 范围无有效组合';
+    if (results.error || results.length === 0) {
+      formulaEl.textContent = results.error || '双方无合法对局组合';
       return;
     }
     // 统计
     const equities = results.map(r => r.equity);
     const mean = equities.reduce((s, x) => s + x, 0) / equities.length;
     const sorted = [...equities].sort((a, b) => a - b);
-    const median = sorted[Math.floor(sorted.length / 2)];
+    const median = (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.floor(sorted.length / 2)]) / 2;
     const variance = equities.reduce((s, x) => s + (x - mean) ** 2, 0) / equities.length;
     const stddev = Math.sqrt(variance);
     const min = sorted[0];
@@ -11268,7 +11537,7 @@ function runEqDist() {
     document.getElementById('edHigh').textContent = highCount + ' 手';
     document.getElementById('edMid').textContent = midCount + ' 手';
     document.getElementById('edLow').textContent = lowCount + ' 手';
-    formulaEl.textContent = `${results.length} 手牌 × ${samplesPerHand} 次采样 · 公共牌 ${boardCards.length} 张 · 加权平均`;
+    formulaEl.textContent = `${results.length} 个有效手牌类型 × 每类 ${samplesPerHand} 次有效采样 · 公共牌 ${boardCards.length} 张 · 分布按手牌类型等权统计`;
 
     // 直方图（10 桶）
     const buckets = new Array(10).fill(0);
@@ -11294,7 +11563,7 @@ function runEqDist() {
     // 顶部 10 手牌（按胜率排序）
     const top10 = [...results].sort((a, b) => b.equity - a.equity).slice(0, 10);
     let topHtml = '<table style="width:100%; font-size:11px; border-collapse:collapse;">';
-    topHtml += '<tr style="background:#f8f9fa;"><th style="padding:4px;">手牌</th><th style="padding:4px;">胜率</th><th style="padding:4px;">条</th></tr>';
+    topHtml += '<tr style="background:#f8f9fa;"><th style="padding:4px;">手牌</th><th style="padding:4px;">胜率</th><th style="padding:4px;">有效采样</th></tr>';
     top10.forEach(r => {
       const pct = (r.equity * 100).toFixed(1);
       const color = r.equity >= 0.6 ? '#00b894' : r.equity >= 0.3 ? '#fdcb6e' : '#d63031';
@@ -11326,17 +11595,17 @@ function _calcSPRStrategy(stack, pot, street) {
   if (spr < 2) {
     level = '极低';
     label = 'commit';
-    strategy = `SPR < 2：极低 SPR，**顶对就可以打光**。任何合理顶对 / 超对都应该直接 all-in 或下注到 commit。`;
+    strategy = `剩余筹码不到两倍池；顶对是否愿意打光，取决于较弱成牌或听牌会不会跟。`;
     sizing = '75-100% 底池（甚至 all-in）';
   } else if (spr < 5) {
     level = '低';
     label = 'commit';
-    strategy = `SPR 2-5：低 SPR，**强顶对 + 暗三 + 两对**可以打光。中等顶对 c-bet 一次，看对手反应再决定。`;
+    strategy = `这是一个可能在少数下注内打光的底池。强顶对能否取值，取决于跟注范围，不是只看牌名。`;
     sizing = '60-75% 底池';
   } else if (spr < 10) {
     level = '中';
     label = 'mixed';
-    strategy = `SPR 5-10：中 SPR，需要**真正强的牌**（暗三、两对、顺子）才能打光。顶对通常只能打 1-2 街。`;
+    strategy = `有空间分街下注。持顶对时，先问用当前尺度能让哪些较弱牌跟到下一街。`;
     sizing = '50-66% 底池';
   } else if (spr < 15) {
     level = '高';
@@ -11346,16 +11615,16 @@ function _calcSPRStrategy(stack, pot, street) {
   } else {
     level = '极高';
     label = 'small-ball';
-    strategy = `SPR > 15：极高 SPR，纯 small ball 模式。**只下小注**避免被套池，依赖隐含赔率。`;
+    strategy = `筹码相对深，强牌可规划多街取值，中等牌可控制底池；不要只因可能赢大池就跟注非坚果听牌。`;
     sizing = '25-33% 底池';
   }
   // 街调整
   if (street === 'turn') {
-    strategy += `（转牌：再加 1 街可下注空间，注意摊牌价值削弱）`;
+    strategy += `（转牌：被跟后仅余河牌，先算下一街的底池与剩余筹码）`;
   } else if (street === 'river') {
     strategy += `（河牌：决策一次性，薄价值下注 vs check-call 更重要）`;
   }
-  const remaining = stack + pot;  // 当前还能 bet 的总筹码
+  const remaining = stack; // 底池已在桌上，不属于可追加筹码
   return { spr, level, label, strategy, sizing, remaining };
 }
 
@@ -11458,25 +11727,16 @@ function _calcMultiStreetEV(streets) {
   let cumulative = 0;
   const rows = [];
   for (let i = 0; i < streets.length; i++) {
-    const { action, size, eq } = streets[i];
-    const e = (eq || 0) / 100;
-    let contribution;
-    if (action === 'fold') {
-      // 弃牌 EV = 0（最简化）
-      contribution = -pot * 0.1;  // 简单估算：失去前街投入的部分
-      contribution = 0;
-    } else if (action === 'check') {
-      contribution = 0;  // 看牌 EV = 0（不投入也不获得）
-    } else if (action === 'call' || action === 'bet' || action === 'raise') {
-      // 单街 EV = e × (pot + size) − (1 − e) × size
-      const streetEV = e * (pot + size) - (1 - e) * size;
-      contribution = streetEV;
-      pot += size * 2;  // 双方都投入
-    } else {
-      contribution = 0;
-    }
-    cumulative += contribution;
+    const { action } = streets[i];
+    const eq = Math.min(100, Math.max(0, streets[i].eq));
+    const size = ['bet','call','raise'].includes(action) ? Math.max(0, streets[i].size) : 0;
+    pot += size * 2;
+    // 起始池为零，双方始终等额投入，故我的累计投入是 pot/2。
+    const net = (action === 'fold' ? 0 : eq / 100 * pot) - pot / 2;
+    const contribution = net - cumulative;
+    cumulative = net;
     rows.push({ idx: i, action, size, eq, contribution, cumulative, pot });
+    if (action === 'fold') break;
   }
   return { rows, cumulative };
 }
@@ -11498,7 +11758,7 @@ function runMultiStreetEV() {
   cumEl.textContent = (result.cumulative >= 0 ? '+' : '') + result.cumulative.toFixed(2) + ' BB';
   cumEl.parentElement.className = 'calc-result ' + (result.cumulative > 0 ? 'good' : result.cumulative < 0 ? 'bad' : '');
   document.getElementById('mevBreakdown').textContent =
-    `${_mevStreets.length} 街累计 · 最终底池 ${result.rows[result.rows.length - 1].pot.toFixed(1)} BB`;
+    `${result.rows.length} 街计入 · 最终已匹配底池 ${result.rows[result.rows.length - 1].pot.toFixed(1)} BB`;
   const table = document.getElementById('mevTable');
   const tbody = document.getElementById('mevTableBody');
   table.style.display = '';
@@ -11532,51 +11792,39 @@ document.getElementById('mevRun').addEventListener('click', runMultiStreetEV);
  * @returns {string|null} 标准化为 "AsKd" 形式
  */
 function _normalizeHand(s) {
-  if (!s) return null;
-  const norm = s.replace(/[\s,]/g, '').toUpperCase().replace(/10/g, 'T');
-  if (norm.length !== 4) return null;
-  const cards = [];
-  for (let i = 0; i < 4; i += 2) {
-    cards.push(_normalizeCard(norm.slice(i, i + 2)));
-  }
-  if (cards.some(c => !c) || new Set(cards).size !== 2) return null;
-  return cards.join(' ');
+  const cards = _calcExplicitHand(s || '');
+  return cards && cards[0] !== cards[1] ? cards.join(' ') : null;
 }
 
 function runReplayer() {
-  const pot = parseFloat(document.getElementById('rpPot').value) || 0;
-  const stack = parseFloat(document.getElementById('rpStack').value) || 0;
+  const [pot, stack, myInvest, villInvest] = ['rpPot', 'rpStack', 'rpMyInvest', 'rpVillInvest']
+    .map(id => document.getElementById(id).valueAsNumber);
   const handStr = (document.getElementById('rpHand').value || '').trim();
   const boardStr = (document.getElementById('rpBoard').value || '').trim();
   const villStr = (document.getElementById('rpVillRange').value || '').trim();
-  const samples = parseInt(document.getElementById('rpSamples').value, 10) || 300;
+  clearTimeout(_rpTimer);
+  const samples = _calcSampleCount('rpSamples');
+  document.getElementById('rpEquity').textContent = '—';
+  document.getElementById('rpActions').replaceChildren();
+  document.getElementById('rpRecommendWrap').style.display = 'none';
   const formulaEl = document.getElementById('rpFormula');
+  if ([pot, stack, myInvest, villInvest].some(n => !Number.isFinite(n) || n < 0)) {
+    formulaEl.textContent = '底池、筹码和已投入金额须为非负数';
+    return;
+  }
+  if (!samples) { formulaEl.textContent = '采样数须为 100–2000 的整数'; return; }
   if (!handStr || !villStr) {
     formulaEl.textContent = '⚠ 请输入底牌和对手范围';
     return;
   }
   const heroHand = _normalizeHand(handStr);
   if (!heroHand) {
-    formulaEl.textContent = '⚠ 底牌格式错误（需 4 字符，如 "AsKd"）';
+    formulaEl.textContent = '请输入两张不同的底牌，如 As Kd';
     return;
   }
-  const heroCards = heroHand.split(' ');
-  const boardCards = boardStr ? boardStr.split(/[\s,]+/).map(_normalizeCard).filter(Boolean) : [];
-  if (boardCards.length > 5) {
-    formulaEl.textContent = '⚠ 公共牌最多 5 张';
-    return;
-  }
-  // 阻塞检查
-  const heroSet = new Set(heroCards);
-  if (boardCards.some(c => heroSet.has(c))) {
-    formulaEl.textContent = '⚠ 公共牌与我的底牌冲突';
-    return;
-  }
-  formulaEl.textContent = '🎲 计算中...';
-  document.getElementById('rpEquity').textContent = '...';
-  document.getElementById('rpActions').innerHTML = '';
-  document.getElementById('rpRecommendWrap').style.display = 'none';
-  setTimeout(() => {
+  const boardCards = boardStr ? boardStr.split(/[\s,]+/) : [];
+  formulaEl.textContent = '计算中…';
+  _rpTimer = setTimeout(() => {
     // 1) 计算 hero vs villain 胜率
     const eq = _calcEquityMonteCarlo({ hero: heroHand, villain: villStr, board: boardCards, samples });
     if (eq.error) {
@@ -11600,13 +11848,13 @@ function runReplayer() {
     const candidatesWithEV = candidates.map(c => {
       let ev;
       if (c.size === 0) {
-        ev = 0;  // 看牌 EV 简化为 0
+        ev = eq.equity * pot;  // 假设双方过牌直到摊牌
       } else {
         // 下注/加注 EV = 假设对手 50% 弃牌 + 50% 跟注
         const foldProb = 0.5;
         const callProb = 0.5;
         const evFold = foldProb * pot;  // 对手弃牌赢得底池
-        const evCall = eq.equity * (pot + 2 * c.size) - (1 - eq.equity) * c.size;
+        const evCall = eq.equity * (pot + 2 * c.size) - c.size;
         ev = evFold + callProb * evCall;
       }
       return { ...c, ev };
