@@ -13,7 +13,7 @@ async function start(t, client) {
   return { origin, post };
 }
 
-test('两种对战请求只使用已授权套餐的文本模型', async t => {
+test('只向套餐模型发送对手决策，不接受出题或发牌请求', async t => {
   const calls = [];
   const { origin, post } = await start(t, {
     getSession: async () => ({ status: 'connected', sharing: true, identity: { email: 'private@example.invalid' } }),
@@ -23,13 +23,14 @@ test('两种对战请求只使用已授权套餐的文本模型', async t => {
   const html = await (await fetch(origin)).text();
   assert.match(html, /<meta name="battle-chatgpt-model" content="gpt-6.2-astra">/);
   assert.ok(!html.includes('private@example.invalid'));
-  for (const kind of ['preset','decision']) assert.deepEqual(await (await post(kind)).json(), { text: '{"action":"check"}' });
+  assert.equal((await post('preset')).status, 400);
+  assert.deepEqual(await (await post('decision')).json(), { text: '{"action":"check"}' });
   assert.equal((await post('decision', 'https://example.invalid')).status, 403);
   assert.equal((await post('other')).status, 400);
-  assert.equal(calls.length, 2);
-  for (const opts of calls) { assert.equal(opts.model, 'gpt-6.2-astra'); assert.deepEqual(opts.input, [{ role: 'user', content: '测试牌局 JSON' }]); }
-  assert.match(calls[0].instructions, /行动线/);
-  assert.match(calls[1].instructions, /决策/);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].model, 'gpt-6.2-astra');
+  assert.deepEqual(calls[0].input, [{ role: 'user', content: '测试牌局 JSON' }]);
+  assert.match(calls[0].instructions, /决策/);
 });
 
 test('未授权不推理；同源主动登录后使用套餐实际可选模型，限额错误不泄露详情', async t => {

@@ -5,10 +5,7 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 
 const page = new URL('./poker-range-analyzer.html', import.meta.url);
-const instructions = {
-  preset: '你是无限注德州扑克教练。根据用户给出的牌桌和规则生成合法的翻前行动线和翻牌，只输出 JSON 对象。',
-  decision: '你是无限注德州扑克训练对手。仅根据所给公开行动史、自己的底牌和可选动作决策，只输出包含 action 和 amount 的 JSON 对象。',
-};
+const instructions = '你是无限注德州扑克训练对手。仅根据所给公开行动史、自己的底牌和可选动作决策，只输出包含 action 和 amount 的 JSON 对象。';
 
 function problem(err) {
   if (err.code === 'subscription_sharing_usage_limit_exceeded' || err.status === 429) return [429, 'ChatGPT 套餐用量已达上限或暂时限流'];
@@ -59,12 +56,12 @@ export function battleServer({ client } = {}) {
       let input;
       try { input = JSON.parse(Buffer.concat(chunks).toString()); }
       catch { return json(400, { error: '请求不是有效 JSON' }); }
-      if (!input || !Object.hasOwn(instructions, input.kind) || typeof input.prompt !== 'string' || !input.prompt.trim()) return json(400, { error: '对战请求无效' });
+      if (!input || input.kind !== 'decision' || typeof input.prompt !== 'string' || !input.prompt.trim()) return json(400, { error: '对战请求无效' });
       if (!model) {
         const status = await connection();
         if (status) return json(403, { error: status });
       }
-      const { text } = await client.streamResponse({ model, input: [{ role: 'user', content: input.prompt }], instructions: instructions[input.kind], signal: AbortSignal.timeout(60000) });
+      const { text } = await client.streamResponse({ model, input: [{ role: 'user', content: input.prompt }], instructions, signal: AbortSignal.timeout(60000) });
       if (typeof text !== 'string' || !text.trim()) return json(502, { error: 'ChatGPT 未返回决策文本' });
       return json(200, { text });
     } catch (err) {

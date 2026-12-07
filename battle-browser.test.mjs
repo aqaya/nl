@@ -59,6 +59,24 @@ test('对战牌面和每一步决策来源', { skip: !port && '设置 CHROME_DEB
           o.observe(abLogin, { attributes:true }); abLogin.click();
         })`);
         assert.match(await evaluate('abEngine.textContent'), /ChatGPT 套餐 · test-model/);
+        const deals = await evaluate(`(() => {
+          abMode.value = 'preset'; abUserPos.value = 'sb';
+          const deals = [];
+          for (let i = 0; i < 12; i++) {
+            abStartBtn.click();
+            const holes = autoBattle.seats.flatMap(s => s.holeCards);
+            deals.push([autoBattle.board.slice(), [...holes, ...autoBattle.board, ...autoBattle.deck]]);
+            abStopAutoBattle();
+          }
+          return deals;
+        })()`);
+        for (const [flop, cards] of deals) {
+          assert.equal(flop.length, 3);
+          assert.equal(cards.length, 51);
+          assert.equal(new Set(cards).size, 51);
+        }
+        assert.ok(new Set(deals.map(([flop]) => flop.slice().sort().join(' '))).size > 1);
+        assert.equal(calls, 0);
       }
       const [banner, log] = await evaluate(`(async () => {
         abMode.value = 'multi'; abUserPos.value = 'bb';

@@ -95,7 +95,7 @@
           SB→BB→UTG→…→BTN（BTN 必须最后行动）。改位置时同步更新
           AB_POSTFLOP_ORDER_6MAX / _9MAX 和 abActionOrder。
   - [NOTE] 自动对战已经没有单挑（HU）模式了：现在是「预设场景」（6 人桌 +
-          AI 预设翻前动作线，翻牌后双方单挑）和「多人对战」两种。范围分析器
+          本地模板生成翻前动作线，翻牌后双方单挑）和「多人对战」两种。范围分析器
           仍保留 RANGE_DB 的 hu-100bb / hu-25bb 条目和 buildSeatRing 的 hu 分支
           （那是工具功能，不属于自动对战）。
   - [NOTE] AI 返回 check 但当前有注要跟时，必须转成 call，否则本街注额
@@ -8525,7 +8525,6 @@ const autoBattle = {
   userPos: null,
   mode: 'multi',        // 'multi' 多人对战 | 'preset' 预设场景
   presetLabel: '',      // 预设场景线型标签（SRP 底池 / 3-bet 底池 …）
-  presetSource: '',     // 场景来源（AI 出题 / 内置模板）
   stackBB: 0,           // 有效筹码深度
   // seats: [{pos, isUser, stack, holeCards, folded, contributed, totalContrib, hasActed, lastAction, allIn}]
   //   contributed  = 本街已投入的筹码（每街归零，用于跟注/收口判断）
@@ -8584,6 +8583,7 @@ function abCardLabel(c) {
  * 不清空累积的 stats
  */
 function abReset() {
+  autoBattle.presetLabel = '';
   autoBattle.turnVersion++;
   autoBattle.active = false;
   autoBattle.seats = [];
@@ -8809,8 +8809,8 @@ function abStartHand() {
 /* ============================================================================
    预设场景模式（Preset scenario）
    ----------------------------------------------------------------------------
-   牌桌保持 6 人，但翻牌前的整条动作线由 AI（或内置模板）预先给出：
-       { flop: "As Kd 7c", actions: [{pos, act, to}, ...] }
+   牌桌保持 6 人，翻牌前的整条动作线由本地模板生成：
+       { actions: [{pos, act, to}, ...] }
    剧本里没出现的位置一律弃牌，所以翻牌后牌桌上只剩两个人：
      · 最后一个加注 / 跛入的人 = 对手（villain）
      · 最后一个跟注的人       = 用户（hero，必须是用户自己）
@@ -8866,11 +8866,11 @@ function _abPickRaiseTo(prevTo, minRaise, stack, mult) {
 }
 
 /**
- * 按线型在本地生成一条翻前剧本（LLM 不可用 / 输出非法时的兜底）
+ * 按线型在本地生成一条翻前剧本
  * @param {string} shape 线型 key
  * @param {string} heroPos 用户位置
  * @param {{gameType:string, stackBB:number}} opts
- * @returns {{flop:string[], actions:Array}|null}
+ * @returns {{actions:Array}|null}
  */
 function _abBuildPresetScript(shape, heroPos, opts) {
   const def = AB_PRESET_LINES[shape];
@@ -8915,42 +8915,14 @@ function _abBuildPresetScript(shape, heroPos, opts) {
     }
   }
   actions.push({ pos: heroPos, act: 'call', to: highBet });
-  return { flop: [], actions };
-}
-
-/**
- * 校验一个牌字符串是不是合法牌（牌面 + 花色字母，10 用 T）
- * @param {string} c
- * @returns {boolean}
- */
-function _abIsValidCard(c) {
-  return typeof c === 'string' && c.length === 2
-    && AB_RANK_ORDER.includes(c[0].toUpperCase())
-    && AB_SUITS.includes(c[1].toLowerCase());
-}
-
-/**
- * 解析翻牌：接受 "As Kd 7c" 或 ['As','Kd','7c']，必须是 3 张互不重复的合法牌
- * @param {string|string[]} src
- * @returns {string[]|null}
- */
-function _abParseFlopCards(src) {
-  let parts;
-  if (Array.isArray(src)) parts = src.map(x => String(x).trim()).filter(Boolean);
-  else if (typeof src === 'string') parts = src.split(/[\s,，]+/).filter(Boolean);
-  else return null;
-  if (parts.length !== 3) return null;
-  const cards = parts.map(p => p[0].toUpperCase() + p[1].toLowerCase());
-  if (new Set(cards).size !== 3) return null;
-  if (!cards.every(_abIsValidCard)) return null;
-  return cards;
+  return { actions };
 }
 
 /**
  * 校验 / 归一化一条预设剧本，非法返回 null
- * @param {object} obj {flop, actions}
+ * @param {{actions:Array}} obj
  * @param {{gameType:string, heroPos:string, stackBB:number}} opts
- * @returns {{flop:string[], actions:Array, villain:string, villainRaiseIdx:number, label:string}|null}
+ * @returns {{actions:Array, villain:string, villainRaiseIdx:number, label:string}|null}
  */
 function _abValidatePresetLine(obj, opts) {
   if (!obj || typeof obj !== 'object') return null;
@@ -8962,7 +8934,6 @@ function _abValidatePresetLine(obj, opts) {
   const raw = Array.isArray(obj.actions) ? obj.actions : [];
   if (!raw.length || raw.length > order.length) return null;
 
-  const flop = _abParseFlopCards(obj.flop) || [];
   let highBet = 1, minRaise = 1, raiseCount = 0, limpSeen = false;
   let villain = null, villainRaiseIdx = 0, caller = null;
   const seen = new Set();
@@ -8979,7 +8950,7 @@ function _abValidatePresetLine(obj, opts) {
     lastIdx = idx;
     seen.add(pos);
 
-    // 弃牌由引擎按位置顺序自动补，这里直接忽略 LLM 给的 fold
+    // 弃牌由引擎按位置顺序自动补
     if (act === 'fold') continue;
 
     if (act === 'limp') {
@@ -9020,7 +8991,6 @@ function _abValidatePresetLine(obj, opts) {
   if (order.indexOf(villain) >= order.indexOf(caller)) return null;  // 用户必须在对手之后
 
   return {
-    flop,
     actions: acts,
     villain,
     villainRaiseIdx,
@@ -9049,11 +9019,11 @@ function _abPresetLabel(actions) {
 }
 
 /**
- * LLM 不可用时的本地兜底剧本：随机线型 + 随机位置 + 随机尺寸
+ * 本地生成翻前剧本：随机线型、位置和下注尺寸
  * @param {{gameType:string, heroPos:string, stackBB:number}} opts
  * @returns {object|null}
  */
-function _abFallbackPresetLine(opts) {
+function _abLocalPresetLine(opts) {
   const shapes = _abPresetShapesFor(opts.gameType, opts.heroPos);
   if (!shapes.length) return null;
   for (let i = 0; i < 20; i++) {
@@ -9066,11 +9036,7 @@ function _abFallbackPresetLine(opts) {
   return null;
 }
 
-/**
- * 让 LLM 预设一条翻前剧本（出题）；失败返回 null，由调用方回退到本地模板
- * @param {{gameType:string, heroPos:string, stackBB:number}} opts
- * @returns {Promise<object|null>}
- */
+// ChatGPT 连接与授权，仅用于对手行动决策。
 let battleChatGPTModel = document.querySelector('meta[name="battle-chatgpt-model"]')?.content || '';
 const battleConnection = document.querySelector('meta[name="battle-chatgpt-status"]');
 let battleConnectionStatus = battleConnection?.content || '请从本机服务打开牌桌';
@@ -9100,10 +9066,10 @@ abLogin.onclick = async () => {
   }
 };
 
-async function abRequestChatGPT(kind, prompt) {
+async function abRequestChatGPT(prompt) {
   const response = await fetch('/api/battle', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ kind, prompt }), signal: AbortSignal.timeout(65000),
+    body: JSON.stringify({ kind: 'decision', prompt }), signal: AbortSignal.timeout(65000),
   });
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
@@ -9114,75 +9080,6 @@ function abShowEngine() {
   const mode = battleOfflineReason ? `本手已回退本地策略 · ${battleOfflineReason}` :
     battleChatGPTModel ? `已连接 ChatGPT 套餐 · ${battleChatGPTModel}` : `离线对战 · ${battleConnectionStatus}`;
   document.getElementById('abEngine').textContent = `${mode} ｜ ${autoBattle.lastDecision || '尚无对手决策'}`;
-}
-
-async function _abRequestPresetLine(opts) {
-  if (!battleChatGPTModel || battleOfflineReason) return null;
-  const version = autoBattle.turnVersion;
-  const shapes = _abPresetShapesFor(opts.gameType, opts.heroPos);
-  if (!shapes.length) return null;
-  const order = abPositionsFor(opts.gameType);
-  const hIdx = order.indexOf(opts.heroPos);
-
-  // 按线型造一段示例（位置取用户前面的几个座位，尺寸只作参考）
-  const sampleFor = (shapeKey) => {
-    const roles = AB_PRESET_LINES[shapeKey].actors;
-    const parts = [];
-    roles.forEach((role, i) => {
-      const pos = order[hIdx - roles.length + i];
-      if (role === 'limper' || (role === 'villain' && shapeKey === 'srp')) {
-        parts.push(`{"pos":"${pos}","act":"limp","to":1.0}`);
-      } else {
-        const to = role === 'opener' ? 2.5 : (role === 'threebettor' ? 9.0 : 22.0);
-        parts.push(`{"pos":"${pos}","act":"raise","to":${to}}`);
-      }
-    });
-    parts.push(`{"pos":"${opts.heroPos}","act":"call"}`);
-    return parts.join(',');
-  };
-
-  const prompt = `你是一位德州扑克 GTO 教练。请为下面这手练习局预设翻牌前的整条动作线和翻牌。
-
-【牌桌】
-- 6 人桌，有效筹码 ${opts.stackBB}BB
-- 翻牌前行动顺序：${order.join(' → ')}
-- 用户（hero）坐在 ${opts.heroPos.toUpperCase()}，是这条线里最后一个跟注（call）的人
-- 对手（villain）是最后一个加注或跛入的人，必须坐在用户之前，即 ${order.slice(0, hIdx).join(' / ')} 之一
-
-【线型】本手请从这些线型里随机挑一个：${shapes.map(k => AB_PRESET_LINES[k].label).join('、')}
-
-【示例】（位置可以换，尺寸按下面的规则调整）
-- SRP 底池：${sampleFor('srp')}
-- 开池跟注：${sampleFor('open')}
-- 隔离底池：${sampleFor('iso')}
-- 3-bet 底池：${sampleFor('threebet')}
-- 挤压底池：${sampleFor('squeeze')}
-- 4-bet 底池：${sampleFor('fourbet')}
-
-【规则】
-- 只有对手和用户留在底池里，其余位置都弃牌，不用写进 actions
-- 跛入（limp）的 to 固定 1.0，且只能出现在任何加注之前
-- 跟注（call）不用写金额，引擎按当前最高注自动算
-- actions 必须严格按翻牌前顺序排列
-- 尺寸：起始最高注是大盲 1.0BB；第一次加注最小 2.0BB（一般 2.5~3.5）；
-  3-bet 至少是开池的 2 倍；4-bet 至少是 3-bet 的 2 倍；任何加注都不能超过 ${opts.stackBB}BB
-- flop 是 3 张互不重复的牌，格式 "As Kd 7c"（10 用 T，牌面 + 花色字母）
-
-【输出格式】只输出一个 JSON 对象，不要解释、不要 Markdown：
-{"flop":"As Kd 7c","actions":[${sampleFor('open')}]}`;
-
-  try {
-    const text = await abRequestChatGPT('preset', prompt);
-    const m = String(text || '').match(/\{[\s\S]*\}/);
-    if (!m) return null;
-    return _abValidatePresetLine(JSON.parse(m[0]), opts);
-  } catch (err) {
-    if (version === autoBattle.turnVersion && !(err instanceof SyntaxError)) {
-      battleOfflineReason = err.message;
-      abShowEngine();
-    }
-    return null;
-  }
 }
 
 /**
@@ -9310,9 +9207,9 @@ function _abExecutePresetScript(actions) {
 }
 
 /**
- * 预设场景开局：出题 → 建座位 → 发牌 → 下盲注 → 执行剧本 → 发翻牌 → 交给你决策
+ * 预设场景开局：生成本地翻前剧本 → 建座位 → 发底牌 → 下盲注 → 执行剧本 → 发翻牌
  */
-async function _abStartPresetHand() {
+function _abStartPresetHand() {
   abReset();
   autoBattle.mode = 'preset';
   autoBattle.gameType = document.getElementById('abGameType').value;
@@ -9324,16 +9221,7 @@ async function _abStartPresetHand() {
   const heroPos = _abPickPresetHeroPos(positions);
   autoBattle.userPos = heroPos;
 
-  // 出题：优先让 AI 出，失败或非法就回退到内置模板
-  const opts = { gameType: autoBattle.gameType, heroPos, stackBB };
-  const version = autoBattle.turnVersion;
-  let line = await _abRequestPresetLine(opts);
-  if (version !== autoBattle.turnVersion) return;
-  let source = 'AI 出题';
-  if (!line) {
-    line = _abFallbackPresetLine(opts);
-    source = '内置模板';
-  }
+  const line = _abLocalPresetLine({ gameType: autoBattle.gameType, heroPos, stackBB });
   if (!line) {
     abLog('<span class="fold">[错误] 无法生成预设场景</span>');
     abStopAutoBattle();
@@ -9341,7 +9229,6 @@ async function _abStartPresetHand() {
     return;
   }
   autoBattle.presetLabel = line.label;
-  autoBattle.presetSource = source;
 
   // 建座位
   for (const p of positions) {
@@ -9359,14 +9246,7 @@ async function _abStartPresetHand() {
     });
   }
 
-  // 牌堆：先把翻牌从牌堆里拿走，结构上杜绝翻牌和底牌重复
   const deck = abShuffle(abBuildDeck());
-  let flop = _abParseFlopCards(line.flop);
-  if (!flop || !flop.every(c => deck.includes(c))) {
-    flop = [deck.pop(), deck.pop(), deck.pop()];
-  } else {
-    for (const c of flop) deck.splice(deck.indexOf(c), 1);
-  }
 
   // 发牌：对手范围窄先占位，然后用户，最后其余位置随机
   const villainDeal = _abDealPresetHand(deck, autoBattle.gameType, line.villain,
@@ -9392,8 +9272,9 @@ async function _abStartPresetHand() {
   // 执行翻前剧本
   _abExecutePresetScript(_abExpandPresetActions(line.actions, positions, heroPos));
 
-  // 发翻牌
-  autoBattle.board = flop;
+  // 所有底牌发完后，从同一副牌烧一张再发翻牌
+  deck.pop();
+  autoBattle.board = [deck.pop(), deck.pop(), deck.pop()];
   autoBattle.street = 'flop';
   autoBattle.highBet = 0;
   autoBattle.minRaise = 1;
@@ -9414,11 +9295,11 @@ async function _abStartPresetHand() {
   const userSeat = autoBattle.seats.find(s => s.isUser);
   const effStack = Math.min(userSeat.stack, autoBattle.seats.find(s => s.pos === line.villain).stack);
   const gameLabel = ({'6max-100bb':'6人 100BB','6max-50bb':'6人 50BB','6max-25bb':'6人 25BB'})[autoBattle.gameType] || autoBattle.gameType;
-  abLog(`<span class="info">━━ 预设场景 · ${gameLabel} · ${line.label} · ${source} ━━</span>`);
+  abLog(`<span class="info">━━ 预设场景 · ${gameLabel} · ${line.label} · 本地模板 ━━</span>`);
   abLog(`<span class="info">翻牌前: ${abFormatActionHistory(true)}</span>`);
   abLog(`<span class="info">你的手牌: ${abCardLabel(userSeat.holeCards[0])} ${abCardLabel(userSeat.holeCards[1])}` +
         (heroDeal ? ` <span class="hand-tag">${heroDeal.hand}</span>` : '') + `</span>`);
-  abLog(`<span class="info">翻牌: ${flop.map(abCardLabel).join(' ')}</span>`);
+  abLog(`<span class="info">翻牌: ${autoBattle.board.map(abCardLabel).join(' ')}</span>`);
   abLog(`<span class="info">底池 ${autoBattle.pot.toFixed(1)} BB | 你的筹码 ${userSeat.stack.toFixed(1)} BB | ` +
         `SPR ${(effStack / autoBattle.pot).toFixed(1)}</span>`);
   abLog(`<span class="street">━━━ 翻牌 ━━━</span>`);
@@ -9497,7 +9378,7 @@ function abRenderScenarioInStage() {
   const gameLabel = ({'6max-100bb':'6人 100BB','6max-50bb':'6人 50BB','6max-25bb':'6人 25BB','9max-100bb':'9人 100BB'})[autoBattle.gameType] || autoBattle.gameType;
   const posLabel = autoBattle.userPos ? autoBattle.userPos.toUpperCase() : '-';
   const spotRow = autoBattle.presetLabel
-    ? `<div><span class="label">场景:</span><span class="value">${escapeHtml(autoBattle.presetLabel)} · ${escapeHtml(autoBattle.presetSource || '')}</span></div>`
+    ? `<div><span class="label">场景:</span><span class="value">${escapeHtml(autoBattle.presetLabel)} · 本地模板</span></div>`
     : '';
   stage.className = 'battle-stage';
   const street = {preflop:'翻牌前', flop:'翻牌', turn:'转牌', river:'河牌', showdown:'摊牌'}[autoBattle.street];
@@ -10256,7 +10137,7 @@ ${postflopCtx}
     if (turn !== autoBattle.turnVersion) throw new Error('该行动已结束');
     const prompt = attempt === 0 ? basePrompt : fallbackPrompt;
     try {
-      raw = await abRequestChatGPT('decision', prompt);
+      raw = await abRequestChatGPT(prompt);
       const obj = abParseAIDecision(raw);
       if (obj) {
         if (spot) seat.reviewContext = '模型决策 · ' + spot.note;
@@ -10628,7 +10509,7 @@ function abLockSettings(locked) {
   for (const id of ['abMode','abGameType','abUserPos','abLogin']) document.getElementById(id).disabled = locked;
 }
 
-async function abStartAutoBattle() {
+function abStartAutoBattle() {
   battleOfflineReason = '';
   autoBattle.lastDecision = '';
   abShowEngine();
@@ -10643,7 +10524,7 @@ async function abStartAutoBattle() {
   document.getElementById('abStopBtn').disabled = false;
   document.getElementById('abLog').innerHTML = '';
   if (document.getElementById('abMode').value === 'preset') {
-    await _abStartPresetHand();
+    _abStartPresetHand();
   } else {
     abStartHand();
   }
@@ -10685,7 +10566,7 @@ function abToggleAutoBattleUI(show) {
 
 /**
  * 按当前模式切换自动对战面板的控件可见性
- *   预设场景：6 人桌，AI 预设整条翻前动作线，翻牌后你和最后的加注者单挑
+ *   预设场景：6 人桌，本地生成翻前动作线，翻牌后双方单挑
  *   多人对战：从翻牌前自由开打
  */
 function abApplyModeUI() {
@@ -10710,7 +10591,7 @@ function abApplyModeUI() {
   const hint = document.getElementById('abModeHint');
   if (hint) {
     hint.textContent = isPreset
-      ? '预设场景：AI 随机出一条翻前动作线（开池 / SRP / 隔离 / 3-bet / 挤压 / 4-bet），其余位置弃牌，翻牌后你和最后的加注者单挑。AI 不可用时回退到内置模板。'
+      ? '预设场景：本地模板随机生成翻前动作线（开池 / SRP / 隔离 / 3-bet / 挤压 / 4-bet），翻牌后进入单挑。所有底牌和公共牌均在本地发放；连接后，ChatGPT 只决定对手的行动。'
       : '提示: 每手结束后可点"再来一手"重置状态继续下一局。';
   }
 }
