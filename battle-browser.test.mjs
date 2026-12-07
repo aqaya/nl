@@ -167,9 +167,10 @@ test('训练发牌：各深度与位置按 80% 命中，自定义范围按组合
     Math.random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2**32;
     try {
       const hits = [];
-      for (const game of ['6max-100bb','6max-50bb','6max-25bb']) {
+      for (const game of ['6max-100bb','6max-50bb','6max-25bb','6max-200bb']) {
+        const rangeGame = game === '6max-200bb' ? '6max-100bb' : game;
         for (const pos of AB_POSITIONS_6MAX) {
-          const entry = RANGE_DB[game][pos === 'hj' && game !== '6max-100bb' ? 'mp' : pos];
+          const entry = RANGE_DB[rangeGame][pos === 'hj' && rangeGame !== '6max-100bb' ? 'mp' : pos];
           const range = parseRangeString(pos === 'bb' ? entry.defend : entry.open);
           let count = 0;
           for (let i = 0; i < 1000; i++) count += Number(range.get(abHoleCardsToKey(abPickHeroCards(game,pos))) > 0);
@@ -190,7 +191,12 @@ test('训练发牌：各深度与位置按 80% 命中，自定义范围按组合
   assert.ok(Math.abs(results.counts.AKo - 800) < 100);
   await click(tab('arena'));
   await evaluate(`{ _savePresetToLS('utg', 'AA'); const random = Math.random; Math.random = () => { Math.random = random; return 0.79999; }; }`);
+  assert.equal(await evaluate('abGameType.value'), '6max-100bb');
+  await evaluate(`abGameType.value = '6max-200bb'`);
   await start('utg'); await hero('preflop','call');
+  assert.deepEqual(await evaluate('[autoBattle.pot, ...autoBattle.seats.map(s => s.stack)]'), [1.5,200,200,200,200,199.5,199]);
+  assert.match(await evaluate('abStage.textContent'), /6人 200BB/);
+  assert.equal(await evaluate(`abActions.querySelector('[data-ab-size]').lastElementChild.value`), '200');
   assert.deepEqual(await evaluate(`[abHoleCardsToKey(autoBattle.seats.find(s => s.isUser).holeCards), new Set([...autoBattle.deck, ...autoBattle.seats.flatMap(s => s.holeCards)]).size]`), ['AA',52]);
 });
 

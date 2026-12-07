@@ -2985,7 +2985,8 @@
         <div class="arena-field">
           <label for="abGameType">起始筹码</label>
           <select id="abGameType">
-            <option value="6max-100bb">100 BB</option>
+            <option value="6max-200bb">200 BB</option>
+            <option value="6max-100bb" selected>100 BB</option>
             <option value="6max-50bb">50 BB</option>
             <option value="6max-25bb">25 BB</option>
           </select>
@@ -3000,7 +3001,7 @@
           <button id="abAgainBtn" class="battle-btn ghost" disabled>再来一手</button>
         </div>
       </div>
-      <p class="arena-deal-hint">盲注 0.5/1 BB。你的起手牌每手有 80% 概率来自对应位置的开池范围（大盲用防守范围，已保存的位置预设优先），其余 20% 从范围外抽取。对手和公共牌从剩余牌中随机发出。未连接 ChatGPT 时，对手使用本地策略。</p>
+      <p class="arena-deal-hint">盲注 0.5/1 BB。你的起手牌每手有 80% 概率来自对应位置的开池范围（200 BB 沿用 100 BB 范围，大盲用防守范围，已保存的位置预设优先），其余 20% 从范围外抽取。对手和公共牌从剩余牌中随机发出。未连接 ChatGPT 时，对手使用本地策略。</p>
     </section>
     <div class="arena-layout">
       <section class="arena-play" aria-label="当前牌局">
@@ -7831,7 +7832,7 @@ function abPickUserPos() {
 }
 
 function abPickHeroCards(gameType, pos) {
-  const table = RANGE_DB[gameType];
+  const table = RANGE_DB[gameType === '6max-200bb' ? '6max-100bb' : gameType];
   const entry = table[pos] || table.mp;
   const preset = _loadSavedPresets()[pos];
   const range = parseRangeString(typeof preset === 'string' && preset || (pos === 'bb' ? entry.defend : entry.open));
