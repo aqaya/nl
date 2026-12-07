@@ -1516,10 +1516,8 @@
   border-radius: 3px;
   border: 1px solid #636e72;
 }
-.hand-card.s { color: #d63031; }
-.hand-card.h { color: #d63031; }
-.hand-card.d { color: #2d3436; }
-.hand-card.c { color: #2d3436; }
+.hand-card.h, .hand-card.d { color: #d63031; }
+.hand-card.s, .hand-card.c { color: #2d3436; }
 /* 对战练习：放大公共牌/手牌显示
    - 2D 牌桌中央公共牌：3 倍大
    - 场景卡片公共牌：略大但不过分 */
@@ -7587,15 +7585,15 @@ function renderHandChips(hand) {
     const suf = m2[3] ? m2[3].toLowerCase() : '';
     if (suf === 's') {
       return `<span class="hand-display">
-        <span class="hand-card s">${r1}♥</span><span class="hand-card s">${r2}♥</span>
+        <span class="hand-card h">${r1}♥</span><span class="hand-card h">${r2}♥</span>
       </span>`;
     } else if (suf === 'o') {
       return `<span class="hand-display">
-        <span class="hand-card s">${r1}♥</span><span class="hand-card c">${r2}♣</span>
+        <span class="hand-card h">${r1}♥</span><span class="hand-card c">${r2}♣</span>
       </span>`;
     } else {
       return `<span class="hand-display">
-        <span class="hand-card s">${r1}♥</span><span class="hand-card c">${r1}♣</span>
+        <span class="hand-card h">${r1}♥</span><span class="hand-card c">${r1}♣</span>
       </span>`;
     }
   }

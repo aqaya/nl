@@ -173,6 +173,16 @@ test('对战牌面和每一步决策来源', { skip: !port && '设置 CHROME_DEB
           return ['.hero', '.ab-hand-strip'].map(area => Array.from(abStage.querySelectorAll(area + ' .hand-card'), c => c.textContent));
         })`);
         for (const [i, expected] of [['A♠','K♠'], ['J♥','Q♦'], ['9♠','9♦']].entries()) assert.deepEqual(cards[i], [expected, expected]);
+        const colors = await evaluate(`(() => {
+          autoBattle.board = ['As','Kh','Qd','Jc']; abRenderScenarioInStage();
+          const fixture = document.createElement('div');
+          fixture.innerHTML = ['AKs','AKo','99'].map(renderHandChips).join('');
+          abStage.append(fixture);
+          return Array.from(abStage.querySelectorAll('.hand-card'), c => [c.textContent.slice(-1), getComputedStyle(c).color]);
+        })()`);
+        const red = 'rgb(214, 48, 49)', black = 'rgb(45, 52, 54)';
+        assert.equal(new Set(colors.map(([suit]) => suit)).size, 4);
+        for (const [suit, color] of colors) assert.equal(color, { '♠': black, '♣': black, '♥': red, '♦': red }[suit], suit);
       }
     } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
   }
