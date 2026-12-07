@@ -135,6 +135,10 @@
     margin-bottom: 8px;
     font-size: 12px;
   }
+  .page-tabs { display:flex; gap:4px; padding:4px; margin-top:6px; background:#e4e9ee; border-radius:8px; }
+  .page-tabs button { padding:10px 20px; border:0; border-radius:5px; background:transparent; color:#43535e; font-family:inherit; font-size:14px; font-weight:600; cursor:pointer; }
+  .page-tabs button[aria-selected="true"] { background:#214943; color:white; }
+  .page-tabs button:focus-visible { outline:3px solid #167cc0; outline-offset:1px; }
   .main {
     display: grid;
     grid-template-columns: 460px 1fr 320px;
@@ -1846,33 +1850,51 @@
 
 /* ===== Auto-battle (AI vs user) ===== */
 .auto-battle-wrap {
-  background: rgba(255,255,255,0.03);
-  border: 1px solid rgba(255,255,255,0.1);
-  border-radius: 6px;
-  padding: 10px;
-  margin-top: 8px;
+  max-width:1440px; margin:0 auto; padding:clamp(12px,2vw,28px);
+  background:#14252a; color:#edf5f3; border-radius:12px; line-height:1.5;
 }
-.auto-battle-controls {
-  display: flex;
-  gap: 6px;
-  margin-bottom: 8px;
-  flex-wrap: wrap;
-  align-items: center;
+.arena-header { display:flex; justify-content:space-between; gap:18px; align-items:flex-start; margin-bottom:16px; }
+.arena-header h1 { font-size:clamp(22px,3vw,32px); letter-spacing:.03em; }
+.arena-header p, #abModeHint, .arena-coach-hint { color:#c1d1cf; }
+.arena-connection { max-width:42em; padding-left:12px; border-left:3px solid #67d6b7; overflow-wrap:anywhere; }
+.arena-connection .ab-engine { font-weight:600; color:#9fe8d5; }
+.arena-connection .ab-history { margin:0; }
+.arena-settings, .arena-play, .arena-review > * { padding:14px; border:1px solid #395057; border-radius:8px; background:#203238; }
+.auto-battle-controls { display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; }
+.arena-field { display:grid; gap:4px; min-width:0; }
+.arena-field label { color:#cedbd9; font-size:12px; }
+.arena-field select { min-height:40px; padding:4px 10px; border:1px solid #67817f; border-radius:5px; background:#18282d; color:#fff; font:inherit; }
+.arena-hand-controls { display:flex; flex-wrap:wrap; gap:6px; margin-left:auto; }
+.arena-hand-controls button { min-height:40px; }
+#abStartBtn { background:#97e9c8; color:#123d33; }
+#abModeHint { margin-top:10px; font-size:13px; }
+.arena-layout { display:grid; grid-template-columns:minmax(0,2fr) minmax(280px,1fr); gap:14px; margin-top:14px; align-items:start; }
+.arena-review { display:grid; gap:10px; min-width:0; overflow-wrap:anywhere; }
+.arena-review > .ab-history, .arena-review > #abCoach, .arena-review > #abResult { margin:0; }
+.arena-review h2, .arena-review summary { font-size:15px; font-weight:650; }
+.arena-review .auto-battle-stats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); font-size:13px; }
+.arena-review .auto-battle-log { margin-top:8px; font-size:13px; }
+.auto-battle-log:empty::before { content:'发牌后开始记录。'; color:#c1d1cf; }
+#abCoachRows:not(:empty) + .arena-coach-hint { display:none; }
+.arena-empty { min-height:190px; display:grid; place-content:center; gap:6px; text-align:center; border-radius:8px; background:radial-gradient(ellipse at center,#245347,#173b34); color:#c6ded5; }
+.arena-empty strong { font-size:21px; color:#f2fff9; }
+.arena-decision { margin-top:12px; padding:12px; border-left:3px solid #eac878; background:#19292d; }
+.arena-decision #abStatus { margin:0; font-style:normal; }
+.arena-decision #abActions:empty { margin:0; }
+.arena-decision .battle-action-btn { min-height:44px; }
+@media (max-width:900px) {
+  .arena-layout { grid-template-columns:minmax(0,1fr); }
 }
-.auto-battle-controls .ctrl-label {
-  font-size: 11px;
-  color: #b2bec3;
-  margin-right: 4px;
-}
-.auto-battle-controls select,
-.auto-battle-controls input {
-  padding: 4px 6px;
-  border: 1px solid #636e72;
-  border-radius: 4px;
-  background: #2d3436;
-  color: #dfe6e9;
-  font-size: 11px;
-  font-family: inherit;
+@media (max-width:600px) {
+  .page-tabs button { flex:1; min-height:44px; }
+  .arena-header { flex-direction:column; gap:8px; }
+  .auto-battle-controls { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .arena-field:first-child, .arena-hand-controls { grid-column:1/-1; }
+  .arena-hand-controls { margin:0; }
+  .arena-hand-controls button { flex:1; padding:6px; min-height:44px; }
+  .arena-play { padding:8px; }
+  .arena-empty { min-height:132px; }
+  .battle-controls { flex-wrap:wrap; }
 }
 .auto-battle-log {
   background: #1e2724;
@@ -1938,11 +1960,6 @@
   color: #b2bec3;
 }
 .auto-battle-stats .stat b { color: #ffeaa7; font-size: 13px; }
-.auto-battle-stopped {
-  font-size: 10px;
-  color: #636e72;
-  margin-top: 6px;
-}
 @media (max-width: 900px) {
   .main { grid-template-columns: minmax(0, 1fr); }
   .main > *, .tool-panel, .battle-card { min-width: 0; overflow-x: auto; }
@@ -1954,8 +1971,7 @@
   #tool-knowledge > div:first-child { grid-template-columns: minmax(0, 1fr) !important; }
   .battle-table-wrap { padding: 8px; }
 }
-.ab-toolbar, .ab-hand-strip, .ab-size-row { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
-.ab-toolbar { justify-content:space-between; margin-bottom:12px; }
+.ab-hand-strip, .ab-size-row { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
 #abStage { display:block; }
 .ab-hand-strip { padding:8px 0; }
 .ab-preflop-summary { margin-top:8px; padding:6px 10px; line-height:1.6; color:#dfe6e9; background:#202735; border-radius:6px; }
@@ -1990,8 +2006,14 @@
 </head>
 <body>
 
-<div class="header">无限注德州扑克 · 范围分析与实战训练</div>
-
+<header class="header">
+  <div>无限注德州扑克 · 范围分析与实战训练</div>
+  <div class="page-tabs" role="tablist" aria-label="训练工作区">
+    <button type="button" id="analysisTab" role="tab" aria-controls="analysisPage" aria-selected="true" tabindex="0">范围分析与练习</button>
+    <button type="button" id="arenaTab" role="tab" aria-controls="arenaPage" aria-selected="false" tabindex="-1">AI 对战</button>
+  </div>
+</header>
+<section id="analysisPage" role="tabpanel" aria-labelledby="analysisTab">
 <div class="main">
   <!-- LEFT: 13x13 range grid -->
   <div class="range-grid-wrap">
@@ -3066,6 +3088,29 @@
   </div>
 </div>
 
+<!-- AI 场景练习 -->
+<div class="battle-section">
+  <div class="battle-title">对战练习 · AI 场景</div>
+  <div class="battle-subtitle">使用 AI 设置中选择的模型练习单题决策。模型建议不是求解器答案；要打完整牌局，请切换到顶部的「AI 对战」。</div>
+  <div id="abPracticePanel">
+    <div id="battleStage" class="battle-pending">点击「开始新场景」生成第一道题。</div>
+    <div class="battle-controls">
+      <button id="battleStartBtn" class="battle-btn">开始新场景</button>
+      <button id="battleNextBtn" class="battle-btn ghost" disabled>下一题 →</button>
+      <button id="battleShowBtn" class="battle-btn ghost" disabled>显示提示</button>
+      <button id="battleResetBtn" class="battle-btn ghost">重置计分</button>
+      <span class="battle-score">
+        首选或备选 <span class="num" id="battleCorrect">0</span> /
+        总题 <span class="num" id="battleTotal">0</span>
+        · 命中率 <span class="num" id="battleRate">-</span>
+      </span>
+    </div>
+    <div id="battleFeedback" class="battle-feedback"></div>
+  </div>
+</div>
+</section>
+
+<!-- Global overlays (outside both tab panels) -->
 <!-- Context menu -->
 <div class="ctx-menu" id="ctxMenu" style="display:none;">
   <div data-action="raise">加注（蓝）</div>
@@ -3096,83 +3141,78 @@
   </div>
 </div>
 
-<!-- ===== Poker Battle Practice (MiniMax 出题) ===== -->
-<div class="battle-section">
-  <div class="battle-title">⚔️ 对战练习 · AI 场景</div>
-  <div class="battle-subtitle">开始新场景可练习模型出的决策题；选择 AI 对战可打完整牌局。模型建议不是求解器答案，未配置 Key 也能用本地策略对战。</div>
-
-  <div id="abPracticePanel">
-  <div id="battleStage" class="battle-pending">
-    👆 点击下方"开始新场景"让 MiniMax 生成第一道题
-  </div>
-
-  <div class="battle-controls">
-    <button id="battleStartBtn" class="battle-btn">🎲 开始新场景</button>
-    <button id="battleNextBtn" class="battle-btn ghost" disabled>下一题 →</button>
-    <button id="battleShowBtn" class="battle-btn ghost" disabled>💡 显示提示</button>
-    <button id="autoBattleBtn" class="battle-btn">🤖 AI 对战</button>
-    <button id="battleResetBtn" class="battle-btn ghost">↻ 重置计分</button>
-    <span class="battle-score">
-      首选或备选 <span class="num" id="battleCorrect">0</span> /
-      总题 <span class="num" id="battleTotal">0</span>
-      · 命中率 <span class="num" id="battleRate">-</span>
-    </span>
-  </div>
-
-  <div id="battleFeedback" class="battle-feedback"></div>
-  </div>
-
-  <!-- Auto battle UI -->
-  <div class="auto-battle-wrap" id="autoBattleWrap" style="display:none;">
-    <div class="ab-toolbar"><strong>AI 实战牌桌</strong><button id="abBack" class="battle-btn ghost">返回练习</button></div>
-    <div id="abEngine" class="ab-engine"></div>
-    <button id="abLogin" type="button" class="battle-btn ghost" hidden>登录并授权使用 ChatGPT 套餐</button>
-    <details class="ab-history"><summary>如何使用 ChatGPT 订阅</summary><p>本机个人训练无需 API Key。首次在项目目录运行 <code>bash setup-chatgpt.sh</code>（Node.js 22.12+），随后运行 <code>node battle-server.mjs</code>，打开终端显示的地址，点击授权按钮。仅支持允许共享用量的套餐；模型和限额以账户为准。直接打开 HTML 仍可离线训练。</p></details>
-    <div class="auto-battle-controls">
-      <span class="ctrl-label">模式:</span>
-      <select id="abMode">
-        <option value="preset" selected>预设场景</option>
-        <option value="multi">多人对战</option>
-      </select>
-      <span class="ctrl-label" id="abGameTypeLabel">桌型:</span>
-      <select id="abGameType">
-        <option value="6max-100bb">6-max 100BB</option>
-        <option value="6max-50bb">6-max 50BB</option>
-        <option value="6max-25bb">6-max 25BB</option>
-        <option value="9max-100bb">9-max 100BB</option>
-      </select>
-      <span class="ctrl-label" id="abUserPosLabel">你的位置:</span>
-      <select id="abUserPos">
-        <option value="random" selected>🎲 随机</option>
-        <option value="utg">UTG</option>
-        <option value="hj">HJ</option>
-        <option value="co">CO</option>
-        <option value="btn">BTN</option>
-        <option value="sb">SB</option>
-        <option value="bb">BB</option>
-      </select>
-      <button id="abStartBtn" class="battle-btn">🚀 开始</button>
-      <button id="abStopBtn" class="battle-btn ghost" disabled>⏹ 停止</button>
-      <button id="abAgainBtn" class="battle-btn ghost" disabled>🔄 再来一手</button>
-    </div>
-    <div id="abStage"></div>
-    <div id="abStatus" class="auto-battle-status" role="status">选好桌型和位置后开始。</div>
-    <div id="abActions" class="auto-battle-actions"></div>
-    <section id="abCoach" aria-labelledby="abCoachTitle">
-      <strong id="abCoachTitle">AI 点评</strong>
-      <ol id="abCoachRows" aria-live="polite"></ol>
+<section id="arenaPage" role="tabpanel" aria-labelledby="arenaTab" hidden>
+  <div class="auto-battle-wrap" id="autoBattleWrap">
+    <header class="arena-header">
+      <div>
+        <h1>AI 实战牌桌</h1>
+        <p>从翻牌前开打，或直接练习单挑翻后决策。</p>
+      </div>
+      <div class="arena-connection">
+        <div id="abEngine" class="ab-engine"></div>
+        <button id="abLogin" type="button" class="battle-btn ghost" hidden>登录并授权使用 ChatGPT 套餐</button>
+        <details class="ab-history"><summary>如何连接 ChatGPT 套餐</summary><p>本地对战无需 API Key。要连接 ChatGPT，请在项目目录运行 <code>bash setup-chatgpt.sh</code>（Node.js 22.12+），再运行 <code>node battle-server.mjs</code>，打开终端显示的地址并授权。仅支持允许共享用量的套餐。</p></details>
+      </div>
+    </header>
+    <section class="arena-settings" aria-label="牌局设置">
+      <div class="auto-battle-controls">
+        <div class="arena-field">
+          <label for="abMode">对战模式</label>
+          <select id="abMode">
+            <option value="preset" selected>预设场景</option>
+            <option value="multi">多人对战</option>
+          </select>
+        </div>
+        <div class="arena-field">
+          <label id="abGameTypeLabel" for="abGameType">桌型</label>
+          <select id="abGameType">
+            <option value="6max-100bb">6-max 100BB</option>
+            <option value="6max-50bb">6-max 50BB</option>
+            <option value="6max-25bb">6-max 25BB</option>
+            <option value="9max-100bb">9-max 100BB</option>
+          </select>
+        </div>
+        <div class="arena-field">
+          <label id="abUserPosLabel" for="abUserPos">你的位置</label>
+          <select id="abUserPos"><option value="random" selected>随机</option></select>
+        </div>
+        <div class="arena-hand-controls">
+          <button id="abStartBtn" class="battle-btn">开始</button>
+          <button id="abStopBtn" class="battle-btn ghost" disabled>停止</button>
+          <button id="abAgainBtn" class="battle-btn ghost" disabled>再来一手</button>
+        </div>
+      </div>
+      <p id="abModeHint"></p>
     </section>
-    <div id="abResult" class="auto-battle-result" style="display:none;"></div>
-    <details class="ab-history"><summary>本手行动记录</summary><div class="auto-battle-log" id="abLog"></div></details>
-    <div class="auto-battle-stats">
-      <span class="stat">已玩 <b id="abHands">0</b> 手</span>
-      <span class="stat">赢 <b id="abWins">0</b> 手</span>
-      <span class="stat">盈亏 <b id="abNet">0</b> BB</span>
-      <span class="stat">胜率 <b id="abWinRate">-</b></span>
+    <div class="arena-layout">
+      <section class="arena-play" aria-label="当前牌局">
+        <div id="abStage"><div class="arena-empty"><strong>等待发牌</strong><p>选好模式、桌型和位置，点击「开始」。</p></div></div>
+        <div class="arena-decision">
+          <div id="abStatus" class="auto-battle-status" role="status">轮到你时，可在这里选择行动。</div>
+          <div id="abActions" class="auto-battle-actions"></div>
+        </div>
+      </section>
+      <aside class="arena-review" aria-label="牌局复盘">
+        <section id="abCoach" aria-labelledby="abCoachTitle">
+          <h2 id="abCoachTitle">AI 点评</h2>
+          <ol id="abCoachRows" aria-live="polite"></ol>
+          <p class="arena-coach-hint">连接 ChatGPT 后可查看每次行动的点评。</p>
+        </section>
+        <div id="abResult" class="auto-battle-result" style="display:none;"></div>
+        <details class="ab-history" open><summary>本手行动记录</summary><div class="auto-battle-log" id="abLog"></div></details>
+        <section aria-label="累计战绩">
+          <h2>累计战绩</h2>
+          <div class="auto-battle-stats">
+            <span class="stat">已玩 <b id="abHands">0</b> 手</span>
+            <span class="stat">赢 <b id="abWins">0</b> 手</span>
+            <span class="stat">盈亏 <b id="abNet">0</b> BB</span>
+            <span class="stat">胜率 <b id="abWinRate">-</b></span>
+          </div>
+        </section>
+      </aside>
     </div>
-    <div class="auto-battle-stopped" id="abModeHint">提示: 每手结束后可点"再来一手"重置状态继续下一局。</div>
   </div>
-</div>
+</section>
 
 <script>
 /* =========================================================
@@ -6726,7 +6766,7 @@ async function llmRequest(opts) {
   }
 }
 
-/* ----- API Key 加载：优先 localStorage，没有则弹窗要求输入 -----
+/* ----- API Key 配置：启动时读取，按需提示输入 -----
    安全原则：源码中不硬编码 key，仅在用户浏览器 localStorage 中保存 */
 /**
  * 把某个厂商已保存的配置载入设置面板（key/model/base + 提示文案 + 模型候选）
@@ -6765,11 +6805,8 @@ function saveProviderConfig(providerId) {
   if (baseEl) localStorage.setItem(providerStorageKey(provider, 'base'), baseEl.value.trim());
 }
 
-/**
- * 页面启动时加载 localStorage 里的 API 配置（provider/key/model/baseUrl/systemPrompt）；
- * 若当前厂商没有 key 则弹出输入弹窗
- */
-function loadOrPromptApiKey() {
+/** 启动时只恢复配置；使用需要 Key 的功能时再提示。 */
+function loadApiSettings() {
   const provider = getActiveProviderId();
   // 旧默认模型自动迁移到新默认；用户手动选过别的模型则保持不变
   if (provider === 'minimax') {
@@ -6781,11 +6818,6 @@ function loadOrPromptApiKey() {
   applyProviderToPanel(provider);
   const sysEl = document.getElementById('apiSystemPromptInput');
   if (sysEl) sysEl.value = localStorage.getItem('poker_ai_systemprompt') || '';
-  const keyEl = document.getElementById('apiKeyInput');
-  if (keyEl && !keyEl.value && !document.querySelector('meta[name="battle-chatgpt-model"]')) {
-    // 首次使用该厂商 → 弹窗要求输入
-    promptForApiKey();
-  }
 }
 
 /**
@@ -6837,7 +6869,7 @@ function promptForApiKey() {
 }
 
 // 启动时执行
-loadOrPromptApiKey();
+loadApiSettings();
 const _apiKeyInput = document.getElementById('apiKeyInput');
 const _apiModelInput = document.getElementById('apiModelInput');
 const _apiBaseInput = document.getElementById('apiBaseInput');
@@ -8469,7 +8501,7 @@ function resetBattleScore() {
   document.getElementById('battleFeedback').className = 'battle-feedback';
   document.getElementById('battleFeedback').innerHTML = '';
   document.getElementById('battleStage').className = 'battle-pending';
-  document.getElementById('battleStage').innerHTML = '👆 点击下方"开始新场景"让 MiniMax 生成第一道题';
+  document.getElementById('battleStage').innerHTML = '点击「开始新场景」生成第一道题。';
   document.getElementById('battleNextBtn').disabled = true;
   document.getElementById('battleShowBtn').disabled = true;
   updateBattleScore();
@@ -10573,17 +10605,33 @@ function abConfirmStop() {
   return true;
 }
 
-/**
- * 显示/隐藏自动对战面板（#autoBattleWrap）
- * @param {boolean} show true 显示，false 隐藏
- */
-function abToggleAutoBattleUI(show) {
-  if (show) abShowEngine();
-  else abClearCoach();
-  document.getElementById('abPracticePanel').hidden = show;
-  document.getElementById('autoBattleWrap').style.display = show ? 'block' : 'none';
-  document.getElementById(show ? 'abBack' : 'autoBattleBtn').focus();
+/** 只切换工作区的可见性与焦点；牌局、练习和工具各自保留状态。 */
+const pageTabs = Array.from(document.querySelectorAll('.page-tabs [role="tab"]'));
+function selectPageTab(selected) {
+  for (const tab of pageTabs) {
+    const active = tab === selected;
+    tab.tabIndex = active ? 0 : -1;
+    tab.setAttribute('aria-selected', String(active));
+    document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
+  }
+  if (selected.id === 'arenaTab') abShowEngine();
+  selected.focus();
 }
+pageTabs.forEach((tab, index) => {
+  tab.addEventListener('click', () => selectPageTab(tab));
+  tab.addEventListener('keydown', event => {
+    let next;
+    switch (event.key) {
+      case 'ArrowLeft': next = (index + pageTabs.length - 1) % pageTabs.length; break;
+      case 'ArrowRight': next = (index + 1) % pageTabs.length; break;
+      case 'Home': next = 0; break;
+      case 'End': next = pageTabs.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    selectPageTab(pageTabs[next]);
+  });
+});
 
 /**
  * 按当前模式切换自动对战面板的控件可见性
@@ -10612,8 +10660,8 @@ function abApplyModeUI() {
   const hint = document.getElementById('abModeHint');
   if (hint) {
     hint.textContent = isPreset
-      ? '预设场景：连接后由 ChatGPT 生成你和一名对手的底牌及翻前行动；离线或生成失败时改用本地模板。翻牌、转牌和河牌始终从本地牌堆发出。翻牌后进入单挑，已连接时由 ChatGPT 决定对手的行动。'
-      : '提示: 每手结束后可点"再来一手"重置状态继续下一局。';
+      ? '预设场景：从六人桌的翻后单挑开始。连接后由 ChatGPT 生成翻前场景，否则使用本地模板。公共牌始终由本地牌堆发出。'
+      : '多人对战：从翻牌前开始，按所选桌型入座。未连接 ChatGPT 时，对手使用本地策略。';
   }
 }
 
@@ -10633,10 +10681,6 @@ document.getElementById('battleStartBtn').addEventListener('click', startBattle)
 document.getElementById('battleNextBtn').addEventListener('click', startBattle);
 document.getElementById('battleShowBtn').addEventListener('click', showBattleHint);
 document.getElementById('battleResetBtn').addEventListener('click', resetBattleScore);
-document.getElementById('autoBattleBtn').addEventListener('click', () => abToggleAutoBattleUI(true));
-document.getElementById('abBack').addEventListener('click', () => {
-  if (abConfirmStop()) abToggleAutoBattleUI(false);
-});
 document.getElementById('abStartBtn').addEventListener('click', abStartAutoBattle);
 document.getElementById('abAgainBtn').addEventListener('click', abStartAutoBattle);
 document.getElementById('abStopBtn').addEventListener('click', abConfirmStop);
