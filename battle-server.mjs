@@ -20,7 +20,7 @@ function problem(err) {
 }
 
 function stdoutLogger(record) {
-  console.log('[battle]', Object.entries(record).map(([key, value]) => `${key}=${value}`).join(' '));
+  console.log('[battle]', Object.entries(record).map(([key, value]) => `${key}=${key === 'instructions' || key === 'prompt' ? JSON.stringify(value) : value}`).join(' '));
 }
 
 function observe(res, route, logger) {
@@ -47,10 +47,10 @@ function observe(res, route, logger) {
   return {
     setKind(kind) { detail.kind = kind; }, // Caller has checked the instructions allowlist.
     setError(category) { errorCategory = category; },
-    modelCall(model) {
+    modelCall({ model, instructions, input }) {
       detail.model = model === 'gpt-6.2-astra' ? model : 'other';
       detail.modelCalled = true;
-      emit('model_call');
+      emit('model_call', { instructions, prompt: input[0].content });
     },
   };
 }
@@ -112,7 +112,7 @@ export function battleServer({ client, logger = stdoutLogger } = {}) {
       }
       if (res.destroyed) return;
       const options = { model, input: [{ role: 'user', content: input.prompt }], instructions: instructions[input.kind], signal: AbortSignal.timeout(60000) };
-      trace.modelCall(model);
+      trace.modelCall(options);
       const { text } = await client.streamResponse(options);
       if (typeof text !== 'string' || !text.trim()) return json(502, { error: 'ChatGPT 未返回决策文本' }, 'empty_response');
       return json(200, { text });

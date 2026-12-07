@@ -66,7 +66,9 @@ test('随机实战只接受对手决策和玩家点评，不请求预设场景',
     ['battle', 'unknown', 'none', 'error', 400, 'invalid_kind'],
     ['battle', 'coach', 'gpt-6.2-astra', 'success', 200, 'none'],
   ]);
-  assert.doesNotMatch(JSON.stringify(logs), /测试牌局|跟注合理|action|example\.invalid/);
+  assert.deepEqual(logs.filter(r => r.event === 'model_call').map(r => [r.instructions,r.prompt]), calls.map(c => [c.instructions,c.input[0].content]));
+  assert.doesNotMatch(JSON.stringify(logs.filter(r => r.event !== 'model_call')), /测试牌局|instructions|prompt/);
+  assert.doesNotMatch(JSON.stringify(logs), /跟注合理|example\.invalid/);
   assert.equal(calls[0].model, 'gpt-6.2-astra');
   assert.deepEqual(calls[0].input, [{ role: 'user', content: '测试牌局 JSON' }]);
   assert.match(calls[0].instructions, /决策/);
@@ -150,5 +152,6 @@ test('推理中断开后只记录一次终态，即使模型稍后失败', { tim
   finishModel(Error('private-error'));
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(checkTraces(logs), [['battle', 'decision', 'other', 'abort', 499, 'client_abort']]);
-  assert.doesNotMatch(JSON.stringify(logs), /private-/);
+  assert.equal(logs.find(r => r.event === 'model_call').prompt, 'private-prompt');
+  assert.doesNotMatch(JSON.stringify(logs), /private-error|private-model/);
 });
