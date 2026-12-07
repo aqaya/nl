@@ -3124,7 +3124,8 @@
   <div class="auto-battle-wrap" id="autoBattleWrap" style="display:none;">
     <div class="ab-toolbar"><strong>AI 实战牌桌</strong><button id="abBack" class="battle-btn ghost">返回练习</button></div>
     <div id="abEngine" class="ab-engine"></div>
-    <details class="ab-history"><summary>如何连接 OpenAI</summary><p>在本机终端设置环境变量 <code>OPENAI_API_KEY</code>，运行 <code>node battle-server.mjs</code>（Node.js 22+），打开终端显示的本机地址。可用 <code>OPENAI_MODEL</code> 指定模型。Key 不会发送给浏览器。直接打开 HTML 使用本地策略。</p></details>
+    <button id="abLogin" type="button" class="battle-btn ghost" hidden>登录并授权使用 ChatGPT 套餐</button>
+    <details class="ab-history"><summary>如何使用 ChatGPT 订阅</summary><p>本机个人训练无需 API Key。首次在项目目录运行 <code>bash setup-chatgpt.sh</code>（Node.js 22.12+），随后运行 <code>node battle-server.mjs</code>，打开终端显示的地址，点击授权按钮。仅支持允许共享用量的套餐；模型和限额以账户为准。直接打开 HTML 仍可离线训练。</p></details>
     <div class="auto-battle-controls">
       <span class="ctrl-label">模式:</span>
       <select id="abMode">
@@ -6775,7 +6776,7 @@ function loadOrPromptApiKey() {
   const sysEl = document.getElementById('apiSystemPromptInput');
   if (sysEl) sysEl.value = localStorage.getItem('poker_ai_systemprompt') || '';
   const keyEl = document.getElementById('apiKeyInput');
-  if (keyEl && !keyEl.value && !document.querySelector('meta[name="battle-openai-model"]')) {
+  if (keyEl && !keyEl.value && !document.querySelector('meta[name="battle-chatgpt-model"]')) {
     // 首次使用该厂商 → 弹窗要求输入
     promptForApiKey();
   }
@@ -9070,13 +9071,39 @@ function _abFallbackPresetLine(opts) {
  * @param {{gameType:string, heroPos:string, stackBB:number}} opts
  * @returns {Promise<object|null>}
  */
-const battleOpenAIModel = document.querySelector('meta[name="battle-openai-model"]')?.content || '';
+let battleChatGPTModel = document.querySelector('meta[name="battle-chatgpt-model"]')?.content || '';
+const battleConnection = document.querySelector('meta[name="battle-chatgpt-status"]');
+let battleConnectionStatus = battleConnection?.content || '请从本机服务打开牌桌';
 let battleOfflineReason = '';
+const abLogin = document.getElementById('abLogin');
+abLogin.hidden = !battleConnection || !!battleChatGPTModel;
+abLogin.onclick = async () => {
+  abLogin.disabled = true;
+  const startButtons = ['abStartBtn', 'abAgainBtn'].map(id => document.getElementById(id));
+  const disabled = startButtons.map(button => button.disabled);
+  startButtons.forEach(button => { button.disabled = true; });
+  battleConnectionStatus = '请在系统浏览器中完成授权';
+  abShowEngine();
+  try {
+    const response = await fetch('/api/battle/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const payload = await response.json();
+    if (!response.ok) throw Error(payload.error || '登录失败');
+    battleChatGPTModel = payload.model;
+    battleConnectionStatus = payload.status;
+    battleOfflineReason = '';
+    abLogin.hidden = !!battleChatGPTModel;
+  } catch (err) { battleConnectionStatus = err.message; }
+  finally {
+    abLogin.disabled = false;
+    startButtons.forEach((button, i) => { button.disabled = disabled[i]; });
+    abShowEngine();
+  }
+};
 
-async function abRequestOpenAI(kind, prompt) {
+async function abRequestChatGPT(kind, prompt) {
   const response = await fetch('/api/battle', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ kind, prompt }), signal: AbortSignal.timeout(22000),
+    body: JSON.stringify({ kind, prompt }), signal: AbortSignal.timeout(65000),
   });
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
@@ -9085,12 +9112,12 @@ async function abRequestOpenAI(kind, prompt) {
 
 function abShowEngine() {
   const mode = battleOfflineReason ? `本手已回退本地策略 · ${battleOfflineReason}` :
-    battleOpenAIModel ? `已配置 OpenAI · ${battleOpenAIModel}` : '离线对战 · 未连接 OpenAI';
+    battleChatGPTModel ? `已连接 ChatGPT 套餐 · ${battleChatGPTModel}` : `离线对战 · ${battleConnectionStatus}`;
   document.getElementById('abEngine').textContent = `${mode} ｜ ${autoBattle.lastDecision || '尚无对手决策'}`;
 }
 
 async function _abRequestPresetLine(opts) {
-  if (!battleOpenAIModel || battleOfflineReason) return null;
+  if (!battleChatGPTModel || battleOfflineReason) return null;
   const version = autoBattle.turnVersion;
   const shapes = _abPresetShapesFor(opts.gameType, opts.heroPos);
   if (!shapes.length) return null;
@@ -9145,7 +9172,7 @@ async function _abRequestPresetLine(opts) {
 {"flop":"As Kd 7c","actions":[${sampleFor('open')}]}`;
 
   try {
-    const text = await abRequestOpenAI('preset', prompt);
+    const text = await abRequestChatGPT('preset', prompt);
     const m = String(text || '').match(/\{[\s\S]*\}/);
     if (!m) return null;
     return _abValidatePresetLine(JSON.parse(m[0]), opts);
@@ -10165,7 +10192,7 @@ async function abAskAI(seat) {
 
   const spot = autoBattle.board.length ? _abPostflopSpot(seat, callAmt) : null;
   const localDecision = () => {
-    const source = battleOfflineReason ? '本地策略（OpenAI 回退）' : '本地策略（离线）';
+    const source = battleOfflineReason ? '本地策略（ChatGPT 回退）' : '本地策略（离线）';
     if (!spot) return { ..._abPreflopHeuristicDecision(seat, callAmt, minRaise), source };
     const decision = abNormalizeAction(_abPostflopHeuristicDecision(seat, callAmt, minRaise, spot), seat);
     const reason = decision.action === 'fold' ? '这手牌不足以支付当前价格' :
@@ -10175,7 +10202,7 @@ async function abAskAI(seat) {
     seat.reviewContext = `本地策略 · ${reason} · ${spot.note}`;
     return { ...decision, source };
   };
-  if (!battleOpenAIModel || battleOfflineReason) return localDecision();
+  if (!battleChatGPTModel || battleOfflineReason) return localDecision();
 
   const handTxt = seat.holeCards.map(abCardLabel).join(' ');
   const boardTxt = autoBattle.board.length ? autoBattle.board.map(abCardLabel).join(' ') : '(翻牌前无公共牌)';
@@ -10229,11 +10256,11 @@ ${postflopCtx}
     if (turn !== autoBattle.turnVersion) throw new Error('该行动已结束');
     const prompt = attempt === 0 ? basePrompt : fallbackPrompt;
     try {
-      raw = await abRequestOpenAI('decision', prompt);
+      raw = await abRequestChatGPT('decision', prompt);
       const obj = abParseAIDecision(raw);
       if (obj) {
         if (spot) seat.reviewContext = '模型决策 · ' + spot.note;
-        return { ...abNormalizeAction(obj, seat), source: 'OpenAI 模型决策' };
+        return { ...abNormalizeAction(obj, seat), source: 'ChatGPT 模型决策' };
       }
       err = new Error('解析失败 (尝试 ' + (attempt + 1) + ')');
     } catch (e) {
@@ -10242,7 +10269,7 @@ ${postflopCtx}
     }
   }
   if (turn !== autoBattle.turnVersion) throw new Error('该行动已结束');
-  battleOfflineReason = err?.message || 'OpenAI 回复无效';
+  battleOfflineReason = err?.message || 'ChatGPT 回复无效';
   abShowEngine();
   return localDecision();
 }
@@ -10598,7 +10625,7 @@ function abEndHand(winnerPositions, reason, scores) {
  * 启动自动对战 UI 状态：禁用开始按钮、启用停止按钮、清空日志、起一手
  */
 function abLockSettings(locked) {
-  for (const id of ['abMode','abGameType','abUserPos']) document.getElementById(id).disabled = locked;
+  for (const id of ['abMode','abGameType','abUserPos','abLogin']) document.getElementById(id).disabled = locked;
 }
 
 async function abStartAutoBattle() {

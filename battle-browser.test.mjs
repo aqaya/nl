@@ -32,11 +32,17 @@ test('对战牌面和每一步决策来源', { skip: !port && '设置 CHROME_DEB
     return result.result.value;
   };
   await command('Page.enable');
-  for (const [mode, source] of [['model', 'OpenAI 模型决策'], ['error', '本地策略（OpenAI 回退）'], ['offline', '本地策略（离线）']]) {
-    let calls = 0;
-    const server = battleServer({ key: mode === 'offline' ? '' : 'test-only', model: 'test-model', request: async () => {
-      calls++;
-      return mode === 'error' ? new Response(null, { status: 429 }) : Response.json({ choices: [{ message: { content: '{"action":"call"}' } }] });
+  for (const [mode, source] of [['model', 'ChatGPT 模型决策'], ['error', '本地策略（ChatGPT 回退）'], ['offline', '本地策略（离线）']]) {
+    let calls = 0, sharing = mode === 'error';
+    const server = battleServer({ client: {
+      getSession: async () => ({ status: sharing ? 'connected' : 'disconnected', sharing }),
+      signIn: async () => { sharing = true; },
+      listModels: async () => [{ slug: 'test-model' }],
+      streamResponse: async () => {
+        calls++;
+        if (mode === 'error') throw Object.assign(Error(), { status: 429 });
+        return { text: '{"action":"call"}' };
+      },
     } });
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -46,6 +52,14 @@ test('对战牌面和每一步决策来源', { skip: !port && '设置 CHROME_DEB
       await ready;
       const before = await evaluate(`autoBattleBtn.click(); abEngine.textContent`);
       assert.match(before, /尚无对手决策/);
+      if (mode === 'model') {
+        assert.match(before, /尚未授权/);
+        await evaluate(`new Promise(resolve => {
+          const o = new MutationObserver(() => { if (abLogin.hidden) { o.disconnect(); resolve(); } });
+          o.observe(abLogin, { attributes:true }); abLogin.click();
+        })`);
+        assert.match(await evaluate('abEngine.textContent'), /ChatGPT 套餐 · test-model/);
+      }
       const [banner, log] = await evaluate(`(async () => {
         abMode.value = 'multi'; abUserPos.value = 'bb';
         const decision = new Promise(resolve => {
@@ -59,7 +73,7 @@ test('对战牌面和每一步决策来源', { skip: !port && '设置 CHROME_DEB
         return [abEngine.textContent, document.getElementById('abLog').textContent];
       })()`);
       assert.ok(banner.includes(source) && log.includes(source), `${banner}\n${log}`);
-      if (mode === 'error') assert.match(banner, /429/);
+      if (mode === 'error') assert.match(banner, /套餐用量已达上限/);
       assert.equal(calls, mode === 'offline' ? 0 : 1);
       if (mode === 'offline') {
         const initial = await evaluate(`abStage.querySelector('.ab-preflop-summary').textContent`);
