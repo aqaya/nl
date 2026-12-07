@@ -159,6 +159,41 @@ const row = i => `document.querySelectorAll('#abCoach li')[${i}]`;
 const summary = `abStage.querySelector('.ab-preflop-summary')`;
 const first = /本街你先行动/;
 
+test('训练发牌：各深度与位置按 80% 命中，自定义范围按组合及频率抽样', options, async t => {
+  const { evaluate, click, tab, start, hero } = await arena(t, 'offline');
+  const results = await evaluate(`(() => {
+    const random = Math.random;
+    let seed = 123456;
+    Math.random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2**32;
+    try {
+      const hits = [];
+      for (const game of ['6max-100bb','6max-50bb','6max-25bb']) {
+        for (const pos of AB_POSITIONS_6MAX) {
+          const entry = RANGE_DB[game][pos === 'hj' && game !== '6max-100bb' ? 'mp' : pos];
+          const range = parseRangeString(pos === 'bb' ? entry.defend : entry.open);
+          let count = 0;
+          for (let i = 0; i < 1000; i++) count += Number(range.get(abHoleCardsToKey(abPickHeroCards(game,pos))) > 0);
+          hits.push(count);
+        }
+      }
+      _savePresetToLS('utg', 'AA, AKo:25, AKs:0');
+      const counts = {AA:0, AKo:0};
+      for (let i = 0; i < 3000; i++) {
+        const key = abHoleCardsToKey(abPickHeroCards('6max-25bb','utg'));
+        if (key in counts) counts[key]++;
+      }
+      return {hits, counts};
+    } finally { Math.random = random; }
+  })()`);
+  assert.ok(results.hits.every(n => n > 750 && n < 850), String(results.hits));
+  assert.ok(Math.abs(results.counts.AA - 1600) < 100);
+  assert.ok(Math.abs(results.counts.AKo - 800) < 100);
+  await click(tab('arena'));
+  await evaluate(`{ _savePresetToLS('utg', 'AA'); const random = Math.random; Math.random = () => { Math.random = random; return 0.79999; }; }`);
+  await start('utg'); await hero('preflop','call');
+  assert.deepEqual(await evaluate(`[abHoleCardsToKey(autoBattle.seats.find(s => s.isUser).holeCards), new Set([...autoBattle.deck, ...autoBattle.seats.flatMap(s => s.holeCards)]).size]`), ['AA',52]);
+});
+
 test('完整六人桌：逐轮发牌、真实下注线、跨街行动摘要及独立点评', options, async t => {
   const { evaluate, waitFor, click, tab, arrow, assertPage, start, history, score, hero, decisions, coaches, calls, plan, submit } = await arena(t, 'model');
   await click('.tools-tabs [data-tool="potodds"]');
@@ -177,6 +212,7 @@ test('完整六人桌：逐轮发牌、真实下注线、跨街行动摘要及�
   plan('bet', 2); plan('call'); // UTG bets and HJ calls before BTN raises.
   plan('raise', 8); plan('fold'); // UTG reopens the betting and HJ folds.
   plan('check'); plan('check'); // UTG on the turn and river.
+  await evaluate(`abPickHeroCards = () => ${JSON.stringify(holes.btn)}`);
   await start('btn'); await utg.started.promise;
   assert.deepEqual(await history(), []);
   assert.equal(await evaluate('autoBattle.seats[autoBattle.actorIdx].pos'), 'utg');

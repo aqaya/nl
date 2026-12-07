@@ -3000,7 +3000,7 @@
           <button id="abAgainBtn" class="battle-btn ghost" disabled>再来一手</button>
         </div>
       </div>
-      <p class="arena-deal-hint">盲注 0.5/1 BB，所有座位随机发牌。未连接 ChatGPT 时，对手使用本地策略。</p>
+      <p class="arena-deal-hint">盲注 0.5/1 BB。你的起手牌每手有 80% 概率来自对应位置的开池范围（大盲用防守范围，已保存的位置预设优先），其余 20% 从范围外抽取。对手和公共牌从剩余牌中随机发出。未连接 ChatGPT 时，对手使用本地策略。</p>
     </section>
     <div class="arena-layout">
       <section class="arena-play" aria-label="当前牌局">
@@ -7833,6 +7833,23 @@ function abPickUserPos() {
   return sel;
 }
 
+function abPickHeroCards(gameType, pos) {
+  const table = RANGE_DB[gameType];
+  const entry = table[pos] || table.mp;
+  const preset = _loadSavedPresets()[pos];
+  const range = parseRangeString(typeof preset === 'string' && preset || (pos === 'bb' ? entry.defend : entry.open));
+  const inside = [], outside = [];
+  for (let row = 0; row < RANKS.length; row++) {
+    for (let col = 0; col < RANKS.length; col++) {
+      const key = handKey(row, col), pct = range.get(key) || 0;
+      (pct > 0 ? inside : outside).push({ key, weight: comboCount(key) * (pct || 100) });
+    }
+  }
+  const pool = !outside.length || (inside.length && Math.random() < 0.8) ? inside : outside;
+  const combos = _handToCombos(_weightedPick(pool).key);
+  return combos[Math.floor(Math.random() * combos.length)];
+}
+
 /**
  * 起一手自动对战：重置状态 → 创建 seats → 发牌 → 下盲注 → 写日志 → 进入事件循环
  */
@@ -7860,10 +7877,11 @@ function abStartHand() {
   }
 
   // 从小盲起顺时针各发一张，共两轮；后续烧牌与公共牌沿用同一副牌。
-  autoBattle.deck = abShuffle(abBuildDeck());
+  const heroCards = abPickHeroCards(autoBattle.gameType, autoBattle.userPos);
+  autoBattle.deck = abShuffle(abBuildDeck().filter(card => !heroCards.includes(card)));
   const dealOrder = AB_POSTFLOP_ORDER_6MAX.map(pos => autoBattle.seats.find(s => s.pos === pos));
   for (let round = 0; round < 2; round++) {
-    for (const seat of dealOrder) seat.holeCards.push(autoBattle.deck.pop());
+    for (const seat of dealOrder) seat.holeCards.push(seat.isUser ? heroCards[round] : autoBattle.deck.pop());
   }
 
   // Post blinds: SB 0.5BB, BB 1BB
