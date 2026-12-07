@@ -1,4 +1,6 @@
 import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
@@ -8,16 +10,53 @@ const page = new URL('./poker-range-analyzer.html', import.meta.url);
 const instructions = {
   preset: '生成无限注德州扑克翻前场景：为用户和唯一进入翻牌的对手选择确切底牌，并生成合法行动线。只输出包含 heroCards、villainCards 和 actions 的 JSON 对象，不生成公共牌。',
   decision: '你是无限注德州扑克训练对手。仅根据所给公开行动史、自己的底牌和可选动作决策，只输出包含 action 和 amount 的 JSON 对象。',
+  coach: '你是无限注德州扑克教练。只依据玩家行动当时的公开局面、行动史和玩家自己的底牌，公平点评玩家实际提交的动作和尺度，不要替玩家重新决策。合理打法应予肯定；有更好的选择时简述取舍。不得使用对手底牌、后续公共牌、摊牌结果等事后信息。用简明中文纯文本回答，两三句话，不要 Markdown 或 JSON。',
 };
 
 function problem(err) {
-  if (err.code === 'subscription_sharing_usage_limit_exceeded' || err.status === 429) return [429, 'ChatGPT 套餐用量已达上限或暂时限流'];
-  if (err.code === 'subscription_sharing_user_not_eligible') return [403, '当前 ChatGPT 套餐或工作区不支持用量共享'];
-  if (['sign_in_required','invalid_grant','sharing_not_enabled','access_denied'].includes(err.code) || [401,403].includes(err.status)) return [403, '请重新登录 ChatGPT 并授权使用套餐'];
-  return [502, 'ChatGPT 套餐服务暂不可用，请检查连接后重试'];
+  if (err?.code === 'subscription_sharing_usage_limit_exceeded' || err?.status === 429) return [429, 'ChatGPT 套餐用量已达上限或暂时限流', 'rate_limit'];
+  if (err?.code === 'subscription_sharing_user_not_eligible') return [403, '当前 ChatGPT 套餐或工作区不支持用量共享', 'ineligible'];
+  if (['sign_in_required','invalid_grant','sharing_not_enabled','access_denied'].includes(err?.code) || [401,403].includes(err?.status)) return [403, '请重新登录 ChatGPT 并授权使用套餐', 'authorization'];
+  return [502, 'ChatGPT 套餐服务暂不可用，请检查连接后重试', 'upstream_error'];
 }
 
-export function battleServer({ client } = {}) {
+function stdoutLogger(record) {
+  console.log('[battle]', Object.entries(record).map(([key, value]) => `${key}=${value}`).join(' '));
+}
+
+function observe(res, route, logger) {
+  const requestId = randomUUID();
+  const started = performance.now();
+  const detail = { kind: 'unknown', model: 'none', modelCalled: false };
+  let ended = false;
+  let errorCategory = 'none';
+  function emit(event, fields = {}) {
+    logger({ timestamp: new Date().toISOString(), requestId, route, event, ...detail, ...fields });
+  }
+  function end(aborted) {
+    if (ended) return;
+    ended = true;
+    emit('end', {
+      outcome: aborted ? 'abort' : res.statusCode >= 400 ? 'error' : 'success',
+      status: aborted ? 499 : res.statusCode, durationMs: Math.round(performance.now() - started),
+      errorCategory: aborted ? 'client_abort' : errorCategory,
+    });
+  }
+  res.once('finish', () => end(false));
+  res.once('close', () => end(true));
+  emit('start');
+  return {
+    setKind(kind) { detail.kind = kind; }, // Caller has checked the instructions allowlist.
+    setError(category) { errorCategory = category; },
+    modelCall(model) {
+      detail.model = model === 'gpt-6.2-astra' ? model : 'other';
+      detail.modelCalled = true;
+      emit('model_call');
+    },
+  };
+}
+
+export function battleServer({ client, logger = stdoutLogger } = {}) {
   let model = '';
   async function connection() {
     model = '';
@@ -30,11 +69,17 @@ export function battleServer({ client } = {}) {
   return createServer(async (req, res) => {
     const port = req.socket.localPort;
     const host = req.headers.host;
-    const json = (status, value) => {
+    // Recognize rejected query-bearing requests without ever logging their URL.
+    const path = req.url.split('?', 1)[0];
+    const route = path === '/api/battle' ? 'battle' : path === '/api/battle/login' ? 'login' : null;
+    const trace = route && observe(res, route, logger);
+    const json = (status, value, category = 'none') => {
+      if (res.destroyed) return;
+      trace?.setError(category);
       res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify(value));
     };
-    if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return json(403, { error: '仅允许本机访问' });
+    if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return json(403, { error: '仅允许本机访问' }, 'invalid_host');
     try {
       if (req.method === 'GET' && ['/', '/poker-range-analyzer.html'].includes(req.url)) {
         const html = await readFile(page, 'utf8');
@@ -42,8 +87,8 @@ export function battleServer({ client } = {}) {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' });
         return res.end(html.replace('<head>', `<head><meta name="battle-chatgpt-model" content="${model}"><meta name="battle-chatgpt-status" content="${state}">`));
       }
-      if (!['/api/battle','/api/battle/login'].includes(req.url) || req.method !== 'POST') return json(404, { error: '未找到接口' });
-      if (req.headers.origin !== `http://${host}` || req.headers['content-type']?.split(';')[0] !== 'application/json') return json(403, { error: '仅接受牌桌页面的请求' });
+      if (!route || req.url !== path || req.method !== 'POST') return json(404, { error: '未找到接口' }, 'invalid_route_or_method');
+      if (req.headers.origin !== `http://${host}` || req.headers['content-type']?.split(';')[0] !== 'application/json') return json(403, { error: '仅接受牌桌页面的请求' }, 'invalid_origin_or_content_type');
       if (req.url === '/api/battle/login') {
         await client.signIn({ reconsent: true });
         const status = await connection();
@@ -53,23 +98,28 @@ export function battleServer({ client } = {}) {
       let length = 0;
       for await (const chunk of req) {
         length += chunk.length;
-        if (length > 65536) return json(413, { error: '请求过长' });
+        if (length > 65536) return json(413, { error: '请求过长' }, 'body_too_large');
         chunks.push(chunk);
       }
       let input;
       try { input = JSON.parse(Buffer.concat(chunks).toString()); }
-      catch { return json(400, { error: '请求不是有效 JSON' }); }
-      if (!input || typeof input.kind !== 'string' || !Object.hasOwn(instructions, input.kind) || typeof input.prompt !== 'string' || !input.prompt.trim()) return json(400, { error: '对战请求无效' });
+      catch { return json(400, { error: '请求不是有效 JSON' }, 'invalid_json'); }
+      if (!input || typeof input.kind !== 'string' || !Object.hasOwn(instructions, input.kind)) return json(400, { error: '对战请求无效' }, 'invalid_kind');
+      trace.setKind(input.kind);
+      if (typeof input.prompt !== 'string' || !input.prompt.trim()) return json(400, { error: '对战请求无效' }, 'invalid_prompt');
       if (!model) {
         const status = await connection();
-        if (status) return json(403, { error: status });
+        if (status) return json(403, { error: status }, 'connection_unavailable');
       }
-      const { text } = await client.streamResponse({ model, input: [{ role: 'user', content: input.prompt }], instructions: instructions[input.kind], signal: AbortSignal.timeout(60000) });
-      if (typeof text !== 'string' || !text.trim()) return json(502, { error: 'ChatGPT 未返回决策文本' });
+      if (res.destroyed) return;
+      const options = { model, input: [{ role: 'user', content: input.prompt }], instructions: instructions[input.kind], signal: AbortSignal.timeout(60000) };
+      trace.modelCall(model);
+      const { text } = await client.streamResponse(options);
+      if (typeof text !== 'string' || !text.trim()) return json(502, { error: 'ChatGPT 未返回决策文本' }, 'empty_response');
       return json(200, { text });
     } catch (err) {
-      const [code, error] = problem(err);
-      return json(code, { error });
+      const [code, error, category] = problem(err);
+      return json(code, { error }, category);
     }
   });
 }

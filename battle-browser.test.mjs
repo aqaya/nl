@@ -4,7 +4,7 @@ import test from 'node:test';
 import { battleServer } from './battle-server.mjs';
 
 const port = process.env.CHROME_DEBUG_PORT;
-test('对战牌面和每一步决策来源', { skip: !port && '设置 CHROME_DEBUG_PORT 连接本机测试 Chrome', timeout: 30000 }, async t => {
+test('对战牌面、对手决策来源和独立的玩家行动点评', { skip: !port && '设置 CHROME_DEBUG_PORT 连接本机测试 Chrome', timeout: 30000 }, async t => {
   const chrome = `http://127.0.0.1:${port}`;
   const page = await (await fetch(`${chrome}/json/new?about:blank`, { method: 'PUT' })).json();
   const ws = new WebSocket(page.webSocketDebuggerUrl);
@@ -31,13 +31,23 @@ test('对战牌面和每一步决策来源', { skip: !port && '设置 CHROME_DEB
     if (result.exceptionDetails) throw Error(result.exceptionDetails.exception.description);
     return result.result.value;
   };
+  // Observe before testing the condition, so fast replies and street transitions aren't missed.
+  const waitFor = condition => evaluate(`new Promise((resolve, reject) => {
+    const observer = new MutationObserver(check);
+    const timeout = setTimeout(() => { observer.disconnect(); reject(Error(${JSON.stringify(`Timed out waiting for ${condition}`)})); }, 5000);
+    function check() {
+      if (${condition}) { clearTimeout(timeout); observer.disconnect(); resolve(); }
+    }
+    observer.observe(document.getElementById('autoBattleWrap'), { childList: true, subtree: true, characterData: true });
+    check();
+  })`);
   await command('Page.enable');
   for (const [mode, source] of [['model', 'ChatGPT 模型决策'], ['error', '本地策略（ChatGPT 回退）'], ['offline', '本地策略（离线）']]) {
     let sharing = mode === 'error', presets = 0, requests = 0;
-    const decisions = [];
     const preset = { heroCards: ['As','Ks'], villainCards: ['Qd','Qc'], flop: ['Ah','Kh','Qh'],
       actions: [{ pos: 'utg', act: 'raise', to: 2.5 }, { pos: 'sb', act: 'call' }] };
-    const server = battleServer({ client: {
+    const decisions = [], coaches = [];
+    const server = battleServer({ logger: () => {}, client: {
       getSession: async () => ({ status: sharing ? 'connected' : 'disconnected', sharing }),
       signIn: async () => { sharing = true; },
       listModels: async () => [{ slug: 'test-model' }],
@@ -46,8 +56,15 @@ test('对战牌面和每一步决策来源', { skip: !port && '设置 CHROME_DEB
           presets++;
           return { text: JSON.stringify(preset) };
         }
+        const prompt = input.map(message => message.content).join('\n');
+        if (instructions.includes('点评')) {
+          const reply = Promise.withResolvers();
+          coaches.push({ prompt, ...reply });
+          server.emit('coach');
+          return reply.promise;
+        }
         assert.match(instructions, /训练对手/);
-        decisions.push(input.map(message => message.content).join('\n'));
+        decisions.push(prompt);
         if (mode === 'error') throw Object.assign(Error(), { status: 429 });
         return { text: JSON.stringify({ action: presets ? 'check' : 'call' }) };
       },
@@ -124,13 +141,49 @@ test('对战牌面和每一步决策来源', { skip: !port && '设置 CHROME_DEB
         assert.notDeepEqual(boards[0], boards[1]);
         assert.equal(presets, 2);
         assert.equal(decisions.length, 1); // SB acts first; no model decision until SB checks.
-        await evaluate(`(async () => {
-          const decision = ${waitForDecision};
-          abActions.querySelector('[data-ab-action="check"]').click(); await decision; abStopAutoBattle();
-        })()`);
+        const panel = `document.querySelector('#abCoach')`;
+        const row = index => `${panel}.querySelectorAll('li')[${index}]`;
+        const checkButton = `abActions.querySelector('[data-ab-action="check"]')`;
+        const checkForCoach = () => Promise.all([
+          once(server, 'coach', { signal: AbortSignal.timeout(5000) }),
+          evaluate(`${checkButton}.click()`),
+        ]);
+        await evaluate(`const size = abActions.querySelector('[data-ab-size]');
+          size.selectedIndex = 1; size.dispatchEvent(new Event('change'));`);
+        assert.equal(await evaluate(`${panel}.querySelectorAll('li').length`), 0);
+        assert.equal(coaches.length, 0, 'preset actions, opponent actions and size selection are not player submissions');
+
+        await checkForCoach();
+        const cardPattern = ([rank, suit]) => new RegExp(`(?:\\b${rank}${suit}\\b|${rank}${({s:'♠', h:'♥', d:'♦', c:'♣'})[suit]})`);
+        for (const card of [...preset.heroCards, ...boards[1]]) assert.match(coaches[0].prompt, cardPattern(card));
+        for (const card of preset.villainCards) assert.doesNotMatch(coaches[0].prompt, cardPattern(card));
+        assert.match(coaches[0].prompt, /check|看牌|过牌/i);
+        assert.match(coaches[0].prompt, /\bSB\b|小盲/i);
+        // Reaching the user's next turn proves UTG actually acted while the flop reply is held.
+        await waitFor(`autoBattle.street === 'turn' && ${checkButton}`);
         assert.equal(decisions.length, 2);
         assert.match(decisions[1], /底牌: Q♦ Q♣/);
         assert.doesNotMatch(decisions[1], /[AK]♠|\b(?:As|Ks)\b/);
+
+        await checkForCoach();
+        coaches[1].reject(Object.assign(Error(), { status: 429 }));
+        await waitFor(`${row(1)} && /失败|不可用|限流|上限|暂未/.test(${row(1)}.textContent)`);
+        await waitFor(`autoBattle.street === 'river' && ${checkButton}`);
+        assert.equal(decisions.length, 3, 'a failed coach request must not disable model decisions');
+        const advice = '保留听牌。<b data-coach-marker>不是标记</b>';
+        coaches[0].resolve({ text: advice }); // Replies finish in the opposite order from the actions.
+        await waitFor(`${row(0)}.textContent.includes(${JSON.stringify(advice)})`);
+        assert.match(await evaluate(`${row(0)}.textContent`), /翻牌.*(?:看牌|过牌)/);
+        assert.match(await evaluate(`${row(1)}.textContent`), /转牌.*(?:看牌|过牌)/);
+        assert.equal(await evaluate(`${row(0)}.checkVisibility()`), true);
+        assert.equal(await evaluate(`${panel}.querySelector('[data-coach-marker]') === null`), true);
+        assert.equal(await evaluate(`${row(1)}.textContent.includes(${JSON.stringify(advice)})`), false);
+
+        // Observe the old action's completion in the browser, including its DOM updates.
+        await evaluate(`const coachAction = abCoachAction;
+          abCoachAction = (...args) => window.staleCoachAction = coachAction(...args);`);
+        await checkForCoach();
+        await evaluate('abStopAutoBattle()');
 
         preset.villainCards = ['As','Qc']; // duplicates hero's ace across hands
         const fallback = await deal(false);
@@ -138,6 +191,11 @@ test('对战牌面和每一步决策来源', { skip: !port && '设置 CHROME_DEB
         assert.match(fallback.presetSource, /本地/);
         assert.equal(fallback.active.length, 2);
         verifyDeck(fallback);
+        coaches[2].resolve({ text: '不应出现在新手牌中的点评' });
+        await evaluate('window.staleCoachAction');
+        assert.equal(await evaluate(`${panel}.querySelectorAll('li').length`), 0);
+        assert.doesNotMatch(await evaluate(`${panel}.textContent`), /不应出现在新手牌中的点评/);
+        assert.equal(coaches.length, 3);
         await evaluate('abStopAutoBattle()');
       }
       if (mode === 'offline') {
@@ -183,7 +241,18 @@ test('对战牌面和每一步决策来源', { skip: !port && '设置 CHROME_DEB
         const red = 'rgb(214, 48, 49)', black = 'rgb(45, 52, 54)';
         assert.equal(new Set(colors.map(([suit]) => suit)).size, 4);
         for (const [suit, color] of colors) assert.equal(color, { '♠': black, '♣': black, '♥': red, '♦': red }[suit], suit);
+
+        await evaluate(`abMode.value = 'multi'; abMode.dispatchEvent(new Event('change'));
+          abUserPos.value = 'utg'; abStartAutoBattle();
+          abActions.querySelector('[data-ab-action="fold"]').click()`);
+        await waitFor('autoBattle.handOver');
+        assert.match(await evaluate(`document.querySelector('#abCoach li').textContent`), /离线|未连接/);
+        assert.equal(requests, 0, 'offline player action must not request coaching');
       }
-    } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+    } finally {
+      for (const coach of coaches) coach.resolve({ text: '测试结束' });
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
   }
 });

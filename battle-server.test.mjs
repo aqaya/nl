@@ -1,24 +1,50 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { request } from 'node:http';
 import test from 'node:test';
 import { battleServer } from './battle-server.mjs';
 
-async function start(t, client) {
-  const server = battleServer({ client });
+async function start(t, client, onLog = () => {}) {
+  const logs = [];
+  const server = battleServer({ client, logger: record => { logs.push(record); onLog(record); } });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => new Promise(resolve => server.close(resolve)));
   const origin = `http://127.0.0.1:${server.address().port}`;
   const post = (kind, from = origin, route = '/api/battle') => fetch(origin + route, { method: 'POST', headers: { Origin: from, 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, prompt: '测试牌局 JSON' }) });
-  return { origin, post };
+  return { origin, post, logs };
 }
 
-test('翻前场景和对手决策使用独立的套餐请求', async t => {
+// Every received request has one start, zero or one inference call, and one terminal record.
+function checkTraces(logs) {
+  const groups = new Map();
+  for (const record of logs) {
+    assert.match(record.requestId, /^[0-9a-f-]{36}$/);
+    assert.equal(new Date(record.timestamp).toISOString(), record.timestamp);
+    if (!groups.has(record.requestId)) groups.set(record.requestId, []);
+    groups.get(record.requestId).push(record);
+  }
+  return Array.from(groups.values(), records => {
+    const end = records.at(-1);
+    assert.deepEqual(records.map(r => r.event), end.modelCalled ? ['start', 'model_call', 'end'] : ['start', 'end']);
+    assert.ok(records.every(r => r.route === end.route));
+    assert.equal(records[0].modelCalled, false);
+    if (end.modelCalled) {
+      assert.equal(records[1].kind, end.kind);
+      assert.equal(records[1].model, end.model);
+      assert.equal(records[1].modelCalled, true);
+    } else assert.equal(end.model, 'none');
+    assert.ok(Number.isInteger(end.durationMs) && end.durationMs >= 0);
+    return [end.route, end.kind, end.model, end.outcome, end.status, end.errorCategory];
+  });
+}
+
+test('翻前场景、对手决策和中文行动点评使用独立指令', async t => {
   const calls = [];
-  const { origin, post } = await start(t, {
+  const { origin, post, logs } = await start(t, {
     getSession: async () => ({ status: 'connected', sharing: true, identity: { email: 'private@example.invalid' } }),
     listModels: async () => [{ slug: 'default-model' }, { slug: 'gpt-6.2-astra' }],
-    streamResponse: async opts => { calls.push(opts); return { text: '{"action":"check"}' }; },
+    streamResponse: async opts => { calls.push(opts); return { text: calls.length === 3 ? '跟注合理。' : '{"action":"check"}' }; },
   });
   const html = await (await fetch(origin)).text();
   assert.match(html, /<meta name="battle-chatgpt-model" content="gpt-6.2-astra">/);
@@ -27,7 +53,20 @@ test('翻前场景和对手决策使用独立的套餐请求', async t => {
   assert.deepEqual(await (await post('decision')).json(), { text: '{"action":"check"}' });
   assert.equal((await post('decision', 'https://example.invalid')).status, 403);
   assert.equal((await post('other')).status, 400);
-  assert.equal(calls.length, 2);
+  assert.deepEqual(await (await post('coach')).json(), { text: '跟注合理。' });
+  assert.equal(calls.length, 3);
+  assert.match(calls[2].instructions, /实际提交的动作/);
+  assert.match(calls[2].instructions, /公开局面.*自己的底牌/);
+  assert.match(calls[2].instructions, /不得使用对手底牌.*事后信息/);
+  assert.match(calls[2].instructions, /简明中文纯文本/);
+  assert.deepEqual(checkTraces(logs), [
+    ['battle', 'preset', 'gpt-6.2-astra', 'success', 200, 'none'],
+    ['battle', 'decision', 'gpt-6.2-astra', 'success', 200, 'none'],
+    ['battle', 'unknown', 'none', 'error', 403, 'invalid_origin_or_content_type'],
+    ['battle', 'unknown', 'none', 'error', 400, 'invalid_kind'],
+    ['battle', 'coach', 'gpt-6.2-astra', 'success', 200, 'none'],
+  ]);
+  assert.doesNotMatch(JSON.stringify(logs), /测试牌局|跟注合理|action|example\.invalid/);
   assert.match(calls[0].instructions, /不生成公共牌/);
   assert.equal(calls[1].model, 'gpt-6.2-astra');
   assert.deepEqual(calls[1].input, [{ role: 'user', content: '测试牌局 JSON' }]);
@@ -36,7 +75,7 @@ test('翻前场景和对手决策使用独立的套餐请求', async t => {
 
 test('未授权不推理；同源主动登录后使用套餐实际可选模型，限额错误不泄露详情', async t => {
   let sharing = false, logins = 0;
-  const { origin, post } = await start(t, {
+  const { origin, post, logs } = await start(t, {
     getSession: async () => ({ status: 'connected', sharing }),
     signIn: async () => { logins++; sharing = true; },
     listModels: async () => [{ slug: 'plan-model' }],
@@ -51,4 +90,66 @@ test('未授权不推理；同源主动登录后使用套餐实际可选模型�
   const r = await post('decision');
   assert.equal(r.status, 429);
   assert.deepEqual(await r.json(), { error: 'ChatGPT 套餐用量已达上限或暂时限流' });
+  assert.deepEqual(checkTraces(logs), [
+    ['battle', 'decision', 'none', 'error', 403, 'connection_unavailable'],
+    ['login', 'unknown', 'none', 'error', 403, 'invalid_origin_or_content_type'],
+    ['login', 'unknown', 'none', 'success', 200, 'none'],
+    ['battle', 'decision', 'other', 'error', 429, 'rate_limit'],
+  ]);
+  assert.doesNotMatch(JSON.stringify(logs), /private upstream|plan-model|example\.invalid/);
+});
+
+test('Host、路由、请求体验证及登录错误均记录且不泄露输入', async t => {
+  const secret = 'private-canary';
+  const { origin, logs } = await start(t, {
+    signIn: async () => { throw Error(`https://example.invalid/authorize?token=${secret}`); },
+  });
+  const headers = { Origin: origin, 'Content-Type': 'application/json', Cookie: `session=${secret}`, Authorization: `Bearer ${secret}` };
+  const url = origin + '/api/battle';
+  const badHost = request(url + '/login', { method: 'POST', headers: { ...headers, Host: secret } });
+  badHost.end();
+  const [rejected] = await once(badHost, 'response');
+  assert.equal(rejected.statusCode, 403);
+  rejected.resume();
+  for (const [suffix, method, body, expected] of [
+    [`?token=${secret}`, 'POST', secret, 404], ['/login', 'GET', undefined, 404],
+    ['', 'POST', secret, 400], ['', 'POST', JSON.stringify({ kind: secret }), 400],
+    ['', 'POST', JSON.stringify({ kind: 'coach', prompt: { secret } }), 400],
+    ['', 'POST', secret.repeat(6000), 413], ['/login', 'POST', '{}', 502],
+  ]) {
+    assert.equal((await fetch(url + suffix, { method, headers, body })).status, expected);
+  }
+  assert.deepEqual(checkTraces(logs), [
+    ['login', 'unknown', 'none', 'error', 403, 'invalid_host'],
+    ['battle', 'unknown', 'none', 'error', 404, 'invalid_route_or_method'],
+    ['login', 'unknown', 'none', 'error', 404, 'invalid_route_or_method'],
+    ['battle', 'unknown', 'none', 'error', 400, 'invalid_json'],
+    ['battle', 'unknown', 'none', 'error', 400, 'invalid_kind'],
+    ['battle', 'coach', 'none', 'error', 400, 'invalid_prompt'],
+    ['battle', 'unknown', 'none', 'error', 413, 'body_too_large'],
+    ['login', 'unknown', 'none', 'error', 502, 'upstream_error'],
+  ]);
+  assert.doesNotMatch(JSON.stringify(logs), /private-canary|https?:|\/api\/battle|authorize|Bearer|Cookie/i);
+});
+
+test('推理中断开后只记录一次终态，即使模型稍后失败', { timeout: 5000 }, async t => {
+  let called, finishModel, closed;
+  const started = new Promise(resolve => { called = resolve; });
+  const waiting = new Promise((_, reject) => { finishModel = reject; });
+  const terminal = new Promise(resolve => { closed = resolve; });
+  const { origin, logs } = await start(t, {
+    getSession: async () => ({ status: 'connected', sharing: true }),
+    listModels: async () => [{ slug: 'private-model' }],
+    streamResponse: () => { called(); return waiting; },
+  }, record => { if (record.event === 'end') closed(); });
+  const req = request(origin + '/api/battle', { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' } });
+  req.on('error', () => {}); // Expected socket hang-up from destroy().
+  req.end(JSON.stringify({ kind: 'decision', prompt: 'private-prompt' }));
+  await started;
+  req.destroy();
+  await terminal;
+  finishModel(Error('private-error'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(checkTraces(logs), [['battle', 'decision', 'other', 'abort', 499, 'client_abort']]);
+  assert.doesNotMatch(JSON.stringify(logs), /private-/);
 });

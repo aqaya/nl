@@ -1965,6 +1965,10 @@
 .ab-history summary { cursor:pointer; padding:5px 0; }
 #abStatus { font-size:14px; font-weight:600; color:#ffeaa7; }
 #abActions .info { flex-basis:100%; }
+#abCoach { margin:8px 0; padding:8px 12px; border-radius:6px; background:#202735; color:#dfe6e9; font-size:14px; line-height:1.5; overflow-wrap:anywhere; }
+#abCoach ol { margin:0; padding-inline-start:1.5em; }
+#abCoach li { margin-top:4px; }
+#abCoach li strong { color:#ffeaa7; }
 .ab-size-row select { padding:7px; border-radius:4px; }
 #abActions button:disabled { opacity:0.55; cursor:default; }
 #abStage .battle-seat.acting { outline:3px solid #ffeaa7; }
@@ -3154,6 +3158,10 @@
     <div id="abStage"></div>
     <div id="abStatus" class="auto-battle-status" role="status">选好桌型和位置后开始。</div>
     <div id="abActions" class="auto-battle-actions"></div>
+    <section id="abCoach" aria-labelledby="abCoachTitle">
+      <strong id="abCoachTitle">AI 点评</strong>
+      <ol id="abCoachRows" aria-live="polite"></ol>
+    </section>
     <div id="abResult" class="auto-battle-result" style="display:none;"></div>
     <details class="ab-history"><summary>本手行动记录</summary><div class="auto-battle-log" id="abLog"></div></details>
     <div class="auto-battle-stats">
@@ -8582,6 +8590,7 @@ function abCardLabel(c) {
  * 不清空累积的 stats
  */
 function abReset() {
+  abClearCoach();
   autoBattle.presetLabel = '';
   autoBattle.presetSource = '';
   autoBattle.turnVersion++;
@@ -10177,6 +10186,47 @@ function abNormalizeAction(obj, seat) {
   return { action: 'fold', amount: 0 };
 }
 
+// 教练只看行动当时玩家可见的信息。历史记录里可能有对手的私有复盘字段。
+function abCoachSnapshot(hero) {
+  const { street, board, pot, highBet, seats, actionHistory } = autoBattle;
+  const { call, min, max, canRaise } = abBetLimits(hero);
+  return {
+    street, board: [...board], pot, highBet,
+    hero: { pos: hero.pos, holeCards: [...hero.holeCards], stack: hero.stack },
+    limits: { call, minRaiseTo: min, maxRaiseTo: max, canRaise },
+    seats: seats.map(({ pos, stack, contributed, folded, allIn }) => ({ pos, stack, contributed, folded, allIn })),
+    history: actionHistory.map(({ pos, street = 'preflop', action, amount }) => ({ pos, street, action, amount })),
+  };
+}
+
+function abClearCoach() {
+  document.getElementById('abCoachRows').replaceChildren();
+}
+
+async function abCoachAction(snapshot, applied) {
+  const row = document.createElement('li');
+  const label = document.createElement('strong');
+  const street = { preflop:'翻牌前', flop:'翻牌', turn:'转牌', river:'河牌' }[snapshot.street];
+  label.textContent = `${street} · ${abActionText(applied)}：`;
+  const feedback = document.createElement('span');
+  row.append(label, feedback);
+  document.getElementById('abCoachRows').append(row);
+  if (!battleChatGPTModel || battleOfflineReason) {
+    feedback.textContent = '模型未连接或已离线，本次没有点评。';
+    return;
+  }
+  feedback.textContent = '点评中…';
+  try {
+    const prompt = `你是无限注德州扑克教练。只根据行动前的局面点评玩家的实际行动，不猜测对手的具体底牌或之后的发牌。用一到三句中文纯文本说明理由，必要时给出更合适的行动或尺度。金额单位是 BB，call 为追加额，bet/raise/allin 为本街总额。\n行动前：${JSON.stringify(snapshot)}\n玩家实际行动：${JSON.stringify({ action: applied.action, amount: applied.amount })}`;
+    const text = (await abRequestChatGPT(prompt, 'coach')).trim();
+    if (!text) throw new Error('empty coach response');
+    // 清空列表会移除本行；正常换街或结算则保留，迟到的点评仍可就位。
+    if (row.isConnected) feedback.textContent = text;
+  } catch {
+    if (row.isConnected) feedback.textContent = '暂未收到点评。';
+  }
+}
+
 /**
  * 用户点击动作按钮的入口：把金额（raise/bet 时为按钮的 BB 数）处理后调用 abApplyAction
  * @param {string} action 'fold'/'check'/'call'/'bet'/'raise'/'allin'
@@ -10185,11 +10235,13 @@ function abNormalizeAction(obj, seat) {
 function abUserAct(action, amount) {
   const seat = autoBattle.seats[autoBattle.actorIdx];
   if (!seat?.isUser) return;
+  const snapshot = abCoachSnapshot(seat);
   const applied = abApplyAction(seat, { action, amount });
   if (!applied) return;
   abLogAction(seat, applied);
   abUpdateUI();
   abScheduleNext(200);
+  void abCoachAction(snapshot, applied);
 }
 
 /* ----- 5-card hand evaluator (returns higher = better) -----
@@ -10501,6 +10553,7 @@ function abStartAutoBattle() {
  * 停止自动对战：把 active/handOver 置位让事件循环退出；恢复按钮可用
  */
 function abStopAutoBattle() {
+  abClearCoach();
   autoBattle.turnVersion++;
   document.getElementById('abActions').innerHTML = '';
   autoBattle.active = false;
@@ -10526,6 +10579,7 @@ function abConfirmStop() {
  */
 function abToggleAutoBattleUI(show) {
   if (show) abShowEngine();
+  else abClearCoach();
   document.getElementById('abPracticePanel').hidden = show;
   document.getElementById('autoBattleWrap').style.display = show ? 'block' : 'none';
   document.getElementById(show ? 'abBack' : 'autoBattleBtn').focus();
