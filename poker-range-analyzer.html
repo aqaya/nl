@@ -1960,6 +1960,8 @@
 .ab-toolbar { justify-content:space-between; margin-bottom:12px; }
 #abStage { display:block; }
 .ab-hand-strip { padding:8px 0; }
+.ab-preflop-summary { margin-top:8px; padding:6px 10px; line-height:1.6; color:#dfe6e9; background:#202735; border-radius:6px; }
+.ab-preflop-summary strong { margin-right:6px; color:#ffeaa7; }
 .ab-hand-strip > span, .ab-history { color:#dfe6e9; }
 .ab-history { margin:12px 0; }
 .ab-history summary { cursor:pointer; padding:5px 0; }
@@ -7779,6 +7781,7 @@ function renderBattleTable(s, overridePot, liveSeats) {
           <div class="battle-table-board">${boardHtml}</div>
         </div>
       </div>
+      ${liveSeats ? `<div class="ab-preflop-summary"><strong>翻前行动</strong> ${escapeHtml(abPreflopSummary())}</div>` : ''}
       <div class="battle-table-legend">
         <div class="lg-item"><span class="lg-chip" style="background:rgba(116,185,255,0.3);border-color:#74b9ff;"></span>加注</div>
         <div class="lg-item"><span class="lg-chip" style="background:rgba(253,203,110,0.3);border-color:#fdcb6e;"></span>跟注/盲注</div>
@@ -9472,6 +9475,24 @@ function abRenderScenarioInStage() {
   stage.className = 'battle-stage';
   const street = {preflop:'翻牌前', flop:'翻牌', turn:'转牌', river:'河牌', showdown:'摊牌'}[autoBattle.street];
   stage.innerHTML = `${tableHtml}<div class="ab-hand-strip"><b>${street} · ${posLabel}</b>${handDisplay}<span>后手 ${userStack?.stack.toFixed(1)} BB</span><span>${escapeHtml(gameLabel)}</span>${spotRow}</div>`;
+}
+
+function abPreflopSummary() {
+  const steps = [];
+  let folds = [];
+  for (const a of autoBattle.actionHistory) {
+    if (a.street && a.street !== 'preflop') continue;
+    const who = a.pos.toUpperCase() + (a.pos === autoBattle.userPos ? '（你）' : '');
+    if (a.action === 'fold') {
+      folds.push(who);
+    } else {
+      if (folds.length) steps.push(folds.join('、') + ' 弃牌');
+      folds = [];
+      steps.push(`${who} ${abActionText(a)}`);
+    }
+  }
+  if (folds.length) steps.push(folds.join('、') + ' 弃牌');
+  return steps.join(' → ') || '等待首位玩家行动';
 }
 
 /**

@@ -62,6 +62,29 @@ test('对战牌面和每一步决策来源', { skip: !port && '设置 CHROME_DEB
       if (mode === 'error') assert.match(banner, /429/);
       assert.equal(calls, mode === 'offline' ? 0 : 1);
       if (mode === 'offline') {
+        const initial = await evaluate(`abStage.querySelector('.ab-preflop-summary').textContent`);
+        assert.match(initial, /UTG/);
+        await command('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        const summaries = await evaluate(`(async () => {
+          abMode.value = 'preset'; abUserPos.value = 'btn'; await abStartAutoBattle();
+          const summary = () => abStage.querySelector('.ab-preflop-summary');
+          const preset = summary().textContent;
+          const width = summary().getBoundingClientRect().width;
+          const fits = summary().scrollWidth <= summary().clientWidth;
+          abStopAutoBattle();
+          autoBattle.actionHistory = [
+            {pos:'utg', action:'fold', street:'preflop'}, {pos:'hj', action:'fold'},
+            {pos:'co', action:'raise', amount:2.5}, {pos:'btn', action:'call', amount:2.5},
+            {pos:'co', action:'bet', amount:5, street:'flop'}
+          ];
+          abRenderScenarioInStage(); const mixed = summary().textContent;
+          autoBattle.actionHistory = []; abRenderScenarioInStage();
+          return [preset, width, fits, mixed, summary().textContent];
+        })()`);
+        assert.match(summaries[0], /BTN（你） 跟注/);
+        assert.ok(summaries[1] > 0 && summaries[1] <= 390 && summaries[2]);
+        assert.equal(summaries[3], '翻前行动 UTG、HJ 弃牌 → CO 加注到 2.5BB → BTN（你） 跟注 2.5BB');
+        assert.match(summaries[4], /等待首位玩家行动/);
         const cards = await evaluate(`[['As','Ks'], ['Jh','Qd'], ['9s','9d']].map(hand => {
           autoBattle.board = ['Ah','5c','7d'];
           autoBattle.seats.find(s => s.isUser).holeCards = hand;
