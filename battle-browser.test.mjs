@@ -353,6 +353,15 @@ for (const [mode, source] of [['error','本地策略（ChatGPT 回退）'], ['of
     if (mode === 'offline') { await width(); await hitPoint('#abStartBtn'); }
     await start('hj');
     await hero('preflop','call'); // UTG has acted; no timing race with a second AI decision.
+    const tableScale = await evaluate(`(() => {
+      const table = abStage.querySelector('.battle-table-wrap');
+      const scaled = table.getBoundingClientRect();
+      table.style.cssText = 'zoom:1; width:auto';
+      const original = table.getBoundingClientRect();
+      table.removeAttribute('style');
+      return [scaled.width / original.width, scaled.height / original.height];
+    })()`);
+    assert.ok(tableScale.every(ratio => Math.abs(ratio - 0.75) < 0.01), String(tableScale));
     const banner = await evaluate('abEngine.textContent');
     assert.ok(banner.includes(source) && (await evaluate(`document.getElementById('abLog').textContent`)).includes(source), banner);
     if (mode === 'error') assert.match(banner, /套餐用量已达上限/);
