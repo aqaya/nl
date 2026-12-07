@@ -8,7 +8,6 @@ import { createRequire } from 'node:module';
 
 const page = new URL('./poker-range-analyzer.html', import.meta.url);
 const instructions = {
-  preset: '生成无限注德州扑克翻前场景：为用户和唯一进入翻牌的对手选择确切底牌，并生成合法行动线。只输出包含 heroCards、villainCards 和 actions 的 JSON 对象，不生成公共牌。',
   decision: '你是无限注德州扑克训练对手。仅根据所给公开行动史、自己的底牌和可选动作决策，只输出包含 action 和 amount 的 JSON 对象。',
   coach: '你是无限注德州扑克教练。只依据玩家行动当时的公开局面、行动史和玩家自己的底牌，公平点评玩家实际提交的动作和尺度，不要替玩家重新决策。合理打法应予肯定；有更好的选择时简述取舍。不得使用对手底牌、后续公共牌、摊牌结果等事后信息。用简明中文纯文本回答，两三句话，不要 Markdown 或 JSON。',
 };

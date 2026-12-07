@@ -4,15 +4,25 @@ import test from 'node:test';
 import { battleServer } from './battle-server.mjs';
 
 const port = process.env.CHROME_DEBUG_PORT;
-test('对战牌面、对手决策来源和独立的玩家行动点评', { skip: !port && '设置 CHROME_DEBUG_PORT 连接本机测试 Chrome', timeout: 30000 }, async t => {
+const options = { skip: !port && '设置 CHROME_DEBUG_PORT 连接本机测试 Chrome', timeout: 30000 };
+
+// In draw order (deck.pop): SB BB UTG HJ CO BTN twice, then burn/flop/burn/turn/burn/river.
+const draws = ['As','Qc','Kd','9d','Ts','7c', 'Jc','Kh','Ks','9c','Th','2d',
+  'Ac','5s','Jh','Qd', '3s','4c', '8h','6d'];
+const deck = [...draws, ...Array.from('23456789TJQKA').flatMap(r => Array.from('shdc', s => r + s)).filter(c => !draws.includes(c))].reverse();
+const holes = Object.fromEntries(['sb','bb','utg','hj','co','btn'].map((pos, i) => [pos, [draws[i], draws[i + 6]]]));
+const board = [draws[13], draws[14], draws[15], draws[17], draws[19]];
+const label = ([r, s]) => r + ({ s:'♠', h:'♥', d:'♦', c:'♣' })[s];
+const cardPattern = c => new RegExp(`(?:\\b${c}\\b|${label(c)})`);
+
+async function browser(t, url, mobile) {
   const chrome = `http://127.0.0.1:${port}`;
   const page = await (await fetch(`${chrome}/json/new?about:blank`, { method: 'PUT' })).json();
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   await once(ws, 'open');
   t.after(async () => { ws.close(); await fetch(`${chrome}/json/close/${page.id}`); });
-  let seq = 0;
+  let seq = 0, loaded;
   const pending = new Map();
-  let loaded;
   ws.onmessage = ({ data }) => {
     const msg = JSON.parse(data);
     if (msg.method === 'Page.loadEventFired') loaded?.();
@@ -28,20 +38,19 @@ test('对战牌面、对手决策来源和独立的玩家行动点评', { skip: 
   };
   const evaluate = async expression => {
     const result = await command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
-    if (result.exceptionDetails) throw Error(result.exceptionDetails.exception.description);
+    if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
     return result.result.value;
   };
-  // Observe before testing the condition, so fast replies and street transitions aren't missed.
   const waitFor = condition => evaluate(`new Promise((resolve, reject) => {
     const observer = new MutationObserver(check);
-    const timeout = setTimeout(() => { observer.disconnect(); reject(Error(${JSON.stringify(`Timed out waiting for ${condition}`)})); }, 5000);
+    const timeout = setTimeout(() => { observer.disconnect(); reject(Error(${JSON.stringify(`Timed out waiting for ${condition}`)} + ': ' + abStatus.textContent)); }, 5000);
     function check() {
       if (${condition}) { clearTimeout(timeout); observer.disconnect(); resolve(); }
     }
-    observer.observe(document.getElementById('autoBattleWrap'), { childList: true, subtree: true, characterData: true });
+    observer.observe(document.body, { attributes: true, childList: true, subtree: true, characterData: true });
     check();
   })`);
-  // HTMLElement.click() also works on hidden controls. Hit-test the actual entry points instead.
+  // HTMLElement.click() also works on hidden/covered controls; hit-test the real entry points.
   const hitPoint = async (selector, scroll = true) => {
     const point = await evaluate(`(() => {
       const el = document.querySelector(${JSON.stringify(selector)});
@@ -54,8 +63,8 @@ test('对战牌面、对手决策来源和独立的玩家行动点评', { skip: 
     assert.ok(point, `${selector} should be reachable`);
     return point;
   };
-  const click = async (selector, scroll = true) => {
-    const point = await hitPoint(selector, scroll);
+  const click = async selector => {
+    const point = await hitPoint(selector);
     for (const type of ['mousePressed', 'mouseReleased']) {
       await command('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
     }
@@ -79,281 +88,246 @@ test('对战牌面、对手决策来源和独立的玩家行动点评', { skip: 
       if (active && checkFocus) assert.ok(focused, `keyboard focus should follow selection to ${name}`);
     }
     assert.equal(await evaluate(`document.querySelector('#arenaPage #autoBattleWrap').checkVisibility()`), selected === 'arena');
-    assert.equal(await evaluate(`document.querySelector('#analysisPage #battleStartBtn').checkVisibility()`), selected === 'analysis');
+    assert.equal(await evaluate(`document.querySelector('#analysisPage .tools-tabs').checkVisibility()`), selected === 'analysis');
   };
-  const assertMobileWidth = async () => {
-    const width = await evaluate('document.scrollingElement.scrollWidth');
-    assert.ok(width <= 390, `390px viewport has ${width}px of content`);
-  };
-  const score = () => evaluate(`['abHands', 'abWins', 'abNet', 'abWinRate'].map(id => document.getElementById(id).textContent)`);
   await command('Page.enable');
-  for (const [mode, source] of [['model', 'ChatGPT 模型决策'], ['error', '本地策略（ChatGPT 回退）'], ['offline', '本地策略（离线）']]) {
-    let sharing = mode === 'error', presets = 0, requests = 0;
-    const preset = { heroCards: ['As','Ks'], villainCards: ['Qd','Qc'], flop: ['Ah','Kh','Qh'],
-      actions: [{ pos: 'utg', act: 'raise', to: 2.5 }, { pos: 'sb', act: 'call' }] };
-    const decisions = [], coaches = [];
-    const server = battleServer({ logger: () => {}, client: {
-      getSession: async () => ({ status: sharing ? 'connected' : 'disconnected', sharing }),
-      signIn: async () => { sharing = true; },
-      listModels: async () => [{ slug: 'test-model' }],
-      streamResponse: async ({ instructions, input }) => {
-        if (instructions.includes('翻前场景')) {
-          presets++;
-          return { text: JSON.stringify(preset) };
-        }
-        const prompt = input.map(message => message.content).join('\n');
-        if (instructions.includes('点评')) {
-          const reply = Promise.withResolvers();
-          coaches.push({ prompt, ...reply });
-          server.emit('coach');
-          return reply.promise;
-        }
-        assert.match(instructions, /训练对手/);
-        decisions.push(prompt);
-        if (mode === 'error') throw Object.assign(Error(), { status: 429 });
-        return { text: JSON.stringify({ action: presets ? 'check' : 'call' }) };
-      },
-    } });
-    server.on('request', req => { if (req.url === '/api/battle') requests++; });
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    try {
-      if (mode === 'offline') {
-        await command('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-      }
-      const ready = new Promise(resolve => { loaded = resolve; });
-      await command('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/` });
-      await ready;
-      await assertPage('analysis');
-      await hitPoint(tab('analysis'), false);
-      await hitPoint(tab('arena'), false);
-      if (mode === 'model') {
-        await click('.tools-tabs [data-tool="potodds"]');
-        await assertPage('analysis');
-        await click(tab('analysis'));
-        await arrow('ArrowRight');
-        await assertPage('arena', true);
-        await arrow('ArrowLeft');
-        await assertPage('analysis', true);
-        assert.equal(await evaluate(`document.querySelector('.tools-tabs .active').dataset.tool`), 'potodds');
-        assert.equal(await evaluate(`document.getElementById('tool-potodds').checkVisibility()`), true);
-      }
-      if (mode === 'offline') await assertMobileWidth();
-      await click(tab('arena'));
-      await assertPage('arena');
-      if (mode === 'offline') {
-        await assertMobileWidth();
-        await hitPoint('#abStartBtn');
-      }
-      const before = await evaluate('abEngine.textContent');
-      assert.match(before, /尚无对手决策/);
-      if (mode === 'model') {
-        assert.match(before, /尚未授权/);
-        await evaluate(`new Promise(resolve => {
-          const o = new MutationObserver(() => { if (abLogin.hidden) { o.disconnect(); resolve(); } });
-          o.observe(abLogin, { attributes:true }); abLogin.click();
-        })`);
-        assert.match(await evaluate('abEngine.textContent'), /ChatGPT 套餐 · test-model/);
-      }
-      const waitForDecision = `new Promise(resolve => {
-          const o = new MutationObserver(() => {
-            if (abEngine.textContent.includes('最近决策')) { o.disconnect(); resolve(); }
-          });
-          o.observe(abEngine, { childList: true });
-        })`;
-      const [banner, log] = await evaluate(`(async () => {
-        abMode.value = 'multi'; abUserPos.value = 'bb';
-        const decision = ${waitForDecision};
-        abStartBtn.click(); await decision;
-        abStopAutoBattle();
-        return [abEngine.textContent, document.getElementById('abLog').textContent];
-      })()`);
-      assert.ok(banner.includes(source) && log.includes(source), `${banner}\n${log}`);
-      if (mode === 'error') assert.match(banner, /套餐用量已达上限/);
-      assert.equal(decisions.length, mode === 'offline' ? 0 : 1);
-      assert.equal(presets, 0);
-      if (mode === 'model') {
-        // Control only the shuffle; the app must remove all hole cards, burn, then deal the flop.
-        const deal = async reverse => evaluate(`(async () => {
-          abMode.value = 'preset'; abUserPos.value = 'sb';
-          const shuffle = abShuffle;
-          let shuffled;
-          abShuffle = deck => { if (${reverse}) deck.reverse(); shuffled = deck.slice(); return deck; };
-          try { await abStartAutoBattle(); } finally { abShuffle = shuffle; }
-          const { seats, board, deck, presetSource, actionHistory } = autoBattle;
-          return { shuffled, board, deck, presetSource, actionHistory, holes: seats.flatMap(s => s.holeCards),
-            active: seats.filter(s => !s.folded).map(s => [s.pos, s.holeCards, s.isUser]) };
-        })()`);
-        const verifyDeck = ({ holes, board, deck, shuffled }) => {
-          const cards = [...holes, ...board, ...deck];
-          assert.equal(holes.length, 12);
-          assert.equal(cards.length, 51);
-          assert.equal(new Set(cards).size, 51);
-          for (const card of cards) assert.match(card, /^[2-9TJQKA][shdc]$/);
-          const remaining = shuffled.filter(card => !holes.includes(card));
-          remaining.pop(); // burn before the flop, not after
-          assert.deepEqual(board, [remaining.pop(), remaining.pop(), remaining.pop()]);
-          assert.deepEqual(deck, remaining);
-        };
-        const boards = [];
-        for (const reverse of [false, true]) {
-          const hand = await deal(reverse);
-          verifyDeck(hand);
-          assert.match(hand.presetSource, /ChatGPT/);
-          assert.deepEqual(hand.active, [['utg', preset.villainCards, false], ['sb', preset.heroCards, true]]);
-          assert.deepEqual(hand.actionHistory.map(a => [a.pos, a.action, a.amount]), [
-            ['utg','raise',2.5], ['hj','fold',0], ['co','fold',0], ['btn','fold',0], ['sb','call',2], ['bb','fold',0],
-          ]);
-          boards.push(hand.board.slice().sort());
-          if (!reverse) await evaluate('abStopAutoBattle()');
-        }
-        assert.notDeepEqual(boards[0], boards[1]);
-        assert.equal(presets, 2);
-        assert.equal(decisions.length, 1); // SB acts first; no model decision until SB checks.
-        const panel = `document.querySelector('#abCoach')`;
-        const row = index => `${panel}.querySelectorAll('li')[${index}]`;
-        const checkButton = `abActions.querySelector('[data-ab-action="check"]')`;
-        const handState = () => evaluate(`(() => {
-          const { active, handOver, street, actorIdx, pot, board, seats, actionHistory, stats } = autoBattle;
-          return { active, handOver, street, actorIdx, pot, board, seats, actionHistory, stats };
-        })()`);
-        const roundTrip = async () => {
-          const hand = await handState(), rows = await evaluate(`${panel}.textContent`), stats = await score();
-          assert.ok(hand.active && !hand.handOver);
-          await click(tab('analysis'));
-          await assertPage('analysis');
-          await click(tab('arena'));
-          await assertPage('arena');
-          assert.deepEqual(await handState(), hand, 'navigation must not advance, stop or redeal the hand');
-          assert.equal(await evaluate(`${panel}.textContent`), rows, 'navigation must preserve coach entries');
-          assert.deepEqual(await score(), stats);
-          await hitPoint('#abActions [data-ab-action="check"]');
-        };
-        await roundTrip(); // SB has not submitted a single action yet.
-        const checkForCoach = () => Promise.all([
-          once(server, 'coach', { signal: AbortSignal.timeout(5000) }),
-          evaluate(`${checkButton}.click()`),
-        ]);
-        await evaluate(`const size = abActions.querySelector('[data-ab-size]');
-          size.selectedIndex = 1; size.dispatchEvent(new Event('change'));`);
-        assert.equal(await evaluate(`${panel}.querySelectorAll('li').length`), 0);
-        assert.equal(coaches.length, 0, 'preset actions, opponent actions and size selection are not player submissions');
+  if (mobile) await command('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  const ready = new Promise(resolve => { loaded = resolve; });
+  await command('Page.navigate', { url });
+  await ready;
+  // Replace only the shuffle, not dealing, timers, seat selection, history or settlement.
+  await evaluate(`{ const order = ${JSON.stringify(deck)}; abShuffle = cards => cards.sort((a,b) => order.indexOf(a) - order.indexOf(b)); window.confirm = () => true; }`);
+  const start = async pos => { await evaluate(`abUserPos.value = ${JSON.stringify(pos)}`); await click('#abStartBtn'); };
+  const history = () => evaluate('autoBattle.actionHistory.map(({street,pos,action,amount}) => [street,pos,action,amount])');
+  const score = () => evaluate(`['abHands', 'abWins', 'abNet', 'abWinRate'].map(id => document.getElementById(id).textContent)`);
+  const hero = async (street, action) => {
+    await waitFor(`autoBattle.street === '${street}' && abStatus.textContent.includes('轮到你行动') && abActions.querySelector('[data-ab-action="${action}"]')`);
+    return evaluate('abStatus.textContent');
+  };
+  return { evaluate, waitFor, hitPoint, click, arrow, tab, assertPage, start, history, score, hero };
+}
 
-        await checkForCoach();
-        const cardPattern = ([rank, suit]) => new RegExp(`(?:\\b${rank}${suit}\\b|${rank}${({s:'♠', h:'♥', d:'♦', c:'♣'})[suit]})`);
-        for (const card of [...preset.heroCards, ...boards[1]]) assert.match(coaches[0].prompt, cardPattern(card));
-        for (const card of preset.villainCards) assert.doesNotMatch(coaches[0].prompt, cardPattern(card));
-        assert.match(coaches[0].prompt, /check|看牌|过牌/i);
-        assert.match(coaches[0].prompt, /\bSB\b|小盲/i);
-        // Reaching the user's next turn proves UTG actually acted while the flop reply is held.
-        await waitFor(`autoBattle.street === 'turn' && ${checkButton}`);
-        assert.equal(await evaluate(`${panel}.querySelectorAll('li').length`), 1);
-        await roundTrip(); // The flop coach is still pending when the player comes back.
-        assert.equal(decisions.length, 2);
-        assert.match(decisions[1], /底牌: Q♦ Q♣/);
-        assert.doesNotMatch(decisions[1], /[AK]♠|\b(?:As|Ks)\b/);
-
-        await checkForCoach();
-        coaches[1].reject(Object.assign(Error(), { status: 429 }));
-        await waitFor(`${row(1)} && /失败|不可用|限流|上限|暂未/.test(${row(1)}.textContent)`);
-        await waitFor(`autoBattle.street === 'river' && ${checkButton}`);
-        assert.equal(decisions.length, 3, 'a failed coach request must not disable model decisions');
-        const advice = '保留听牌。<b data-coach-marker>不是标记</b>';
-        await click(tab('analysis'));
-        coaches[0].resolve({ text: advice }); // The older reply arrives while the arena is hidden.
-        await waitFor(`${row(0)} && ${row(0)}.textContent.includes(${JSON.stringify(advice)})`);
-        await click(tab('arena'));
-        await assertPage('arena');
-        assert.match(await evaluate(`${row(0)}.textContent`), /翻牌.*(?:看牌|过牌)/);
-        assert.match(await evaluate(`${row(1)}.textContent`), /转牌.*(?:看牌|过牌)/);
-        assert.equal(await evaluate(`${row(0)}.checkVisibility()`), true);
-        assert.equal(await evaluate(`${panel}.querySelector('[data-coach-marker]') === null`), true);
-        assert.equal(await evaluate(`${row(1)}.textContent.includes(${JSON.stringify(advice)})`), false);
-
-        // Observe the old action's completion in the browser, including its DOM updates.
-        await evaluate(`const coachAction = abCoachAction;
-          abCoachAction = (...args) => window.staleCoachAction = coachAction(...args);`);
-        await checkForCoach();
-        await evaluate('abStopAutoBattle()');
-
-        preset.villainCards = ['As','Qc']; // duplicates hero's ace across hands
-        const fallback = await deal(false);
-        assert.equal(presets, 3);
-        assert.match(fallback.presetSource, /本地/);
-        assert.equal(fallback.active.length, 2);
-        verifyDeck(fallback);
-        coaches[2].resolve({ text: '不应出现在新手牌中的点评' });
-        await evaluate('window.staleCoachAction');
-        assert.equal(await evaluate(`${panel}.querySelectorAll('li').length`), 0);
-        assert.doesNotMatch(await evaluate(`${panel}.textContent`), /不应出现在新手牌中的点评/);
-        assert.equal(coaches.length, 3);
-        await evaluate('abStopAutoBattle()');
+async function arena(t, mode) {
+  let sharing = mode === 'error';
+  const decisions = [], coaches = [], queue = [], calls = [], gates = [];
+  const server = battleServer({ logger: r => { if (r.route === 'battle' && r.event === 'end') calls.push(r.kind); }, client: {
+    getSession: async () => ({ status: sharing ? 'connected' : 'disconnected', sharing }),
+    signIn: async () => { sharing = true; }, listModels: async () => [{ slug: 'test-model' }],
+    streamResponse: async ({ instructions, input }) => {
+      const prompt = input.map(message => message.content).join('\n');
+      if (instructions.includes('点评')) {
+        const reply = Promise.withResolvers();
+        coaches.push({ prompt, ...reply });
+        server.emit('coach');
+        return reply.promise;
       }
-      if (mode === 'offline') {
-        const initial = await evaluate(`abStage.querySelector('.ab-preflop-summary').textContent`);
-        assert.match(initial, /UTG/);
-        const summaries = await evaluate(`(async () => {
-          abMode.value = 'preset'; abUserPos.value = 'btn'; await abStartAutoBattle();
-          const summary = () => abStage.querySelector('.ab-preflop-summary');
-          const preset = summary().textContent, source = autoBattle.presetSource;
-          const width = summary().getBoundingClientRect().width;
-          const fits = summary().scrollWidth <= summary().clientWidth;
-          abStopAutoBattle();
-          autoBattle.actionHistory = [
-            {pos:'utg', action:'fold', street:'preflop'}, {pos:'hj', action:'fold'},
-            {pos:'co', action:'raise', amount:2.5}, {pos:'btn', action:'call', amount:2.5},
-            {pos:'co', action:'bet', amount:5, street:'flop'}
-          ];
-          abRenderScenarioInStage(); const mixed = summary().textContent;
-          autoBattle.actionHistory = []; abRenderScenarioInStage();
-          return [preset, width, fits, mixed, summary().textContent, source];
-        })()`);
-        assert.match(summaries[5], /本地/);
-        assert.equal(requests, 0, 'offline play must not request a preset or decision');
-        assert.match(summaries[0], /BTN（你） 跟注/);
-        assert.ok(summaries[1] > 0 && summaries[1] <= 390 && summaries[2]);
-        assert.equal(summaries[3], '翻前行动 UTG、HJ 弃牌 → CO 加注到 2.5BB → BTN（你） 跟注 2.5BB');
-        assert.match(summaries[4], /等待首位玩家行动/);
-        const cards = await evaluate(`[['As','Ks'], ['Jh','Qd'], ['9s','9d']].map(hand => {
-          autoBattle.board = ['Ah','5c','7d'];
-          autoBattle.seats.find(s => s.isUser).holeCards = hand;
-          abRenderScenarioInStage();
-          return ['.hero', '.ab-hand-strip'].map(area => Array.from(abStage.querySelectorAll(area + ' .hand-card'), c => c.textContent));
-        })`);
-        for (const [i, expected] of [['A♠','K♠'], ['J♥','Q♦'], ['9♠','9♦']].entries()) assert.deepEqual(cards[i], [expected, expected]);
-        const colors = await evaluate(`(() => {
-          autoBattle.board = ['As','Kh','Qd','Jc']; abRenderScenarioInStage();
-          const fixture = document.createElement('div');
-          fixture.innerHTML = ['AKs','AKo','99'].map(renderHandChips).join('');
-          abStage.append(fixture);
-          return Array.from(abStage.querySelectorAll('.hand-card'), c => [c.textContent.slice(-1), getComputedStyle(c).color]);
-        })()`);
-        const red = 'rgb(214, 48, 49)', black = 'rgb(45, 52, 54)';
-        assert.equal(new Set(colors.map(([suit]) => suit)).size, 4);
-        for (const [suit, color] of colors) assert.equal(color, { '♠': black, '♣': black, '♥': red, '♦': red }[suit], suit);
+      assert.match(instructions, /训练对手/);
+      decisions.push(prompt);
+      if (mode === 'error') throw Object.assign(Error(), { status: 429 });
+      const step = queue.shift();
+      assert.ok(step, 'unexpected model turn');
+      step.started.resolve();
+      if (step.gate) await step.gate.promise;
+      return { text: JSON.stringify({ action: step.action, amount: step.amount }) };
+    },
+  } });
+  const plan = (action, amount = 0, hold = false) => {
+    const step = { action, amount, started: Promise.withResolvers(), gate: hold && Promise.withResolvers() };
+    queue.push(step);
+    if (hold) gates.push(step.gate);
+    return step;
+  };
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    for (const gate of gates) gate.resolve();
+    for (const coach of coaches) coach.resolve({ text: '测试结束' });
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  });
+  const app = await browser(t, `http://127.0.0.1:${server.address().port}/`, mode === 'offline');
+  const submit = selector => Promise.all([once(server, 'coach', { signal: AbortSignal.timeout(5000) }), app.click(selector)]);
+  await app.assertPage('analysis');
+  assert.equal(await app.evaluate(`document.querySelector('#abMode, #abPracticePanel') === null`), true);
+  await app.hitPoint(app.tab('analysis'), false);
+  await app.hitPoint(app.tab('arena'), false);
+  return { ...app, decisions, coaches, calls, plan, submit };
+}
 
-        await evaluate(`abMode.value = 'multi'; abMode.dispatchEvent(new Event('change'));
-          abUserPos.value = 'utg';`);
-        await click('#abStartBtn');
-        await assertMobileWidth();
-        await hitPoint('#abStopBtn');
-        await click('#abActions [data-ab-action="fold"]');
-        await waitFor('autoBattle.handOver');
-        const completedScore = await score();
-        assert.ok(Number(completedScore[0]) > 0, 'verify a nonzero score survives navigation');
-        await click(tab('analysis'));
-        await assertPage('analysis');
-        await click(tab('arena'));
-        await assertPage('arena');
-        assert.deepEqual(await score(), completedScore);
-        await hitPoint('#abAgainBtn');
-        assert.match(await evaluate(`document.querySelector('#abCoach li').textContent`), /离线|未连接/);
-        assert.equal(requests, 0, 'offline player action must not request coaching');
-      }
-    } finally {
-      for (const coach of coaches) coach.resolve({ text: '测试结束' });
-      server.closeAllConnections();
-      await new Promise(resolve => server.close(resolve));
+const action = name => `#abActions [data-ab-action="${name}"]`;
+const row = i => `document.querySelectorAll('#abCoach li')[${i}]`;
+const summary = `abStage.querySelector('.ab-preflop-summary')`;
+const first = /本街你先行动/;
+
+test('完整六人桌：逐轮发牌、真实下注线、跨街行动摘要及独立点评', options, async t => {
+  const { evaluate, waitFor, click, tab, arrow, assertPage, start, history, score, hero, decisions, coaches, calls, plan, submit } = await arena(t, 'model');
+  await click('.tools-tabs [data-tool="potodds"]');
+  await click(tab('analysis'));
+  await arrow('ArrowRight'); await assertPage('arena', true);
+  await arrow('ArrowLeft'); await assertPage('analysis', true);
+  assert.equal(await evaluate(`document.querySelector('.tools-tabs .active').dataset.tool`), 'potodds');
+  await click(tab('arena'));
+  assert.match(await evaluate('abEngine.textContent'), /尚未授权/);
+  await click('#abLogin');
+  await waitFor(`abEngine.textContent.includes('ChatGPT 套餐 · test-model')`);
+
+  const utg = plan('raise', 3, true);
+  plan('call'); plan('fold'); // HJ, CO; BTN is the human.
+  plan('fold'); plan('fold'); // SB, BB after BTN calls. Three players see the flop.
+  plan('bet', 2); plan('call'); // UTG bets and HJ calls before BTN raises.
+  plan('raise', 8); plan('fold'); // UTG reopens the betting and HJ folds.
+  plan('check'); plan('check'); // UTG on the turn and river.
+  await start('btn'); await utg.started.promise;
+  assert.deepEqual(await history(), []);
+  assert.equal(await evaluate('autoBattle.seats[autoBattle.actorIdx].pos'), 'utg');
+  assert.equal(await evaluate('autoBattle.seats.filter(s => !s.folded).length'), 6);
+  assert.deepEqual(await evaluate('Object.fromEntries(autoBattle.seats.map(s => [s.pos,s.holeCards]))'), holes);
+  assert.deepEqual(await evaluate('[autoBattle.pot, autoBattle.board, autoBattle.deck]'), [1.5, [], deck.slice(0,-12)]);
+  assert.match(await evaluate(`${summary}.textContent`), /等待首位玩家行动/);
+  utg.gate.resolve();
+  assert.match(await hero('preflop','call'), /UTG 加注到 3(?:\.0)?BB.*HJ 跟注 3(?:\.0)?BB.*CO 弃牌/);
+  assert.deepEqual(await history(), [['preflop','utg','raise',3],['preflop','hj','call',3],['preflop','co','fold',0]]);
+  assert.match(await evaluate('abEngine.textContent'), /ChatGPT 模型决策/);
+  assert.match(await evaluate(`document.getElementById('abLog').textContent`), /ChatGPT 模型决策/);
+  // The turn remains parked even after visiting analysis and coming back.
+  const navigate = async () => {
+    const state = () => evaluate(`[autoBattle.street, autoBattle.actorIdx, autoBattle.pot, autoBattle.actionHistory, autoBattle.board, abCoach.textContent]`);
+    const before = await state();
+    await click(tab('analysis')); await assertPage('analysis');
+    await click(tab('arena')); await assertPage('arena');
+    assert.deepEqual(await state(), before);
+  };
+  // Leave the human turn unanswered for longer than the normal inter-action delay.
+  // Clicking immediately at every turn could hide an independently scheduled auto-action.
+  await Promise.all([navigate(), new Promise(resolve => setTimeout(resolve, 550))]);
+  assert.equal(decisions.length, 3);
+  assert.equal((await history()).length, 3);
+  assert.equal(coaches.length, 0);
+  await submit(action('call'));
+  coaches[0].resolve({ text: '记录翻前跟注。' });
+  assert.match(await hero('flop','call'), /UTG 下注 2(?:\.0)?BB.*HJ 跟注 2(?:\.0)?BB/);
+  const preflop = await evaluate(`${summary}.textContent`);
+  assert.match(preflop, /UTG 加注到 3(?:\.0)?BB.*HJ 跟注 3(?:\.0)?BB.*CO 弃牌.*BTN（你） 跟注 3(?:\.0)?BB.*SB、BB 弃牌/);
+  assert.deepEqual(await evaluate('autoBattle.board'), board.slice(0,3));
+  await evaluate(`{ const size = abActions.querySelector('[data-ab-size]'); size.value = '4'; size.dispatchEvent(new Event('change')); }`);
+  assert.equal(coaches.length, 1, 'size selection is not a submission');
+  await submit('#abActions [data-ab-confirm]'); // Hold this coach response across streets and tab switches.
+  const prompt = coaches[1].prompt;
+  for (const c of [...holes.btn,...board.slice(0,3)]) assert.match(prompt, cardPattern(c));
+  for (const c of [...Object.entries(holes).filter(([p]) => p !== 'btn').flatMap(([,cards]) => cards), ...board.slice(3)]) assert.doesNotMatch(prompt, cardPattern(c));
+  assert.match(prompt, /btn/i);
+  assert.match(prompt, /"action":"raise","amount":4/);
+  const reraised = await hero('flop','call');
+  assert.match(reraised, /UTG 加注到 8(?:\.0)?BB.*HJ 弃牌/);
+  assert.doesNotMatch(reraised, /UTG 下注 2|HJ 跟注|CO/);
+  await submit(action('call'));
+  coaches[2].reject(Object.assign(Error(), { status: 429 }));
+  await waitFor(`${row(2)} && /失败|不可用|限流|上限|暂未/.test(${row(2)}.textContent)`);
+  const turn = await hero('turn','check');
+  assert.match(turn, /UTG (过牌|看牌)/);
+  assert.doesNotMatch(turn, /加注|跟注/);
+  assert.deepEqual(await evaluate('autoBattle.board'), board.slice(0,4));
+  await navigate();
+  const advice = '考虑尺度。<b data-coach-marker>不是标记</b>';
+  await click(tab('analysis')); coaches[1].resolve({ text: advice });
+  await waitFor(`${row(1)}.textContent.includes(${JSON.stringify(advice)})`);
+  await click(tab('arena'));
+  assert.match(await evaluate(`${row(1)}.textContent`), /翻牌.*加注/);
+  assert.equal(await evaluate(`document.querySelector('#abCoach [data-coach-marker]') === null && ${row(1)}.checkVisibility()`), true);
+  assert.ok(!(await evaluate(`${row(2)}.textContent`)).includes(advice));
+  await submit(action('check')); coaches[3].resolve({ text: '记录转牌过牌。' });
+  assert.match(await hero('river','check'), /UTG (过牌|看牌)/);
+  assert.deepEqual(await evaluate('[autoBattle.board,autoBattle.deck]'), [board, deck.slice(0,-20)]);
+  const liveCards = await evaluate('[...autoBattle.seats.flatMap(s => s.holeCards), ...autoBattle.board, ...autoBattle.deck]');
+  assert.equal(liveCards.length, 49);
+  assert.equal(new Set([...liveCards, ...[12,16,18].map(i => draws[i])]).size, 52);
+  assert.equal(await evaluate(`${summary}.textContent`), preflop);
+  assert.deepEqual(await evaluate(`[...abStage.querySelectorAll('.hero .hand-card, .ab-hand-strip .hand-card')].map(c => c.textContent)`), [...holes.btn,...holes.btn].map(label));
+  const colors = await evaluate(`Array.from(abStage.querySelectorAll('.hand-card'), c => [c.textContent.slice(-1), getComputedStyle(c).color])`);
+  assert.equal(new Set(colors.map(([s]) => s)).size, 4);
+  for (const [s,c] of colors) assert.equal(c, ['♠','♣'].includes(s) ? 'rgb(45, 52, 54)' : 'rgb(214, 48, 49)', s);
+  // Await the actual async UI continuation, not a sleep, when delivering a stale reply below.
+  await evaluate(`{ const coach = abCoachAction; abCoachAction = (...args) => window.lastCoach = coach(...args); }`);
+  await submit(action('check'));
+  await waitFor('autoBattle.handOver && !abAgainBtn.disabled');
+  assert.deepEqual((await history()).slice(6), [
+    ['flop','utg','bet',2], ['flop','hj','call',2], ['flop','btn','raise',4], ['flop','utg','raise',8], ['flop','hj','fold',0], ['flop','btn','call',4],
+    ['turn','utg','check',0], ['turn','btn','check',0], ['river','utg','check',0], ['river','btn','check',0],
+  ]);
+  assert.deepEqual(decisions.map(p => p.match(/位置: (\w+)/)?.[1]), ['UTG','HJ','CO','SB','BB','UTG','HJ','UTG','HJ','UTG','UTG']);
+  for (const p of decisions) for (const c of holes.btn) assert.doesNotMatch(p, cardPattern(c));
+  for (const c of holes.utg) assert.match(decisions[5], cardPattern(c));
+  const completed = await score();
+  assert.equal(completed[0], '1');
+  assert.equal(Number(completed[2]), -11, 'BTN invested 3 preflop and 8 on the flop; KK wins');
+  await click(tab('analysis')); await click(tab('arena'));
+  assert.deepEqual(await score(), completed);
+  await start('utg');
+  assert.match(await hero('preflop','call'), first);
+  coaches[4].resolve({ text: '上手的河牌点评' });
+  await evaluate('window.lastCoach');
+  assert.equal(await evaluate(`document.querySelectorAll('#abCoach li').length`), 0);
+  assert.doesNotMatch(await evaluate('abCoach.textContent'), /上手的河牌点评/);
+  assert.deepEqual(await score(), completed);
+  await click('#abStopBtn');
+  assert.deepEqual(calls.sort(), [...Array(decisions.length).fill('decision'), ...Array(5).fill('coach')].sort(), 'no preset requests');
+});
+
+test('弃牌后旁观：其他座位实际决策，完成结算或由玩家停止', options, async t => {
+  const { evaluate, waitFor, click, tab, start, hero, score, history, decisions, coaches, plan, submit } = await arena(t, 'model');
+  await click(tab('arena')); await click('#abLogin'); await waitFor('abLogin.hidden');
+  for (const stop of [false,true]) {
+    const next = plan('fold', 0, true);
+    if (!stop) { plan('fold'); plan('fold'); plan('fold'); }
+    await start('utg'); assert.match(await hero('preflop','call'), first);
+    const before = await score();
+    if (stop) await evaluate(`{ const run = abRunNext; abRunNext = (...args) => window.spectatorTurn = run(...args); }`);
+    await submit(action('fold')); coaches.at(-1).resolve({ text: '记录弃牌。' });
+    await next.started.promise;
+    assert.deepEqual(await history(), [['preflop','utg','fold',0]]);
+    assert.match(await evaluate('abStatus.textContent'), /旁观/);
+    assert.equal(await evaluate(`autoBattle.active && !autoBattle.handOver && !abActions.querySelector('button') && !abStopBtn.disabled`), true);
+    assert.deepEqual(await score(), before);
+    if (stop) {
+      await click('#abStopBtn'); next.gate.resolve();
+      await evaluate('window.spectatorTurn');
+      assert.deepEqual(await history(), [['preflop','utg','fold',0]], 'late model response must not apply after stop');
+      assert.match(await evaluate('abStatus.textContent'), /停止/);
+      assert.deepEqual(await score(), before);
+    } else {
+      next.gate.resolve(); await waitFor('autoBattle.handOver && !abAgainBtn.disabled');
+      assert.deepEqual((await history()).map(a => a.slice(1,3)), ['utg','hj','co','btn','sb'].map(pos => [pos,'fold']));
+      assert.equal((await score())[0], '1');
+      assert.match(await evaluate(`document.getElementById('abLog').textContent`), /赢家.*BB/);
     }
   }
+  assert.equal(decisions.length, 5);
 });
+
+for (const [mode, source] of [['error','本地策略（ChatGPT 回退）'], ['offline','本地策略（离线）']]) {
+  test(`决策来源与玩家点评：${source}`, options, async t => {
+    const { evaluate, waitFor, click, tab, hitPoint, start, hero, score, decisions, calls } = await arena(t, mode);
+    const width = async () => assert.ok(await evaluate('document.scrollingElement.scrollWidth <= 390'), 'mobile horizontal overflow');
+    if (mode === 'offline') await width();
+    await click(tab('arena'));
+    if (mode === 'offline') { await width(); await hitPoint('#abStartBtn'); }
+    await start('hj');
+    await hero('preflop','call'); // UTG has acted; no timing race with a second AI decision.
+    const banner = await evaluate('abEngine.textContent');
+    assert.ok(banner.includes(source) && (await evaluate(`document.getElementById('abLog').textContent`)).includes(source), banner);
+    if (mode === 'error') assert.match(banner, /套餐用量已达上限/);
+    assert.equal(decisions.length, mode === 'error' ? 1 : 0);
+    if (mode === 'offline') {
+      await width(); await hitPoint('#abStopBtn');
+      assert.equal(await evaluate(`${summary}.scrollWidth <= ${summary}.clientWidth`), true);
+      await click(action('fold'));
+      await waitFor(`${row(0)} && /离线|未连接/.test(${row(0)}.textContent)`);
+      await click(tab('analysis')); await click(tab('arena'));
+      assert.equal(await evaluate(`${row(0)}.checkVisibility()`), true);
+    }
+    const before = await score();
+    await click('#abStopBtn');
+    assert.deepEqual(await score(), before);
+    assert.deepEqual(calls, mode === 'error' ? ['decision'] : [], 'offline mode must not contact the model');
+  });
+}

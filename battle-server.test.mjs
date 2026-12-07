@@ -39,38 +39,37 @@ function checkTraces(logs) {
   });
 }
 
-test('翻前场景、对手决策和中文行动点评使用独立指令', async t => {
+test('随机实战只接受对手决策和玩家点评，不请求预设场景', async t => {
   const calls = [];
   const { origin, post, logs } = await start(t, {
     getSession: async () => ({ status: 'connected', sharing: true, identity: { email: 'private@example.invalid' } }),
     listModels: async () => [{ slug: 'default-model' }, { slug: 'gpt-6.2-astra' }],
-    streamResponse: async opts => { calls.push(opts); return { text: calls.length === 3 ? '跟注合理。' : '{"action":"check"}' }; },
+    streamResponse: async opts => { calls.push(opts); return { text: calls.length === 2 ? '跟注合理。' : '{"action":"check"}' }; },
   });
   const html = await (await fetch(origin)).text();
   assert.match(html, /<meta name="battle-chatgpt-model" content="gpt-6.2-astra">/);
   assert.ok(!html.includes('private@example.invalid'));
-  assert.equal((await post('preset')).status, 200);
+  assert.equal((await post('preset')).status, 400);
   assert.deepEqual(await (await post('decision')).json(), { text: '{"action":"check"}' });
   assert.equal((await post('decision', 'https://example.invalid')).status, 403);
   assert.equal((await post('other')).status, 400);
   assert.deepEqual(await (await post('coach')).json(), { text: '跟注合理。' });
-  assert.equal(calls.length, 3);
-  assert.match(calls[2].instructions, /实际提交的动作/);
-  assert.match(calls[2].instructions, /公开局面.*自己的底牌/);
-  assert.match(calls[2].instructions, /不得使用对手底牌.*事后信息/);
-  assert.match(calls[2].instructions, /简明中文纯文本/);
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].instructions, /实际提交的动作/);
+  assert.match(calls[1].instructions, /公开局面.*自己的底牌/);
+  assert.match(calls[1].instructions, /不得使用对手底牌.*事后信息/);
+  assert.match(calls[1].instructions, /简明中文纯文本/);
   assert.deepEqual(checkTraces(logs), [
-    ['battle', 'preset', 'gpt-6.2-astra', 'success', 200, 'none'],
+    ['battle', 'unknown', 'none', 'error', 400, 'invalid_kind'],
     ['battle', 'decision', 'gpt-6.2-astra', 'success', 200, 'none'],
     ['battle', 'unknown', 'none', 'error', 403, 'invalid_origin_or_content_type'],
     ['battle', 'unknown', 'none', 'error', 400, 'invalid_kind'],
     ['battle', 'coach', 'gpt-6.2-astra', 'success', 200, 'none'],
   ]);
   assert.doesNotMatch(JSON.stringify(logs), /测试牌局|跟注合理|action|example\.invalid/);
-  assert.match(calls[0].instructions, /不生成公共牌/);
-  assert.equal(calls[1].model, 'gpt-6.2-astra');
-  assert.deepEqual(calls[1].input, [{ role: 'user', content: '测试牌局 JSON' }]);
-  assert.match(calls[1].instructions, /决策/);
+  assert.equal(calls[0].model, 'gpt-6.2-astra');
+  assert.deepEqual(calls[0].input, [{ role: 'user', content: '测试牌局 JSON' }]);
+  assert.match(calls[0].instructions, /决策/);
 });
 
 test('未授权不推理；同源主动登录后使用套餐实际可选模型，限额错误不泄露详情', async t => {
