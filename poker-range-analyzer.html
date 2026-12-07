@@ -9081,8 +9081,9 @@ async function abRequestOpenAI(kind, prompt) {
 }
 
 function abShowEngine() {
-  document.getElementById('abEngine').textContent = battleOfflineReason ? `本手使用本地策略 · ${battleOfflineReason}` :
-    battleOpenAIModel ? `对战模型：OpenAI · ${battleOpenAIModel}` : '对战模型：本地策略（未连接 OpenAI）';
+  const mode = battleOfflineReason ? `本手已回退本地策略 · ${battleOfflineReason}` :
+    battleOpenAIModel ? `已配置 OpenAI · ${battleOpenAIModel}` : '离线对战 · 未连接 OpenAI';
+  document.getElementById('abEngine').textContent = `${mode} ｜ ${autoBattle.lastDecision || '尚无对手决策'}`;
 }
 
 async function _abRequestPresetLine(opts) {
@@ -9433,26 +9434,6 @@ function abCardChipsHtml(cards) {
   }).join(' ');
 }
 
-// Convert ['Ah','Kd'] → 'AKo' / 'AKs' / 'AA' notation expected by renderHandChips
-/**
- * 把 ['Ah','Kd'] 这种真实牌转成 renderHandChips 用的 'AKo' / 'AKs' / 'AA' 标准记号
- * @param {string[]} cards 长度 2
- * @returns {string} 手牌 key
- */
-function abHoleCardsNotation(cards) {
-  if (!cards || cards.length !== 2) return '';
-  const c1 = cards[0], c2 = cards[1];
-  const r1 = c1[0].toUpperCase();
-  const r2 = c2[0].toUpperCase();
-  if (r1 === r2) return r1 + r2;
-  const s1 = c1[1], s2 = c2[1];
-  const suf = s1 === s2 ? 's' : 'o';
-  const ranksOrder = '23456789TJQKA';
-  const big = ranksOrder.indexOf(r1) > ranksOrder.indexOf(r2) ? r1 : r2;
-  const small = ranksOrder.indexOf(r1) > ranksOrder.indexOf(r2) ? r2 : r1;
-  return big + small + suf;
-}
-
 /**
  * 把 autoBattle.board 渲染成公共牌 chip HTML；空 board 时返回灰色占位文字
  * @returns {string}
@@ -9472,7 +9453,7 @@ function abRenderScenarioInStage() {
   const s = {
     gameType: autoBattle.gameType,
     position: autoBattle.userPos,
-    hand: abHoleCardsNotation(userCards),
+    hand: userCards.join(''),
     board: autoBattle.board.join(' '),
     stackBB: Math.round(autoBattle.seats.find(x => x.isUser)?.stack || 0),
     villainAction: '',
@@ -9692,13 +9673,13 @@ async function abRunNext() {
   } catch (err) {
     if (!current()) return;
     abLog(`<span class="fold">[错误] AI 决策失败: ${escapeHtml(err.message)}</span>`);
-    action = { action: 'fold' };
+    action = { action: 'fold', source: '本地错误兜底' };
   } finally {
     if (autoBattle.pendingAI === version) autoBattle.pendingAI = null;
   }
   if (!current()) return;
   const applied = abApplyAction(actor, action);
-  if (applied) abLogAction(actor, applied);
+  if (applied) abLogAction(actor, applied, action.source);
   abUpdateUI();
   abScheduleNext(350);
 }
@@ -9878,7 +9859,7 @@ function abAdvanceActor() {
  * @param {object} seat 座位对象
  * @param {{action:string, amount:number}} action
  */
-function abLogAction(seat, action) {
+function abLogAction(seat, action, source) {
   const who = seat.isUser ? '你' : seat.pos.toUpperCase();
   let cls = action.action;
   let txt = abActionText(action);
@@ -9892,8 +9873,12 @@ function abLogAction(seat, action) {
     if (entry && entry.pos === seat.pos) entry.review = seat.reviewContext;
     seat.reviewContext = '';
   }
+  if (source) {
+    autoBattle.lastDecision = `最近决策：${who} ${txt} · ${source}`;
+    abShowEngine();
+  }
   const prefix = seat.isUser ? 'user ' : '';
-  abLog(`<span class="${prefix}${cls}">${who}: ${txt}</span>`);
+  abLog(`<span class="${prefix}${cls}">${who}: ${txt}${source ? ' · ' + escapeHtml(source) : ''}</span>`);
 }
 
 /* ============================================================================
@@ -10159,14 +10144,15 @@ async function abAskAI(seat) {
 
   const spot = autoBattle.board.length ? _abPostflopSpot(seat, callAmt) : null;
   const localDecision = () => {
-    if (!spot) return _abPreflopHeuristicDecision(seat, callAmt, minRaise);
+    const source = battleOfflineReason ? '本地策略（OpenAI 回退）' : '本地策略（离线）';
+    if (!spot) return { ..._abPreflopHeuristicDecision(seat, callAmt, minRaise), source };
     const decision = abNormalizeAction(_abPostflopHeuristicDecision(seat, callAmt, minRaise, spot), seat);
     const reason = decision.action === 'fold' ? '这手牌不足以支付当前价格' :
       decision.action === 'check' ? '免费保留摊牌机会，不扩大底池' :
       decision.action === 'call' ? (spot.hand.lockedSplit ? '公牌锁定平局' : '按当前价格继续，不主动扩大底池') :
       spot.hand.strength >= 0.55 ? '向较弱的牌收取价值' : spot.hand.drawOuts ? '用听牌半诈唬，弃牌与补牌都可能获益' : '利用单挑位置和翻前主动权小注';
     seat.reviewContext = `本地策略 · ${reason} · ${spot.note}`;
-    return decision;
+    return { ...decision, source };
   };
   if (!battleOpenAIModel || battleOfflineReason) return localDecision();
 
@@ -10226,7 +10212,7 @@ ${postflopCtx}
       const obj = abParseAIDecision(raw);
       if (obj) {
         if (spot) seat.reviewContext = '模型决策 · ' + spot.note;
-        return abNormalizeAction(obj, seat, callAmt, minRaise);
+        return { ...abNormalizeAction(obj, seat), source: 'OpenAI 模型决策' };
       }
       err = new Error('解析失败 (尝试 ' + (attempt + 1) + ')');
     } catch (e) {
@@ -10596,6 +10582,7 @@ function abLockSettings(locked) {
 
 async function abStartAutoBattle() {
   battleOfflineReason = '';
+  autoBattle.lastDecision = '';
   abShowEngine();
   abLockSettings(true);
   document.getElementById('abStage').replaceChildren();

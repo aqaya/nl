@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import test from 'node:test';
+import { battleServer } from './battle-server.mjs';
+
+const port = process.env.CHROME_DEBUG_PORT;
+test('对战牌面和每一步决策来源', { skip: !port && '设置 CHROME_DEBUG_PORT 连接本机测试 Chrome', timeout: 30000 }, async t => {
+  const chrome = `http://127.0.0.1:${port}`;
+  const page = await (await fetch(`${chrome}/json/new?about:blank`, { method: 'PUT' })).json();
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await once(ws, 'open');
+  t.after(async () => { ws.close(); await fetch(`${chrome}/json/close/${page.id}`); });
+  let seq = 0;
+  const pending = new Map();
+  let loaded;
+  ws.onmessage = ({ data }) => {
+    const msg = JSON.parse(data);
+    if (msg.method === 'Page.loadEventFired') loaded?.();
+    if (pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); }
+  };
+  const command = async (method, params = {}) => {
+    const id = ++seq;
+    const reply = new Promise(resolve => pending.set(id, resolve));
+    ws.send(JSON.stringify({ id, method, params }));
+    const msg = await reply;
+    if (msg.error) throw Error(msg.error.message);
+    return msg.result;
+  };
+  const evaluate = async expression => {
+    const result = await command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (result.exceptionDetails) throw Error(result.exceptionDetails.exception.description);
+    return result.result.value;
+  };
+  await command('Page.enable');
+  for (const [mode, source] of [['model', 'OpenAI 模型决策'], ['error', '本地策略（OpenAI 回退）'], ['offline', '本地策略（离线）']]) {
+    let calls = 0;
+    const server = battleServer({ key: mode === 'offline' ? '' : 'test-only', model: 'test-model', request: async () => {
+      calls++;
+      return mode === 'error' ? new Response(null, { status: 429 }) : Response.json({ choices: [{ message: { content: '{"action":"call"}' } }] });
+    } });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const ready = new Promise(resolve => { loaded = resolve; });
+      await command('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/` });
+      await ready;
+      const before = await evaluate(`autoBattleBtn.click(); abEngine.textContent`);
+      assert.match(before, /尚无对手决策/);
+      const [banner, log] = await evaluate(`(async () => {
+        abMode.value = 'multi'; abUserPos.value = 'bb';
+        const decision = new Promise(resolve => {
+          const o = new MutationObserver(() => {
+            if (abEngine.textContent.includes('最近决策')) { o.disconnect(); resolve(); }
+          });
+          o.observe(abEngine, { childList: true });
+        });
+        abStartBtn.click(); await decision;
+        abStopAutoBattle();
+        return [abEngine.textContent, document.getElementById('abLog').textContent];
+      })()`);
+      assert.ok(banner.includes(source) && log.includes(source), `${banner}\n${log}`);
+      if (mode === 'error') assert.match(banner, /429/);
+      assert.equal(calls, mode === 'offline' ? 0 : 1);
+      if (mode === 'offline') {
+        const cards = await evaluate(`[['As','Ks'], ['Jh','Qd'], ['9s','9d']].map(hand => {
+          autoBattle.board = ['Ah','5c','7d'];
+          autoBattle.seats.find(s => s.isUser).holeCards = hand;
+          abRenderScenarioInStage();
+          return ['.hero', '.ab-hand-strip'].map(area => Array.from(abStage.querySelectorAll(area + ' .hand-card'), c => c.textContent));
+        })`);
+        for (const [i, expected] of [['A♠','K♠'], ['J♥','Q♦'], ['9♠','9♦']].entries()) assert.deepEqual(cards[i], [expected, expected]);
+      }
+    } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+  }
+});
