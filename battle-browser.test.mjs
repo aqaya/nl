@@ -309,32 +309,38 @@ test('完整六人桌：逐轮发牌、真实下注线、跨街行动摘要及�
   assert.deepEqual(calls.sort(), [...Array(decisions.length).fill('decision'), ...Array(5).fill('coach')].sort(), 'no preset requests');
 });
 
-test('玩家弃牌立即结算：最后加注者优先于跟注者，无加注时判大盲', options, async t => {
+test('玩家弃牌后旁观：AI 继续到摊牌，或只剩一人时直接收池', options, async t => {
   const { evaluate, click, tab, start, hero, score, history, decisions, coaches, plan, submit, waitFor } = await arena(t, 'model');
   await click(tab('arena')); await click('#abLogin'); await waitFor('abLogin.hidden');
-  for (const [pos, winner, steps, net] of [
-    ['utg','BB',[],0],
-    ['sb','HJ',[['raise',2],['raise',6],['call'],['fold']],-0.5],
-    ['hj','UTG',[['allin']],0],
-  ]) {
-    for (const [act, amount] of steps) plan(act, amount);
-    await start(pos); await hero('preflop','call');
-    const before = await score(), count = decisions.length;
-    await submit(action('fold'));
-    assert.equal(await evaluate('autoBattle.handOver && !autoBattle.active && !abAgainBtn.disabled && abStopBtn.disabled'), true);
-    assert.deepEqual(await evaluate('autoBattle.board'), []);
-    assert.deepEqual((await history()).at(-1), ['preflop',pos,'fold',0]);
-    assert.match(await evaluate('abResult.textContent'), new RegExp(`判(?:大盲)? ${winner} 胜`));
-    assert.match(await evaluate(`document.getElementById('abLog').textContent`), new RegExp(`赢家: ${winner} \\|`));
-    const after = await score();
-    assert.equal(+after[0], +before[0] + 1);
-    assert.equal(+after[2], +before[2] + net);
-    assert.equal(await evaluate('autoBattle.seats.reduce((sum,s) => sum + s.stack, 0)'), 600);
-    await evaluate('abRunNext()');
-    assert.equal(decisions.length, count);
-    assert.deepEqual(await score(), after);
-    coaches.at(-1).resolve({ text: '记录弃牌。' });
-  }
+  plan('raise', 2); plan('call'); plan('fold'); plan('fold');
+  const bb = plan('fold', 0, true);
+  plan('allin'); plan('call');
+  await start('sb'); await hero('preflop','fold');
+  const before = await score();
+  await submit(action('fold')); await bb.started.promise;
+  assert.match(await evaluate('abStatus.textContent'), /你已弃牌，旁观中。AI BB/);
+  assert.equal(await evaluate('autoBattle.active && abAgainBtn.disabled && !abActions.childElementCount && !abResult.checkVisibility()'), true);
+  assert.deepEqual(await score(), before);
+  coaches[0].resolve({ text: '记录弃牌。' });
+  await waitFor(`${row(0)}.textContent.includes('记录弃牌')`);
+  bb.gate.resolve();
+  await waitFor('autoBattle.handOver && !abAgainBtn.disabled');
+  assert.deepEqual((await history()).slice(4).map(([street,pos,act]) => [street,pos,act]), [
+    ['preflop','sb','fold'], ['preflop','bb','fold'], ['flop','utg','allin'], ['flop','hj','call'],
+  ]);
+  assert.equal(decisions.length, 7);
+  assert.equal(await evaluate('autoBattle.board.length'), 5);
+  assert.deepEqual((await score()).slice(0,3), ['1','0','-0.5']);
+  assert.equal(await evaluate('autoBattle.seats.reduce((sum,s) => sum + s.stack, 0)'), 600);
+
+  plan('raise', 3); for (let i = 0; i < 4; i++) plan('fold');
+  await start('bb'); await hero('preflop','fold');
+  await submit(action('fold')); coaches[1].resolve({ text: '记录弃牌。' });
+  await waitFor('autoBattle.handOver && !abAgainBtn.disabled');
+  assert.match(await evaluate('document.getElementById("abLog").textContent'), /赢家: UTG/);
+  assert.deepEqual(await evaluate('autoBattle.board'), []);
+  assert.equal(decisions.length, 12);
+  assert.deepEqual((await score()).slice(0,3), ['2','0','-1.5']);
 });
 
 for (const [mode, source] of [['error','本地策略（ChatGPT 回退）'], ['offline','本地策略（离线）']]) {
@@ -375,8 +381,8 @@ for (const [mode, source] of [['error','本地策略（ChatGPT 回退）'], ['of
       assert.equal(await evaluate(`${row(0)}.checkVisibility()`), true);
     }
     const before = await score();
-    if (mode === 'error') await click('#abStopBtn');
-    else assert.equal(await evaluate('autoBattle.handOver && abStopBtn.disabled'), true);
+    await click('#abStopBtn');
+    assert.match(await evaluate('abStatus.textContent'), /不计入成绩/);
     assert.deepEqual(await score(), before);
     assert.deepEqual(calls, mode === 'error' ? ['decision'] : [], 'offline mode must not contact the model');
   });
