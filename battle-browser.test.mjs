@@ -33,17 +33,26 @@ test('对战牌面和每一步决策来源', { skip: !port && '设置 CHROME_DEB
   };
   await command('Page.enable');
   for (const [mode, source] of [['model', 'ChatGPT 模型决策'], ['error', '本地策略（ChatGPT 回退）'], ['offline', '本地策略（离线）']]) {
-    let calls = 0, sharing = mode === 'error';
+    let sharing = mode === 'error', presets = 0, requests = 0;
+    const decisions = [];
+    const preset = { heroCards: ['As','Ks'], villainCards: ['Qd','Qc'], flop: ['Ah','Kh','Qh'],
+      actions: [{ pos: 'utg', act: 'raise', to: 2.5 }, { pos: 'sb', act: 'call' }] };
     const server = battleServer({ client: {
       getSession: async () => ({ status: sharing ? 'connected' : 'disconnected', sharing }),
       signIn: async () => { sharing = true; },
       listModels: async () => [{ slug: 'test-model' }],
-      streamResponse: async () => {
-        calls++;
+      streamResponse: async ({ instructions, input }) => {
+        if (instructions.includes('翻前场景')) {
+          presets++;
+          return { text: JSON.stringify(preset) };
+        }
+        assert.match(instructions, /训练对手/);
+        decisions.push(input.map(message => message.content).join('\n'));
         if (mode === 'error') throw Object.assign(Error(), { status: 429 });
-        return { text: '{"action":"call"}' };
+        return { text: JSON.stringify({ action: presets ? 'check' : 'call' }) };
       },
     } });
+    server.on('request', req => { if (req.url === '/api/battle') requests++; });
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     try {
@@ -59,40 +68,78 @@ test('对战牌面和每一步决策来源', { skip: !port && '设置 CHROME_DEB
           o.observe(abLogin, { attributes:true }); abLogin.click();
         })`);
         assert.match(await evaluate('abEngine.textContent'), /ChatGPT 套餐 · test-model/);
-        const deals = await evaluate(`(() => {
-          abMode.value = 'preset'; abUserPos.value = 'sb';
-          const deals = [];
-          for (let i = 0; i < 12; i++) {
-            abStartBtn.click();
-            const holes = autoBattle.seats.flatMap(s => s.holeCards);
-            deals.push([autoBattle.board.slice(), [...holes, ...autoBattle.board, ...autoBattle.deck]]);
-            abStopAutoBattle();
-          }
-          return deals;
-        })()`);
-        for (const [flop, cards] of deals) {
-          assert.equal(flop.length, 3);
-          assert.equal(cards.length, 51);
-          assert.equal(new Set(cards).size, 51);
-        }
-        assert.ok(new Set(deals.map(([flop]) => flop.slice().sort().join(' '))).size > 1);
-        assert.equal(calls, 0);
       }
-      const [banner, log] = await evaluate(`(async () => {
-        abMode.value = 'multi'; abUserPos.value = 'bb';
-        const decision = new Promise(resolve => {
+      const waitForDecision = `new Promise(resolve => {
           const o = new MutationObserver(() => {
             if (abEngine.textContent.includes('最近决策')) { o.disconnect(); resolve(); }
           });
           o.observe(abEngine, { childList: true });
-        });
+        })`;
+      const [banner, log] = await evaluate(`(async () => {
+        abMode.value = 'multi'; abUserPos.value = 'bb';
+        const decision = ${waitForDecision};
         abStartBtn.click(); await decision;
         abStopAutoBattle();
         return [abEngine.textContent, document.getElementById('abLog').textContent];
       })()`);
       assert.ok(banner.includes(source) && log.includes(source), `${banner}\n${log}`);
       if (mode === 'error') assert.match(banner, /套餐用量已达上限/);
-      assert.equal(calls, mode === 'offline' ? 0 : 1);
+      assert.equal(decisions.length, mode === 'offline' ? 0 : 1);
+      assert.equal(presets, 0);
+      if (mode === 'model') {
+        // Control only the shuffle; the app must remove all hole cards, burn, then deal the flop.
+        const deal = async reverse => evaluate(`(async () => {
+          abMode.value = 'preset'; abUserPos.value = 'sb';
+          const shuffle = abShuffle;
+          let shuffled;
+          abShuffle = deck => { if (${reverse}) deck.reverse(); shuffled = deck.slice(); return deck; };
+          try { await abStartAutoBattle(); } finally { abShuffle = shuffle; }
+          const { seats, board, deck, presetSource, actionHistory } = autoBattle;
+          return { shuffled, board, deck, presetSource, actionHistory, holes: seats.flatMap(s => s.holeCards),
+            active: seats.filter(s => !s.folded).map(s => [s.pos, s.holeCards, s.isUser]) };
+        })()`);
+        const verifyDeck = ({ holes, board, deck, shuffled }) => {
+          const cards = [...holes, ...board, ...deck];
+          assert.equal(holes.length, 12);
+          assert.equal(cards.length, 51);
+          assert.equal(new Set(cards).size, 51);
+          for (const card of cards) assert.match(card, /^[2-9TJQKA][shdc]$/);
+          const remaining = shuffled.filter(card => !holes.includes(card));
+          remaining.pop(); // burn before the flop, not after
+          assert.deepEqual(board, [remaining.pop(), remaining.pop(), remaining.pop()]);
+          assert.deepEqual(deck, remaining);
+        };
+        const boards = [];
+        for (const reverse of [false, true]) {
+          const hand = await deal(reverse);
+          verifyDeck(hand);
+          assert.match(hand.presetSource, /ChatGPT/);
+          assert.deepEqual(hand.active, [['utg', preset.villainCards, false], ['sb', preset.heroCards, true]]);
+          assert.deepEqual(hand.actionHistory.map(a => [a.pos, a.action, a.amount]), [
+            ['utg','raise',2.5], ['hj','fold',0], ['co','fold',0], ['btn','fold',0], ['sb','call',2], ['bb','fold',0],
+          ]);
+          boards.push(hand.board.slice().sort());
+          if (!reverse) await evaluate('abStopAutoBattle()');
+        }
+        assert.notDeepEqual(boards[0], boards[1]);
+        assert.equal(presets, 2);
+        assert.equal(decisions.length, 1); // SB acts first; no model decision until SB checks.
+        await evaluate(`(async () => {
+          const decision = ${waitForDecision};
+          abActions.querySelector('[data-ab-action="check"]').click(); await decision; abStopAutoBattle();
+        })()`);
+        assert.equal(decisions.length, 2);
+        assert.match(decisions[1], /底牌: Q♦ Q♣/);
+        assert.doesNotMatch(decisions[1], /[AK]♠|\b(?:As|Ks)\b/);
+
+        preset.villainCards = ['As','Qc']; // duplicates hero's ace across hands
+        const fallback = await deal(false);
+        assert.equal(presets, 3);
+        assert.match(fallback.presetSource, /本地/);
+        assert.equal(fallback.active.length, 2);
+        verifyDeck(fallback);
+        await evaluate('abStopAutoBattle()');
+      }
       if (mode === 'offline') {
         const initial = await evaluate(`abStage.querySelector('.ab-preflop-summary').textContent`);
         assert.match(initial, /UTG/);
@@ -100,7 +147,7 @@ test('对战牌面和每一步决策来源', { skip: !port && '设置 CHROME_DEB
         const summaries = await evaluate(`(async () => {
           abMode.value = 'preset'; abUserPos.value = 'btn'; await abStartAutoBattle();
           const summary = () => abStage.querySelector('.ab-preflop-summary');
-          const preset = summary().textContent;
+          const preset = summary().textContent, source = autoBattle.presetSource;
           const width = summary().getBoundingClientRect().width;
           const fits = summary().scrollWidth <= summary().clientWidth;
           abStopAutoBattle();
@@ -111,8 +158,10 @@ test('对战牌面和每一步决策来源', { skip: !port && '设置 CHROME_DEB
           ];
           abRenderScenarioInStage(); const mixed = summary().textContent;
           autoBattle.actionHistory = []; abRenderScenarioInStage();
-          return [preset, width, fits, mixed, summary().textContent];
+          return [preset, width, fits, mixed, summary().textContent, source];
         })()`);
+        assert.match(summaries[5], /本地/);
+        assert.equal(requests, 0, 'offline play must not request a preset or decision');
         assert.match(summaries[0], /BTN（你） 跟注/);
         assert.ok(summaries[1] > 0 && summaries[1] <= 390 && summaries[2]);
         assert.equal(summaries[3], '翻前行动 UTG、HJ 弃牌 → CO 加注到 2.5BB → BTN（你） 跟注 2.5BB');
