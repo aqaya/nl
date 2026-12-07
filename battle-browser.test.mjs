@@ -314,16 +314,29 @@ test('玩家弃牌后旁观：AI 继续到摊牌，或只剩一人时直接收�
   await click(tab('arena')); await click('#abLogin'); await waitFor('abLogin.hidden');
   plan('raise', 2); plan('call'); plan('fold'); plan('fold');
   const bb = plan('fold', 0, true);
-  plan('allin'); plan('call');
+  plan('allin'); const hj = plan('call', 0, true);
+  const checkOpponentCards = async positions => {
+    const seats = await evaluate(`Array.from(abStage.querySelectorAll('.battle-seat:not(.hero)'), el => {
+      const pos = el.querySelector('.seat-name').textContent.toLowerCase();
+      const chips = Array.from(el.querySelectorAll('.seat-cards .hand-card'), c => c.checkVisibility() && c.textContent);
+      return [pos, chips, autoBattle.seats.find(s => s.pos === pos).holeCards];
+    })`);
+    assert.equal(seats.length, 5);
+    for (const [pos, chips, dealt] of seats) assert.deepEqual(chips, positions.includes(pos) ? dealt.map(label) : [], pos);
+  };
   await start('sb'); await hero('preflop','fold');
+  await checkOpponentCards([]);
   const before = await score();
   await submit(action('fold')); await bb.started.promise;
+  await checkOpponentCards(['utg','hj','bb']);
   assert.match(await evaluate('abStatus.textContent'), /你已弃牌，旁观中。AI BB/);
   assert.equal(await evaluate('autoBattle.active && abAgainBtn.disabled && !abActions.childElementCount && !abResult.checkVisibility()'), true);
   assert.deepEqual(await score(), before);
   coaches[0].resolve({ text: '记录弃牌。' });
   await waitFor(`${row(0)}.textContent.includes('记录弃牌')`);
-  bb.gate.resolve();
+  bb.gate.resolve(); await hj.started.promise;
+  await checkOpponentCards(['utg','hj']);
+  hj.gate.resolve();
   await waitFor('autoBattle.handOver && !abAgainBtn.disabled');
   assert.deepEqual((await history()).slice(4).map(([street,pos,act]) => [street,pos,act]), [
     ['preflop','sb','fold'], ['preflop','bb','fold'], ['flop','utg','allin'], ['flop','hj','call'],
@@ -335,6 +348,7 @@ test('玩家弃牌后旁观：AI 继续到摊牌，或只剩一人时直接收�
 
   plan('raise', 3); for (let i = 0; i < 4; i++) plan('fold');
   await start('bb'); await hero('preflop','fold');
+  await checkOpponentCards([]);
   await submit(action('fold')); coaches[1].resolve({ text: '记录弃牌。' });
   await waitFor('autoBattle.handOver && !abAgainBtn.disabled');
   assert.match(await evaluate('document.getElementById("abLog").textContent'), /赢家: UTG/);
@@ -367,7 +381,7 @@ for (const [mode, source] of [['error','本地策略（ChatGPT 回退）'], ['of
       table.removeAttribute('style');
       return [scaled.width / original.width, scaled.height / original.height];
     })()`);
-    assert.ok(tableScale.every(ratio => Math.abs(ratio - 0.75) < 0.01), String(tableScale));
+    assert.ok(tableScale.every(ratio => Math.abs(ratio - 1) < 0.01), String(tableScale));
     const banner = await evaluate('abEngine.textContent');
     assert.ok(banner.includes(source) && (await evaluate(`document.getElementById('abLog').textContent`)).includes(source), banner);
     if (mode === 'error') assert.match(banner, /套餐用量已达上限/);

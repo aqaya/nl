@@ -1820,7 +1820,6 @@
 }
 .ab-hand-strip, .ab-size-row { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
 #abStage { display:block; }
-#abStage .battle-table-wrap { zoom:0.75; width:75%; margin-inline:auto; }
 .ab-hand-strip { padding:8px 0; }
 .ab-preflop-summary { margin-top:8px; padding:6px 10px; line-height:1.6; color:#dfe6e9; background:#202735; border-radius:6px; }
 .ab-preflop-summary strong { margin-right:6px; color:#ffeaa7; }
@@ -7579,10 +7578,7 @@ function renderBattleTable(s, overridePot, liveSeats) {
 
   const pot = _computeBattlePot(s, actions, actionByPos, seats, overridePot);
 
-  // Hero's hand chips
-  const posInSeats = seats.some(x => x.key === posKey);
-  const heroHand = (posInSeats && s.hand) ? s.hand : null;
-  const heroCardsHtml = heroHand ? renderHandChips(heroHand) : '';
+  const spectating = liveSeats?.some(p => p.isUser && p.folded);
 
   // Board chips
   let boardHtml;
@@ -7598,7 +7594,8 @@ function renderBattleTable(s, overridePot, liveSeats) {
       actionByPos[seat.key] = live.folded ? {action: 'fold'} : live.allIn ? {action: 'allin'} :
         autoBattle.actionHistory.findLast(a => a.pos === seat.key && (a.street || 'preflop') === autoBattle.street);
     }
-    return _renderBattleSeat(seat, actionByPos, posKey, s.hand, heroCardsHtml, live ? Number(live.stack.toFixed(1)) : stackBB, !s.board, !!live && autoBattle.active && live === autoBattle.seats[autoBattle.actorIdx] && abBetLimits(live).needsAction);
+    const visibleHand = seat.key === posKey ? s.hand : spectating && live && !live.folded ? live.holeCards.join('') : '';
+    return _renderBattleSeat(seat, actionByPos, posKey, visibleHand, live ? Number(live.stack.toFixed(1)) : stackBB, !s.board, !!live && autoBattle.active && live === autoBattle.seats[autoBattle.actorIdx] && abBetLimits(live).needsAction);
   }).join('');
 
   return `
@@ -7645,21 +7642,17 @@ function _computeBattlePot(s, actions, actionByPos, seats, overridePot) {
 
 /**
  * 把单个座位渲染成 2D 牌桌上的 div：
- *   位置 + 筹码 + 动作 chip + （hero 时）手牌
+ *   位置 + 筹码 + 动作 chip + 可见底牌
  * 座位坐标按椭圆映射：水平半径 45%，垂直半径 40%
  */
-function _renderBattleSeat(seat, actionByPos, heroPosKey, heroHandRaw, heroCardsHtml, stackBB, showBlinds, acting) {
+function _renderBattleSeat(seat, actionByPos, heroPosKey, visibleHand, stackBB, showBlinds, acting) {
   const k = seat.key;
   const isHero = (k === heroPosKey);
   const a = actionByPos[k];
 
   const { html: actionHtml, folded } = _renderBattleActionLabel(a, k, showBlinds);
 
-  // Cards: hero's hand; others hidden preflop, otherwise empty
-  let cardsHtml = '';
-  if (isHero && heroHandRaw) {
-    cardsHtml = `<div class="seat-cards">${heroCardsHtml}</div>`;
-  }
+  const cardsHtml = visibleHand ? `<div class="seat-cards">${renderHandChips(visibleHand)}</div>` : '';
 
   const classes = ['battle-seat'];
   if (isHero) classes.push('hero');
