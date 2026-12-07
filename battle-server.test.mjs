@@ -26,7 +26,10 @@ function checkTraces(logs) {
   }
   return Array.from(groups.values(), records => {
     const end = records.at(-1);
-    assert.deepEqual(records.map(r => r.event), end.modelCalled ? ['start', 'model_call', 'end'] : ['start', 'end']);
+    const events = ['start'];
+    if (end.modelCalled) events.push('model_call');
+    if (end.modelCalled && end.outcome === 'success') events.push('model_output');
+    assert.deepEqual(records.map(r => r.event), [...events, 'end']);
     assert.ok(records.every(r => r.route === end.route));
     assert.equal(records[0].modelCalled, false);
     if (end.modelCalled) {
@@ -68,7 +71,9 @@ test('随机实战只接受对手决策和玩家点评，不请求预设场景',
   ]);
   assert.deepEqual(logs.filter(r => r.event === 'model_call').map(r => [r.instructions,r.prompt]), calls.map(c => [c.instructions,c.input[0].content]));
   assert.doesNotMatch(JSON.stringify(logs.filter(r => r.event !== 'model_call')), /测试牌局|instructions|prompt/);
-  assert.doesNotMatch(JSON.stringify(logs), /跟注合理|example\.invalid/);
+  assert.deepEqual(logs.filter(r => r.event === 'model_output').map(r => r.output), ['{"action":"check"}', '跟注合理。']);
+  assert.doesNotMatch(JSON.stringify(logs.filter(r => r.event !== 'model_output')), /跟注合理/);
+  assert.doesNotMatch(JSON.stringify(logs), /example\.invalid/);
   assert.equal(calls[0].model, 'gpt-6.2-astra');
   assert.deepEqual(calls[0].input, [{ role: 'user', content: '测试牌局 JSON' }]);
   assert.match(calls[0].instructions, /决策/);

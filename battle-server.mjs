@@ -20,7 +20,7 @@ function problem(err) {
 }
 
 function stdoutLogger(record) {
-  console.log('[battle]', Object.entries(record).map(([key, value]) => `${key}=${key === 'instructions' || key === 'prompt' ? JSON.stringify(value) : value}`).join(' '));
+  console.log('[battle]', Object.entries(record).map(([key, value]) => `${key}=${['instructions', 'prompt', 'output'].includes(key) ? JSON.stringify(value) : value}`).join(' '));
 }
 
 function observe(res, route, logger) {
@@ -52,6 +52,7 @@ function observe(res, route, logger) {
       detail.modelCalled = true;
       emit('model_call', { instructions, prompt: input[0].content });
     },
+    modelOutput(output) { emit('model_output', { output }); },
   };
 }
 
@@ -114,6 +115,7 @@ export function battleServer({ client, logger = stdoutLogger } = {}) {
       const options = { model, input: [{ role: 'user', content: input.prompt }], instructions: instructions[input.kind], signal: AbortSignal.timeout(60000) };
       trace.modelCall(options);
       const { text } = await client.streamResponse(options);
+      if (typeof text === 'string') trace.modelOutput(text);
       if (typeof text !== 'string' || !text.trim()) return json(502, { error: 'ChatGPT 未返回决策文本' }, 'empty_response');
       return json(200, { text });
     } catch (err) {

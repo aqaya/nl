@@ -159,6 +159,29 @@ const row = i => `document.querySelectorAll('#abCoach li')[${i}]`;
 const summary = `abStage.querySelector('.ab-preflop-summary')`;
 const first = /本街你先行动/;
 
+test('浏览器模型日志与每次实际请求及完整回复一致，不含鉴权头', options, async t => {
+  const { evaluate } = await arena(t, 'offline');
+  const { logs, bodies, result } = await evaluate(`(async () => {
+    const logs = [], bodies = [];
+    document.getElementById('apiKeyInput').value = 'private-test-key';
+    console.log = (...args) => logs.push(args);
+    window.fetch = async (_, init) => {
+      bodies.push(init.body);
+      if (bodies.length === 1) return new Response('max_tokens', { status: 400 });
+      return new Response(['跟注', '合理。'].map(text => 'data: ' + JSON.stringify({
+        type: 'content_block_delta', delta: { type: 'text_delta', text }
+      })).join('\\n\\n'));
+    };
+    const result = await llmRequest({ system: '教练', userPrompt: '分析牌局', maxTokens: 16384 });
+    return { logs, bodies, result };
+  })()`);
+  assert.deepEqual(bodies.map(b => JSON.parse(b).max_tokens), [16384, 8192]);
+  assert.deepEqual(logs.map(([, event, value]) => [event, value]), [['input', bodies[0]], ['input', bodies[1]], ['output', '跟注合理。']]);
+  assert.equal(new Set(logs.map(([id]) => id)).size, 1);
+  assert.equal(result.text, '跟注合理。');
+  assert.doesNotMatch(JSON.stringify(logs), /private-test-key|x-api-key/);
+});
+
 test('训练发牌：各深度与位置按 80% 命中，自定义范围按组合及频率抽样', options, async t => {
   const { evaluate, click, tab, start, hero } = await arena(t, 'offline');
   const results = await evaluate(`(() => {

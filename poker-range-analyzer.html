@@ -6487,6 +6487,8 @@ async function _abReadSSE(resp, onChunk) {
   return { text, stopReason };
 }
 
+let llmRequestId = 0;
+
 /**
  * 统一 LLM 调用（Anthropic 兼容协议），按当前厂商适配请求体
  * 各厂商差异（thinking 参数、output_config、额外 header）都收敛在 LLM_PROVIDERS 里
@@ -6530,28 +6532,25 @@ async function llmRequest(opts) {
     idleTimer = setTimeout(() => { timedOut = true; ctrl.abort(); }, LLM_TIMEOUT_IDLE);
   };
 
-  const doFetch = (maxTokens) => fetch(baseUrl, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ ...body, max_tokens: maxTokens, stream: true }),
-    signal: ctrl.signal
-  });
+  const logPrefix = `[llm ${provider} #${++llmRequestId}]`;
+  const doFetch = (request) => {
+    const payload = JSON.stringify({ ...request, stream: true });
+    console.log(logPrefix, 'input', payload);
+    return fetch(baseUrl, { method: 'POST', headers, body: payload, signal: ctrl.signal });
+  };
 
   try {
-    let response = await doFetch(body.max_tokens);
+    let response = await doFetch(body);
     if (!response.ok && response.status === 400) {
       const errText = await response.text();
       if (/max_tokens/i.test(errText) && body.max_tokens > 8192) {
         // 模型输出上限低于请求值 → 降一档重试
-        response = await doFetch(8192);
+        response = await doFetch({ ...body, max_tokens: 8192 });
       } else if (/output_config|effort/i.test(errText) && body.output_config) {
         // 该厂商/模型不接受 output_config.effort → 摘掉重试
         const retryBody = { ...body };
         delete retryBody.output_config;
-        response = await fetch(baseUrl, {
-          method: 'POST', headers, signal: ctrl.signal,
-          body: JSON.stringify({ ...retryBody, max_tokens: body.max_tokens, stream: true })
-        });
+        response = await doFetch(retryBody);
       } else {
         throw new Error(`HTTP ${response.status}: ${errText.substring(0, 200)}`);
       }
@@ -6559,7 +6558,7 @@ async function llmRequest(opts) {
       // 限流 / 服务端临时故障 → 等一下重试一次
       await response.text();
       await new Promise(r => setTimeout(r, 2000));
-      response = await doFetch(body.max_tokens);
+      response = await doFetch(body);
     }
     if (!response.ok) {
       const errText = await response.text();
@@ -6568,14 +6567,16 @@ async function llmRequest(opts) {
     resetIdle();
 
     // 流式读正文；拿不到 body 读流（老浏览器 / 代理）时退回一次性 JSON
+    let result;
     if (response.body && response.body.getReader) {
-      const { text, stopReason } = await _abReadSSE(response, resetIdle);
-      return { text, stopReason };
+      result = await _abReadSSE(response, resetIdle);
+    } else {
+      const data = await response.json();
+      const textBlocks = (data.content || []).filter(c => c.type === 'text');
+      result = { text: textBlocks.map(c => c.text || '').join(''), stopReason: data.stop_reason };
     }
-    const data = await response.json();
-    // 聚合所有 text 块（thinking 模式下可能多个 text 块混合在 thinking 之间）
-    const textBlocks = (data.content || []).filter(c => c.type === 'text');
-    return { text: textBlocks.map(c => c.text || '').join(''), stopReason: data.stop_reason };
+    console.log(logPrefix, 'output', result.text);
+    return result;
   } catch (err) {
     if (timedOut) throw new Error('LLM 请求超时');
     throw err;
