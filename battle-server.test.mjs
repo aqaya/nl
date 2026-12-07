@@ -15,18 +15,19 @@ async function start(t, options) {
 
 test('预设和决策使用服务端 OpenAI 配置，不暴露密钥', async t => {
   let calls = 0;
-  const { origin, post } = await start(t, { key: 'unit-test-only', model: 'gpt-4.1-mini', request: async (url, opts) => {
+  const model = process.env.OPENAI_MODEL || 'gpt-6.2-astra';
+  const { origin, post } = await start(t, { key: 'unit-test-only', request: async (url, opts) => {
     calls++;
     assert.equal(url, 'https://api.openai.com/v1/chat/completions');
     assert.equal(opts.headers.Authorization, 'Bearer unit-test-only');
     const body = JSON.parse(opts.body);
-    assert.equal(body.model, 'gpt-4.1-mini');
+    assert.equal(body.model, model);
     assert.equal(body.response_format.type, 'json_object');
     assert.equal(body.messages[1].content, '测试牌局 JSON');
     return Response.json({ choices: [{ message: { content: '{"action":"check"}' } }] });
   } });
   const html = await (await fetch(origin)).text();
-  assert.match(html, /<meta name="battle-openai-model" content="gpt-4.1-mini">/);
+  assert.ok(html.includes(`<meta name="battle-openai-model" content="${model}">`));
   assert.ok(!html.includes('unit-test-only'));
   for (const kind of ['preset','decision']) assert.deepEqual(await (await post(kind)).json(), { text: '{"action":"check"}' });
   assert.equal((await post('decision', 'https://example.invalid')).status, 403);

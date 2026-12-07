@@ -8,7 +8,7 @@ const instructions = {
   decision: '你是无限注德州扑克训练对手。仅根据所给公开行动史、自己的底牌和可选动作决策，只输出包含 action 和 amount 的 JSON 对象。',
 };
 
-export function battleServer({ key = process.env.OPENAI_API_KEY, model = process.env.OPENAI_MODEL || 'gpt-4.1-mini', request = fetch } = {}) {
+export function battleServer({ key = process.env.OPENAI_API_KEY, model = process.env.OPENAI_MODEL || 'gpt-6.2-astra', request = fetch } = {}) {
   if (!/^[\w.:-]+$/.test(model)) throw new Error('OPENAI_MODEL 格式无效');
   return createServer(async (req, res) => {
     const port = req.socket.localPort;
