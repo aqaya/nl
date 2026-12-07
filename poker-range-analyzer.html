@@ -7594,7 +7594,8 @@ function renderBattleTable(s, overridePot, liveSeats) {
       actionByPos[seat.key] = live.folded ? {action: 'fold'} : live.allIn ? {action: 'allin'} :
         autoBattle.actionHistory.findLast(a => a.pos === seat.key && (a.street || 'preflop') === autoBattle.street);
     }
-    const visibleHand = seat.key === posKey ? s.hand : spectating && live && !live.folded ? live.holeCards.join('') : '';
+    const showOpponent = live && (autoBattle.settled || (spectating && !live.folded));
+    const visibleHand = seat.key === posKey ? s.hand : showOpponent ? live.holeCards.join('') : '';
     return _renderBattleSeat(seat, actionByPos, posKey, visibleHand, live ? Number(live.stack.toFixed(1)) : stackBB, !s.board, !!live && autoBattle.active && live === autoBattle.seats[autoBattle.actorIdx] && abBetLimits(live).needsAction);
   }).join('');
 
@@ -7758,6 +7759,7 @@ const autoBattle = {
   actorIdx: 0,
   active: false,
   handOver: false,
+  settled: false,
   stats: { hands: 0, wins: 0, net: 0 },
 };
 
@@ -7812,6 +7814,7 @@ function abReset() {
   autoBattle.street = 'preflop';
   autoBattle.actorIdx = 0;
   autoBattle.handOver = false;
+  autoBattle.settled = false;
 }
 
 /**
@@ -9083,6 +9086,7 @@ function abEndHand(reason, scores) {
   autoBattle.active = false;
   const userSeat = autoBattle.seats.find(s => s.isUser);
   const { payouts, winners: winnerPositions } = abSettlePots(scores);
+  autoBattle.settled = true;
   for (const s of autoBattle.seats) s.stack = abBB(s.stack + (payouts.get(s.pos) || 0));
   const wonAmount = payouts.get(userSeat.pos) || 0;
   const userWon = winnerPositions.includes(userSeat.pos);

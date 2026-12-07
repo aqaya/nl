@@ -293,6 +293,7 @@ test('完整六人桌：逐轮发牌、真实下注线、跨街行动摘要及�
   assert.deepEqual(decisions.map(p => p.match(/位置: (\w+)/)?.[1]), ['UTG','HJ','CO','SB','BB','UTG','HJ','UTG','HJ','UTG','UTG']);
   for (const p of decisions) for (const c of holes.btn) assert.doesNotMatch(p, cardPattern(c));
   for (const c of holes.utg) assert.match(decisions[5], cardPattern(c));
+  assert.equal(await evaluate(`abStage.querySelectorAll('.battle-seat:not(.hero) .hand-card').length`), 10);
   const completed = await score();
   assert.equal(completed[0], '1');
   assert.equal(Number(completed[2]), -11, 'BTN invested 3 preflop and 8 on the flop; KK wins');
@@ -306,6 +307,7 @@ test('完整六人桌：逐轮发牌、真实下注线、跨街行动摘要及�
   assert.doesNotMatch(await evaluate('abCoach.textContent'), /上手的河牌点评/);
   assert.deepEqual(await score(), completed);
   await click('#abStopBtn');
+  assert.equal(await evaluate(`abStage.querySelectorAll('.battle-seat:not(.hero) .hand-card').length`), 0);
   assert.deepEqual(calls.sort(), [...Array(decisions.length).fill('decision'), ...Array(5).fill('coach')].sort(), 'no preset requests');
 });
 
@@ -338,6 +340,7 @@ test('玩家弃牌后旁观：AI 继续到摊牌，或只剩一人时直接收�
   await checkOpponentCards(['utg','hj']);
   hj.gate.resolve();
   await waitFor('autoBattle.handOver && !abAgainBtn.disabled');
+  await checkOpponentCards(['utg','hj','co','btn','bb']);
   assert.deepEqual((await history()).slice(4).map(([street,pos,act]) => [street,pos,act]), [
     ['preflop','sb','fold'], ['preflop','bb','fold'], ['flop','utg','allin'], ['flop','hj','call'],
   ]);
@@ -351,6 +354,7 @@ test('玩家弃牌后旁观：AI 继续到摊牌，或只剩一人时直接收�
   await checkOpponentCards([]);
   await submit(action('fold')); coaches[1].resolve({ text: '记录弃牌。' });
   await waitFor('autoBattle.handOver && !abAgainBtn.disabled');
+  await checkOpponentCards(['utg','hj','co','btn','sb']);
   assert.match(await evaluate('document.getElementById("abLog").textContent'), /赢家: UTG/);
   assert.deepEqual(await evaluate('autoBattle.board'), []);
   assert.equal(decisions.length, 12);
