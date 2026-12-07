@@ -36,7 +36,7 @@
 
   6. AI 自动对战 (Auto Battle)  ← 新增
      - 六人现金桌，固定或随机位置；同一副洗好的牌从小盲起轮发两轮
-     - 五位对手轮流行动（ChatGPT 或本地策略）；玩家弃牌后旁观到正常结算
+     - 五位对手轮流行动（ChatGPT 或本地策略）；玩家弃牌时按最近的主动下注或加注提前结算
      - 完整 5 张手牌评估器（含同花、顺子、轮 A2345）
 
 【技术栈】
@@ -8084,8 +8084,7 @@ function abUpdateUI() {
   }
   if (!actor.isUser) {
     actions.replaceChildren();
-    const watching = autoBattle.seats.find(s => s.isUser)?.folded ? '你已弃牌，旁观中。' : '';
-    status.textContent = `${watching}AI ${actor.pos.toUpperCase()} 思考中…`;
+    status.textContent = `AI ${actor.pos.toUpperCase()} 思考中…`;
   } else {
     const { call: callAmt, max: maxTotal, canRaise, min: minTotal } = abBetLimits(actor);
     const canCheck = callAmt === 0;
@@ -8847,9 +8846,17 @@ function abUserAct(action, amount) {
   const applied = abApplyAction(seat, { action, amount });
   if (!applied) return;
   abLogAction(seat, applied);
+  void abCoachAction(snapshot, applied);
+  if (applied.action === 'fold') {
+    const remaining = abActivePlayers();
+    const aggressor = autoBattle.actionHistory.findLast(a => ['bet', 'raise', 'allin'].includes(a.action) && remaining.some(s => s.pos === a.pos));
+    const winner = aggressor?.pos ?? 'bb';
+    const scores = new Map(remaining.map(s => [s.pos, Number(s.pos === winner)]));
+    abEndHand(aggressor ? `你已弃牌，按最后主动下注或加注判 ${winner.toUpperCase()} 胜` : '你已弃牌，无人主动下注或加注，判大盲 BB 胜', scores);
+    return;
+  }
   abUpdateUI();
   abScheduleNext(200);
-  void abCoachAction(snapshot, applied);
 }
 
 /* ----- 5-card hand evaluator (returns higher = better) -----
@@ -9097,6 +9104,7 @@ function abEndHand(reason, scores) {
   result.style.display = 'block';
   result.innerHTML = `
     <div><b>本手结果</b> · 盈亏 <span style="color:${net>=0?'#00b894':'#ff7675'}">${netTxt} BB</span></div>
+    ${reason !== 'showdown' ? `<div>${escapeHtml(reason)}</div>` : ''}
     ${abAllHandsHtml(winnerPositions)}
   `;
 

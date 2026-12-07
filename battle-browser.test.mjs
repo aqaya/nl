@@ -273,35 +273,32 @@ test('完整六人桌：逐轮发牌、真实下注线、跨街行动摘要及�
   assert.deepEqual(calls.sort(), [...Array(decisions.length).fill('decision'), ...Array(5).fill('coach')].sort(), 'no preset requests');
 });
 
-test('弃牌后旁观：其他座位实际决策，完成结算或由玩家停止', options, async t => {
-  const { evaluate, waitFor, click, tab, start, hero, score, history, decisions, coaches, plan, submit } = await arena(t, 'model');
+test('玩家弃牌立即结算：最后加注者优先于跟注者，无加注时判大盲', options, async t => {
+  const { evaluate, click, tab, start, hero, score, history, decisions, coaches, plan, submit, waitFor } = await arena(t, 'model');
   await click(tab('arena')); await click('#abLogin'); await waitFor('abLogin.hidden');
-  for (const stop of [false,true]) {
-    const next = plan('fold', 0, true);
-    if (!stop) { plan('fold'); plan('fold'); plan('fold'); }
-    await start('utg'); assert.match(await hero('preflop','call'), first);
-    const before = await score();
-    if (stop) await evaluate(`{ const run = abRunNext; abRunNext = (...args) => window.spectatorTurn = run(...args); }`);
-    await submit(action('fold')); coaches.at(-1).resolve({ text: '记录弃牌。' });
-    await next.started.promise;
-    assert.deepEqual(await history(), [['preflop','utg','fold',0]]);
-    assert.match(await evaluate('abStatus.textContent'), /旁观/);
-    assert.equal(await evaluate(`autoBattle.active && !autoBattle.handOver && !abActions.querySelector('button') && !abStopBtn.disabled`), true);
-    assert.deepEqual(await score(), before);
-    if (stop) {
-      await click('#abStopBtn'); next.gate.resolve();
-      await evaluate('window.spectatorTurn');
-      assert.deepEqual(await history(), [['preflop','utg','fold',0]], 'late model response must not apply after stop');
-      assert.match(await evaluate('abStatus.textContent'), /停止/);
-      assert.deepEqual(await score(), before);
-    } else {
-      next.gate.resolve(); await waitFor('autoBattle.handOver && !abAgainBtn.disabled');
-      assert.deepEqual((await history()).map(a => a.slice(1,3)), ['utg','hj','co','btn','sb'].map(pos => [pos,'fold']));
-      assert.equal((await score())[0], '1');
-      assert.match(await evaluate(`document.getElementById('abLog').textContent`), /赢家.*BB/);
-    }
+  for (const [pos, winner, steps, net] of [
+    ['utg','BB',[],0],
+    ['sb','HJ',[['raise',2],['raise',6],['call'],['fold']],-0.5],
+    ['hj','UTG',[['allin']],0],
+  ]) {
+    for (const [act, amount] of steps) plan(act, amount);
+    await start(pos); await hero('preflop','call');
+    const before = await score(), count = decisions.length;
+    await submit(action('fold'));
+    assert.equal(await evaluate('autoBattle.handOver && !autoBattle.active && !abAgainBtn.disabled && abStopBtn.disabled'), true);
+    assert.deepEqual(await evaluate('autoBattle.board'), []);
+    assert.deepEqual((await history()).at(-1), ['preflop',pos,'fold',0]);
+    assert.match(await evaluate('abResult.textContent'), new RegExp(`判(?:大盲)? ${winner} 胜`));
+    assert.match(await evaluate(`document.getElementById('abLog').textContent`), new RegExp(`赢家: ${winner} \\|`));
+    const after = await score();
+    assert.equal(+after[0], +before[0] + 1);
+    assert.equal(+after[2], +before[2] + net);
+    assert.equal(await evaluate('autoBattle.seats.reduce((sum,s) => sum + s.stack, 0)'), 600);
+    await evaluate('abRunNext()');
+    assert.equal(decisions.length, count);
+    assert.deepEqual(await score(), after);
+    coaches.at(-1).resolve({ text: '记录弃牌。' });
   }
-  assert.equal(decisions.length, 5);
 });
 
 for (const [mode, source] of [['error','本地策略（ChatGPT 回退）'], ['offline','本地策略（离线）']]) {
@@ -326,7 +323,8 @@ for (const [mode, source] of [['error','本地策略（ChatGPT 回退）'], ['of
       assert.equal(await evaluate(`${row(0)}.checkVisibility()`), true);
     }
     const before = await score();
-    await click('#abStopBtn');
+    if (mode === 'error') await click('#abStopBtn');
+    else assert.equal(await evaluate('autoBattle.handOver && abStopBtn.disabled'), true);
     assert.deepEqual(await score(), before);
     assert.deepEqual(calls, mode === 'error' ? ['decision'] : [], 'offline mode must not contact the model');
   });
