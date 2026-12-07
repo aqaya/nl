@@ -1709,8 +1709,8 @@
 .arena-connection .ab-history { margin:0; }
 .arena-settings, .arena-play, .arena-review > * { padding:14px; border:1px solid #395057; border-radius:8px; background:#203238; }
 .auto-battle-controls { display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; }
-.arena-field { display:grid; gap:4px; min-width:0; }
-.arena-field label { color:#cedbd9; font-size:12px; }
+.arena-field { display:flex; align-items:center; gap:6px; min-width:0; }
+.arena-field label { color:#cedbd9; font-size:12px; white-space:nowrap; }
 .arena-field select { min-height:40px; padding:4px 10px; border:1px solid #67817f; border-radius:5px; background:#18282d; color:#fff; font:inherit; }
 .arena-hand-controls { display:flex; flex-wrap:wrap; gap:6px; margin-left:auto; }
 .arena-hand-controls button { min-height:40px; }
@@ -1736,9 +1736,9 @@
 @media (max-width:600px) {
   .page-tabs button { flex:1; min-height:44px; }
   .arena-header { flex-direction:column; gap:8px; }
-  .auto-battle-controls { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
-  .arena-field:first-child, .arena-hand-controls { grid-column:1/-1; }
-  .arena-hand-controls { margin:0; }
+  .auto-battle-controls { display:grid; grid-template-columns:auto 1fr; gap:8px; }
+  .arena-field select { min-height:44px; padding-inline:4px; }
+  .arena-hand-controls { grid-column:1/-1; margin:0; }
   .arena-hand-controls button { flex:1; padding:6px; min-height:44px; }
   .arena-play { padding:8px; }
   .arena-empty { min-height:132px; }
@@ -2985,9 +2985,9 @@
         <div class="arena-field">
           <label for="abGameType">起始筹码</label>
           <select id="abGameType">
-            <option value="6max-100bb">6-max 100BB</option>
-            <option value="6max-50bb">6-max 50BB</option>
-            <option value="6max-25bb">6-max 25BB</option>
+            <option value="6max-100bb">100 BB</option>
+            <option value="6max-50bb">50 BB</option>
+            <option value="6max-25bb">25 BB</option>
           </select>
         </div>
         <div class="arena-field">

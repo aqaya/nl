@@ -343,6 +343,13 @@ for (const [mode, source] of [['error','本地策略（ChatGPT 回退）'], ['of
     const width = async () => assert.ok(await evaluate('document.scrollingElement.scrollWidth <= 390'), 'mobile horizontal overflow');
     if (mode === 'offline') await width();
     await click(tab('arena'));
+    const fields = await evaluate(`Array.from(document.querySelectorAll('.arena-field :is(label, select)'), el => {
+      const { left, right, top, height } = el.getBoundingClientRect();
+      return { left, right, center: top + height / 2 };
+    })`);
+    assert.equal(fields.length, 4);
+    assert.ok(fields.every((f, i) => Math.abs(f.center - fields[0].center) <= 1 && (!i || f.left >= fields[i-1].right)), 'both labels and selects should share one row in reading order');
+    await hitPoint('#abGameType'); await hitPoint('#abUserPos');
     if (mode === 'offline') { await width(); await hitPoint('#abStartBtn'); }
     await start('hj');
     await hero('preflop','call'); // UTG has acted; no timing race with a second AI decision.
