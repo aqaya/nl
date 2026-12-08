@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { createStatsAccumulator, preflopStats } from './battle-stats.mjs';
 
@@ -18,6 +19,7 @@ function poolOptions(config) {
     throw Error('Configure a dedicated history database and account');
   }
   return { database, user, password, host, port: +port, socketPath: socketPath || undefined,
+    serverPublicKey: !socketPath && config.keyPath ? readFileSync(config.keyPath, 'utf8') : undefined,
     charset: 'utf8mb4', flags: '-LOCAL_FILES', connectionLimit: 4, waitForConnections: false, connectTimeout: 1500 };
 }
 
@@ -72,7 +74,7 @@ export function createHistoryStore(env = process.env) {
   if (!env.BATTLE_MYSQL_DATABASE) return null;
   const config = { database: env.BATTLE_MYSQL_DATABASE, host: env.BATTLE_MYSQL_HOST || '127.0.0.1',
     port: env.BATTLE_MYSQL_PORT || '3306', socketPath: env.BATTLE_MYSQL_SOCKET, user: env.BATTLE_MYSQL_USER || '',
-    password: env.BATTLE_MYSQL_PASSWORD || '' };
+    keyPath: env.BATTLE_MYSQL_SERVER_PUBLIC_KEY, password: env.BATTLE_MYSQL_PASSWORD || '' };
   let pool, setup, closed = false, nextSweep = 0;
 
   async function run(operation) {
