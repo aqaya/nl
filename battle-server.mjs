@@ -4,6 +4,7 @@ import { performance } from 'node:perf_hooks';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
+import { releaseBattlePort } from './battle-port.mjs';
 import { createRequire } from 'node:module';
 import { createHistoryStore } from './battle-history.mjs';
 import { handleHistory, isHistoryId, isSequence } from './battle-history-api.mjs';
@@ -171,12 +172,14 @@ export function battleServer({ client, logger = stdoutLogger, history = createHi
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const electron = createRequire(import.meta.url)('./chatgpt-devkit/node_modules/electron');
-    const child = spawn(electron, [fileURLToPath(new URL('./battle-chatgpt.mjs', import.meta.url))], { stdio: 'inherit' });
+    const entry = fileURLToPath(new URL('./battle-chatgpt.mjs', import.meta.url));
+    await releaseBattlePort(Number(process.env.PORT || 8787), electron, entry);
+    const child = spawn(electron, [entry], { stdio: 'inherit' });
     child.on('exit', code => { process.exitCode = code ?? 1; });
     child.on('error', err => { console.error(err.message); process.exitCode = 1; });
     for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => child.kill(signal));
-  } catch {
-    console.error('请先在项目目录运行 bash setup-chatgpt.sh 安装官方 ChatGPT 本地运行时。');
+  } catch (err) {
+    console.error(err.code === 'MODULE_NOT_FOUND' ? '请先在项目目录运行 bash setup-chatgpt.sh 安装官方 ChatGPT 本地运行时。' : `无法启动本机牌桌：${err.message}`);
     process.exitCode = 1;
   }
 }
