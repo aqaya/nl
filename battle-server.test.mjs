@@ -231,6 +231,7 @@ test('历史接口只接受同源 JSON POST；不完整结算或无效行动编�
   const { send, origin, logs } = await start(t, {}, undefined, store);
   const routes = { save: hand, list: { page: 1 }, get: { handId: hand.handId }, stats: { period: 'day', timeZone: 'UTC' },
     opportunities: { metric: 'vpip', period: 'day', timeZone: 'UTC', from: null, to: null, cursor: null },
+    'drill-list': {}, 'drill-prompt': { handId: hand.handId, seq: 2 }, 'drill-reveal': { handId: hand.handId, seq: 2 },
     'notebook-list': { page: 1 }, ...Object.fromEntries(['add', 'remove', 'prompt', 'reveal'].map(op =>
       ['notebook-' + op, { handId: hand.handId, seq: 2 }])) };
   for (const [route, body] of Object.entries(routes)) {
@@ -267,20 +268,26 @@ test('zero-action settlement is accepted only for preflop early finish', async t
   assert.deepEqual((await (await send('/api/history/get', { handId: early.handId })).json()).hand, early);
 });
 
-test('notebook routes validate exact inputs, dispatch to history only and distinguish missing decisions', async t => {
+test('notebook and drill routes validate exact inputs, dispatch to history only and distinguish missing decisions', async t => {
   const store = fakeHistory(), hand = walk(), key = { handId: hand.handId, seq: 2 };
   const { send, logs } = await start(t, {}, undefined, store);
-  const post = (op, body) => send('/api/history/notebook-' + op, body);
-  for (const page of [null, 0, 1.1, 100001, '1']) assert.equal((await post('list', { page })).status, 400);
-  assert.equal((await post('list', { page: 1, seq: 1 })).status, 400);
+  const post = (route, body) => send('/api/history/' + route, body);
+  for (const page of [null, 0, 1.1, 100001, '1']) assert.equal((await post('notebook-list', { page })).status, 400);
+  assert.equal((await post('notebook-list', { page: 1, seq: 1 })).status, 400);
+  for (const invalid of [null, [], '', 0, { page: 1 }]) assert.equal((await post('drill-list', invalid)).status, 400);
+  const drills = { scenarios: { bbVsBtn: [], facingThreeBet: [key], flopCBet: [] } };
+  store.drillList = async () => drills;
+  assert.deepEqual(await (await post('drill-list', {})).json(), drills);
   const list = { rows: [{ ...key, endedAt: hand.endedAt, heroPos: hand.heroPos, street: 'preflop' }], hasMore: false };
   store.notebookList = async page => { assert.equal(page, 2); return list; };
-  assert.deepEqual(await (await post('list', { page: 2 })).json(), list);
+  assert.deepEqual(await (await post('notebook-list', { page: 2 })).json(), list);
+  const prompt = { heroPos: 'hj', heroCards: ['3s', '3c'], blinds: hand.blinds, street: 'preflop', ...hand.initial,
+    actions: [{ street: 'preflop', pos: 'utg', action: 'fold', amount: 0 }] };
+  const reveal = { action: 'fold', amount: 0, comment: '', rationale: '' };
   for (const [op, method, result] of [
-    ['add', 'notebookAdd', { ok: true }], ['remove', 'notebookRemove', { ok: true }],
-    ['prompt', 'notebookPrompt', { heroPos: 'hj', heroCards: ['3s', '3c'], blinds: hand.blinds, street: 'preflop', ...hand.initial,
-      actions: [{ street: 'preflop', pos: 'utg', action: 'fold', amount: 0 }] }],
-    ['reveal', 'notebookReveal', { action: 'fold', amount: 0, comment: '', rationale: '' }],
+    ['notebook-add', 'notebookAdd', { ok: true }], ['notebook-remove', 'notebookRemove', { ok: true }],
+    ['notebook-prompt', 'notebookPrompt', prompt], ['notebook-reveal', 'notebookReveal', reveal],
+    ['drill-prompt', 'drillPrompt', prompt], ['drill-reveal', 'drillReveal', reveal],
   ]) {
     for (const invalid of [null, {}, { ...key, seq: '2' }, { ...key, seq: 0 }, { ...key, seq: 2049 },
       { ...key, seq: 1.1 }, { ...key, handId: 'not a uuid' }, { ...key, requestId: randomUUID() }]) {

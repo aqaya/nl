@@ -86,7 +86,7 @@ export function battleServer({ client, logger = stdoutLogger, history = createHi
     // Recognize rejected query-bearing requests without ever logging their URL.
     const path = req.url.split('?', 1)[0];
     const route = path === '/api/battle' ? 'battle' : path === '/api/battle/login' ? 'login' : null;
-    const historyRoute = /^\/api\/history\/(save|list|get|stats|opportunities|notebook-(?:add|remove|list|prompt|reveal))$/.exec(path)?.[1];
+    const historyRoute = /^\/api\/history\/(save|list|get|stats|opportunities|notebook-(?:add|remove|list|prompt|reveal)|drill-(?:list|prompt|reveal))$/.exec(path)?.[1];
     const trace = route && observe(res, route, logger);
     let feedbackRef;
     function recordFeedback(status, reply) {

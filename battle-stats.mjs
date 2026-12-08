@@ -16,7 +16,7 @@ export function unpackStats(text) {
 
 // Calls are incremental; bets/raises/allins are street totals. cap is the
 // most this seat can put in on this street (chips behind plus current put).
-function analyzeHand({ heroPos, blinds, initial, seats, actions, board, reason, winners }, metric, trace) {
+function analyzeHand({ heroPos, blinds, initial, seats, actions, board, reason, winners }, metric, trace, scenarios) {
   const counts = counters();
   let step = 0;
   function observe(key, hit) {
@@ -25,7 +25,11 @@ function analyzeHand({ heroPos, blinds, initial, seats, actions, board, reason, 
     // Keep the first decision unless a later action converts the same
     // opportunity to a hit (e.g. limp/back-raise). Don't move a hit again.
     if (!fresh && (!hit || count.hits)) return;
-    if (fresh) count.opportunities++;
+    if (fresh) {
+      count.opportunities++;
+      if (scenarios && key === 'foldToThreeBet') scenarios.facingThreeBet = step;
+      if (scenarios && key === 'cBet') scenarios.flopCBet = step;
+    }
     if (hit) count.hits++;
     if (key === metric) {
       const { street, action } = actions[step - 1] ?? { street: 'settlement', action: 'settlement' };
@@ -40,6 +44,7 @@ function analyzeHand({ heroPos, blinds, initial, seats, actions, board, reason, 
   const eps = 1e-8;
   let street = 'preflop', price = blinds.bb, increment = blinds.bb;
   let raises = 0, opener, preAggressor, facingThree = false, unopened = true, foldedPre = false;
+  let btnOpenStep;
   let checked = false, facingCBet = false;
   for (const a of actions) {
     step++;
@@ -56,7 +61,11 @@ function analyzeHand({ heroPos, blinds, initial, seats, actions, board, reason, 
     const fullRaise = raised && increase + eps >= increment;
     const contestable = () => [...players.values()].some(q => q !== p && !q.folded && q.cap > price + eps);
     if (street === 'preflop') {
+      if (unopened && pos === 'btn' && raised) btnOpenStep = step;
       if (hero) {
+        // A call-or-fold decision still qualifies against a BTN shove or with a short BB.
+        if (scenarios && pos === 'bb' && btnOpenStep === step - 2 &&
+            actions[step - 2].pos === 'sb' && actions[step - 2].action === 'fold') scenarios.bbVsBtn = step;
         observe('vpip', total > p.put + eps);
         observe('pfr', raised);
         if (raises === 1 && opener !== pos && p.cap + eps >= price + increment &&
@@ -106,6 +115,12 @@ function analyzeHand({ heroPos, blinds, initial, seats, actions, board, reason, 
 
 export function handStats(hand) {
   return analyzeHand(hand);
+}
+
+export function handScenarios(hand) {
+  const scenarios = {};
+  analyzeHand(hand, undefined, undefined, scenarios);
+  return scenarios;
 }
 
 export function handOpportunities(hand, metric) {

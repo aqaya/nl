@@ -3176,16 +3176,24 @@
       <form id="abNotebookForm">
         <label for="abNotebookAnswer">你会怎么打？如需下注或加注，请写明 BB 数。</label>
         <input id="abNotebookAnswer" type="text" required autocomplete="off" placeholder="例如：加注到 6 BB">
+        <label id="abDrillReasonLabel" hidden>理由（选填） <input id="abDrillReason" type="text" autocomplete="off"></label>
         <button class="battle-btn" id="abNotebookSubmit" type="submit">提交并对照原行动</button>
       </form>
       <p id="abNotebookComparison"></p>
     </div>
+    <div id="abDrillReview" hidden></div>
   </section>
   <div id="abStatsPanel">
     <h2>我的数据</h2>
     <p class="ab-stats-note">仅统计已结算并保存的牌局。<span id="abStatsZone"></span></p>
     <button type="button" id="abStatsRefresh" class="battle-btn ghost">刷新数据</button>
     <p id="abStatsStatus" role="status"></p>
+    <section aria-labelledby="abDrillTitle">
+      <h3 id="abDrillTitle">按场景专项训练</h3>
+      <p class="ab-stats-note">从最近 100 手已保存牌局中选题，每组最多 10 手。先独立作答，整组完成后再复盘。</p>
+      <button type="button" id="abDrillOpen" class="battle-btn ghost">查看可练场景</button>
+      <p id="abDrillStatus" role="status"></p><div id="abDrillRows" class="ab-stats-controls"></div>
+    </section>
     <section aria-labelledby="abNotebookTitle">
       <h3 id="abNotebookTitle">决策错题本</h3>
       <button type="button" id="abNotebookOpen" class="battle-btn ghost" aria-expanded="false" aria-controls="abNotebookList">查看收藏</button>
@@ -9449,6 +9457,7 @@ function abConfirmStop() {
 /** 只切换工作区的可见性与焦点；牌局和分析工具各自保留状态。 */
 const pageTabs = Array.from(document.querySelectorAll('.page-tabs [role="tab"]'));
 function selectPageTab(selected, restoreStats = false) {
+  if (selected.id !== 'statsTab' && !notebook.canLeave()) return;
   for (const tab of pageTabs) {
     const active = tab === selected;
     tab.tabIndex = active ? 0 : -1;
@@ -10685,10 +10694,13 @@ const notebook = (() => {
   const form = el('Form'), answer = el('Answer'), submit = el('Submit');
   const street = key => ({ preflop:'翻牌前', flop:'翻牌', turn:'转牌', river:'河牌' }[key] || '未知街道');
   const bb = n => Number.isFinite(n) ? `${n} BB` : '未记录';
+  const drill = name => document.getElementById('abDrill' + name);
+  const labels = { bbVsBtn:'大盲面对按钮位开池', facingThreeBet:'开池后面对 3-bet', flopCBet:'翻牌圈持续下注机会' };
+  let batch = null, listVersion = 0, notebookListVersion = 0;
   let page = 1, version = 0, current = null, origin = null;
-  async function post(operation, body) {
+  async function post(operation, body, group = 'notebook') {
     if (!abLocalBattleServer()) throw Error('请从本机牌桌服务打开页面。');
-    const response = await fetch('/api/history/notebook-' + operation, { method:'POST', mode:'same-origin', redirect:'error',
+    const response = await fetch(`/api/history/${group}-${operation}`, { method:'POST', mode:'same-origin', redirect:'error',
       headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(body), signal:AbortSignal.timeout(12000) });
     if (!response.ok) throw Error(response.status === 404 ? '该决策不存在，请刷新列表。' : '请检查本机服务和数据库后重试。');
     return response.json();
@@ -10707,7 +10719,10 @@ const notebook = (() => {
     };
   }
   function resetPractice() {
-    current = origin = null; practice.hidden = true; stats.hidden = false;
+    current = origin = batch = null; practice.hidden = true; stats.hidden = false;
+    drill('Review').replaceChildren(); drill('Review').hidden = drill('ReasonLabel').hidden = true;
+    el('PracticeTitle').textContent = '重做决策'; el('Back').textContent = '返回错题本';
+    submit.textContent = '提交并对照原行动'; el('Retry').textContent = '重新读取题目';
     el('Question').hidden = el('Retry').hidden = true; el('Actions').replaceChildren();
     el('Spot').textContent = el('Comparison').textContent = status.textContent = '';
     form.reset(); form.hidden = false; answer.disabled = submit.disabled = false;
@@ -10715,8 +10730,15 @@ const notebook = (() => {
   async function loadPrompt() {
     const request = ++version;
     status.textContent = '正在读取行动前的牌面…'; el('Retry').hidden = true;
+    el('Question').hidden = true;
+    if (batch) {
+      const n = batch.answers.length + 1;
+      el('PracticeTitle').textContent = `${batch.label} · 第 ${n} / ${batch.refs.length} 手`;
+      submit.textContent = n === batch.refs.length ? '提交并复盘整组' : '提交并做下一手';
+      form.reset(); answer.disabled = submit.disabled = false;
+    }
     try {
-      const data = await post('prompt', current);
+      const data = await post('prompt', current, batch ? 'drill' : 'notebook');
       if (request !== version) return;
       const boardLength = { preflop:0, flop:3, turn:4, river:5 }[data.street] ?? 0;
       const prior = data.actions.slice(0, current.seq - 1);
@@ -10735,27 +10757,88 @@ const notebook = (() => {
       status.textContent = failure('读取题目', err); el('Retry').hidden = false;
     }
   }
-  el('Retry').onclick = loadPrompt;
+  function comparison(data, own) {
+    return [ `你的答案：${own}`, `原行动：${data.action}${Number.isFinite(data.amount) ? ' · ' + bb(data.amount) : ''}`,
+      `教练点评：${data.comment || '未记录'}`, `点评依据：${data.rationale || '未记录'}` ].join('\n');
+  }
+  async function reviewBatch() {
+    const request = ++version;
+    el('Question').hidden = el('Retry').hidden = true;
+    el('PracticeTitle').textContent = `${batch.label} · 整组复盘`;
+    status.textContent = '正在读取原行动和教练点评…';
+    try {
+      const fragment = document.createDocumentFragment();
+      for (const [i, entry] of batch.answers.entries()) {
+        const data = await post('reveal', batch.refs[i], 'drill');
+        if (request !== version) return;
+        const heading = document.createElement('h3'), detail = document.createElement('p');
+        heading.textContent = `第 ${i + 1} 手`;
+        detail.textContent = `${entry.spot}\n${entry.history}\n${comparison(data, entry.own)}`;
+        fragment.append(heading, detail);
+      }
+      drill('Review').replaceChildren(fragment); drill('Review').hidden = false;
+      status.textContent = '本组已完成。原行动是当时的选择，不是标准答案。';
+    } catch (err) {
+      if (request !== version) return;
+      status.textContent = failure('读取复盘', err); el('Retry').textContent = '重新读取复盘'; el('Retry').hidden = false;
+    }
+  }
+  el('Retry').onclick = () => batch && !current ? reviewBatch() : loadPrompt();
   form.onsubmit = async event => {
     event.preventDefault();
     if (!current || el('Question').hidden || form.hidden || submit.disabled) return;
     const own = answer.value.trim();
     if (!own) { status.textContent = '请先写下自己的行动再提交。'; answer.focus(); return; }
+    if (batch) {
+      const reason = drill('Reason').value.trim();
+      batch.answers.push({ own:reason ? `${own}\n你的理由：${reason}` : own, spot:el('Spot').textContent,
+        history:Array.from(el('Actions').children, li => li.textContent).join(' → ') });
+      current = batch.refs[batch.answers.length];
+      return current ? loadPrompt() : reviewBatch();
+    }
     const request = ++version;
     answer.disabled = submit.disabled = true; status.textContent = '正在读取原行动和当时的教练点评…';
     try {
       const data = await post('reveal', current);
       if (request !== version) return;
       if (!data.action) throw Error('原行动未返回，请重试。');
-      el('Comparison').textContent = [ `你的答案：${own}`, `原行动：${data.action}${Number.isFinite(data.amount) ? ' · ' + bb(data.amount) : ''}`,
-        `教练点评：${data.comment || '未记录'}`, `点评依据：${data.rationale || '未记录'}` ].join('\n');
+      el('Comparison').textContent = comparison(data, own);
       form.hidden = true; status.textContent = '已显示本次决策的对照。';
     } catch (err) {
       if (request !== version) return;
       status.textContent = failure('读取对照', err); answer.disabled = submit.disabled = false;
     }
   };
-  el('Back').onclick = () => { ++version; const button = origin; resetPractice(); button?.focus(); };
+  function canLeave() {
+    return !batch || !drill('Review').hidden || window.confirm('退出本组训练？本轮答案不会保存。');
+  }
+  el('Back').onclick = () => { if (!canLeave()) return; ++version; const button = origin; resetPractice(); button?.focus(); };
+  drill('Open').onclick = async () => {
+    const request = ++listVersion, openDrills = drill('Open');
+    openDrills.disabled = true; drill('Rows').replaceChildren(); drill('Status').textContent = '正在查找场景…';
+    try {
+      const { scenarios } = await post('list', {}, 'drill');
+      if (request !== listVersion) return;
+      for (const [key, label] of Object.entries(labels)) {
+        const refs = scenarios[key], button = document.createElement('button');
+        button.type = 'button'; button.className = 'battle-btn ghost'; button.disabled = !refs.length;
+        button.textContent = `${label}（${refs.length} 手）`;
+        button.onclick = () => {
+          const pool = refs.slice();
+          if (pool.length > 10) for (let i = 0; i < 10; i++) {
+            const j = i + Math.floor(Math.random() * (pool.length - i));
+            [pool[i], pool[j]] = [pool[j], pool[i]];
+          }
+          batch = { label, refs:pool.slice(0, 10), answers:[] }; current = batch.refs[0]; origin = button;
+          stats.hidden = true; practice.hidden = false; drill('ReasonLabel').hidden = false;
+          el('Back').textContent = '返回专项训练'; loadPrompt(); el('PracticeTitle').focus();
+        };
+        drill('Rows').append(button);
+      }
+      drill('Status').textContent = Object.values(scenarios).some(refs => refs.length) ? '选择一个场景开始练习。' : '最近保存的牌局中还没有这些场景。';
+    } catch (err) { if (request === listVersion) drill('Status').textContent = failure('读取场景', err); }
+    finally { if (request === listVersion) { openDrills.disabled = false; openDrills.textContent = '刷新可练场景'; } }
+  };
   function rowFor(row) {
     const target = { handId:row.handId, seq:row.seq };
     const label = `${new Date(row.endedAt).toLocaleString('zh-CN')} · ${row.heroPos.toUpperCase()} · ${street(row.street)} · 第 ${row.seq} 步`;
@@ -10769,28 +10852,28 @@ const notebook = (() => {
     };
     remove.onclick = async () => {
       if (!window.confirm(`从错题本移除 ${label}？原牌局不会删除。`)) return;
-      const request = ++version; rows.inert = true; listStatus.textContent = '正在移除…';
+      const request = ++notebookListVersion; rows.inert = true; listStatus.textContent = '正在移除…';
       try {
         if ((await post('remove', target)).ok !== true) throw Error('请重试。');
-        if (request === version) await loadList(rows.children.length === 1 && page > 1 ? page - 1 : page);
-      } catch (err) { if (request === version) listStatus.textContent = failure('移除', err); }
-      finally { if (request === version) rows.inert = false; }
+        if (request === notebookListVersion) await loadList(rows.children.length === 1 && page > 1 ? page - 1 : page);
+      } catch (err) { if (request === notebookListVersion) listStatus.textContent = failure('移除', err); }
+      finally { if (request === notebookListVersion) rows.inert = false; }
     };
     li.append(label, redo, remove); return li;
   }
   async function loadList(target) {
-    const request = ++version; page = target; rows.inert = false; rows.replaceChildren();
+    const request = ++notebookListVersion; page = target; rows.inert = false; rows.replaceChildren();
     el('Page').textContent = `第 ${page} 页`; el('Prev').disabled = page === 1; el('Next').disabled = true;
     listStatus.textContent = '正在读取错题本…';
     try {
       const data = await post('list', { page });
-      if (request !== version) return;
+      if (request !== notebookListVersion) return;
       rows.replaceChildren(...data.rows.map(rowFor)); el('Next').disabled = !data.hasMore;
       listStatus.textContent = data.rows.length ? '选择一条决策重新作答。' : '本页暂无收藏。可在历史复盘中收藏自己的行动。';
-    } catch (err) { if (request === version) listStatus.textContent = failure('读取错题本', err); }
+    } catch (err) { if (request === notebookListVersion) listStatus.textContent = failure('读取错题本', err); }
   }
   function close() {
-    ++version; resetPractice(); rows.replaceChildren(); list.hidden = true;
+    ++version; ++notebookListVersion; resetPractice(); rows.replaceChildren(); list.hidden = true;
     open.setAttribute('aria-expanded', 'false'); open.textContent = '查看收藏';
   }
   open.onclick = () => {
@@ -10799,7 +10882,10 @@ const notebook = (() => {
   };
   el('Refresh').onclick = () => loadList(page);
   el('Prev').onclick = () => loadList(page - 1); el('Next').onclick = () => loadList(page + 1);
-  return { bindSave, close };
+  return { bindSave, canLeave, close() {
+    close(); ++listVersion; drill('Rows').replaceChildren(); drill('Status').textContent = '';
+    drill('Open').disabled = false; drill('Open').textContent = '查看可练场景';
+  } };
 })();
 
 // 我的数据只按需读取汇总，不依赖当前牌局或逐手历史。

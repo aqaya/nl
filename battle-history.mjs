@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
-import { createStatsAccumulator, handOpportunities, handStats, metrics, packStats, periodKey, unpackStats } from './battle-stats.mjs';
+import { createStatsAccumulator, handOpportunities, handScenarios, handStats, metrics, packStats, periodKey, unpackStats } from './battle-stats.mjs';
 
 const require = createRequire(import.meta.url);
 const uuid = s => typeof s === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s);
@@ -121,6 +121,32 @@ function opportunityWindow(input) {
 }
 export const isOpportunityQuery = input => opportunityWindow(input) !== null;
 
+function decisionPrompt(_, hand, target) {
+  // Action captures are POST-action. Only the board on the target street
+  // is already visible; the target's chips and action are the answer.
+  const before = target.seq === 1 ? hand.initial : hand.actions[target.seq - 2];
+  const { heroPos, blinds: { sb, bb } } = hand;
+  return { heroPos, heroCards: hand.seats.find(s => s.pos === heroPos).holeCards,
+    blinds: { sb, bb }, street: target.street, board: (target.board ?? hand.board).slice(0, boardSize[target.street]),
+    pot: before.pot, stacks: Object.fromEntries(positions.map(pos => [pos, before.stacks[pos]])),
+    actions: hand.actions.slice(0, target.seq - 1).map(({ street, pos, action, amount }) => ({ street, pos, action, amount })) };
+}
+
+async function decisionReveal(conn, hand, target) {
+  const reveal = { action: target.action, amount: target.amount, comment: '', rationale: '' };
+  if (!target.requestId) return reveal;
+  const [[coach]] = await conn.execute(`SELECT request_id, hand_id, comment, rationale FROM battle_history_feedback
+    WHERE request_id = ? AND hand_id = ? AND seq = ? AND kind = 'coach' AND status COLLATE ascii_bin = 'ok'`,
+    [target.requestId, hand.handId, target.seq]);
+  // UUID columns can have a case-insensitive collation. Use the indexed
+  // lookup above, then require the literal IDs the capture accepted.
+  if (coach?.request_id === target.requestId && coach.hand_id === hand.handId) {
+    reveal.comment = coach.comment;
+    reveal.rationale = coach.rationale;
+  }
+  return reveal;
+}
+
 // The store has no dependency on dotenv, MySQL option files or provider credentials.
 // No driver load, DDL, network connection or timer until the first operation.
 export function createHistoryStore(env = process.env) {
@@ -201,32 +227,27 @@ export function createHistoryStore(env = process.env) {
         LIMIT ${pageSize + 1} OFFSET ?`, [String((page - 1) * pageSize)]));
       return { rows: rows.slice(0, pageSize), hasMore: rows.length > pageSize };
     },
-    async notebookPrompt(ref) {
-      return withHeroDecision(ref, true, (_, hand, target) => {
-        // Action captures are POST-action. Only the board on the target street
-        // is already visible; the target's chips and action are the answer.
-        const before = target.seq === 1 ? hand.initial : hand.actions[target.seq - 2];
-        const { heroPos, blinds: { sb, bb } } = hand;
-        return { heroPos, heroCards: hand.seats.find(s => s.pos === heroPos).holeCards,
-          blinds: { sb, bb }, street: target.street, board: (target.board ?? hand.board).slice(0, boardSize[target.street]),
-          pot: before.pot, stacks: Object.fromEntries(positions.map(pos => [pos, before.stacks[pos]])),
-          actions: hand.actions.slice(0, target.seq - 1).map(({ street, pos, action, amount }) => ({ street, pos, action, amount })) };
-      });
-    },
-    async notebookReveal(ref) {
-      return withHeroDecision(ref, true, async (conn, hand, target) => {
-        const reveal = { action: target.action, amount: target.amount, comment: '', rationale: '' };
-        if (!target.requestId) return reveal;
-        const [[coach]] = await conn.execute(`SELECT request_id, hand_id, comment, rationale FROM battle_history_feedback
-          WHERE request_id = ? AND hand_id = ? AND seq = ? AND kind = 'coach' AND status COLLATE ascii_bin = 'ok'`,
-          [target.requestId, hand.handId, target.seq]);
-        // UUID columns can have a case-insensitive collation. Use the indexed
-        // lookup above, then require the literal IDs the capture accepted.
-        if (coach?.request_id === target.requestId && coach.hand_id === hand.handId) {
-          reveal.comment = coach.comment;
-          reveal.rationale = coach.rationale;
+    notebookPrompt: ref => withHeroDecision(ref, true, decisionPrompt),
+    notebookReveal: ref => withHeroDecision(ref, true, decisionReveal),
+    drillPrompt: ref => withHeroDecision(ref, false, decisionPrompt),
+    drillReveal: ref => withHeroDecision(ref, false, decisionReveal),
+    async drillList() {
+      await ready();
+      return run(async conn => {
+        const scenarios = { bbVsBtn: [], facingThreeBet: [], flopCBet: [] };
+        // Pin the newest immutable hands once, but never buffer all 100 snapshots.
+        const [keys] = await conn.execute(`SELECT hand_id FROM battle_history_hands
+          ORDER BY ended_at DESC, hand_id DESC LIMIT 100`);
+        const batchSize = 10;
+        for (let i = 0; i < keys.length; i += batchSize) {
+          const ids = keys.slice(i, i + batchSize).map(row => row.hand_id);
+          const [rows] = await conn.execute(`SELECT hand_id, snapshot FROM battle_history_hands
+            WHERE hand_id IN (${ids.map(() => '?').join(',')}) ORDER BY ended_at DESC, hand_id DESC`, ids);
+          for (const { hand_id: handId, snapshot } of rows) {
+            for (const [key, seq] of Object.entries(handScenarios(JSON.parse(snapshot)))) scenarios[key].push({ handId, seq });
+          }
         }
-        return reveal;
+        return { scenarios };
       });
     },
     async saveHand(snapshot) {

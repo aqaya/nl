@@ -34,7 +34,7 @@ test('disabled without explicit database; rejects unsafe addresses and malformed
     { board: ['Ah'], reason: '提前弃牌，按当前牌力结算' }]) {
     await assert.rejects(store.saveHand({ ...snapshot(), actions: [], ...patch }), /Invalid finished hand/);
   }
-  for (const method of ['notebookAdd', 'notebookRemove', 'notebookPrompt', 'notebookReveal']) {
+  for (const method of ['notebookAdd', 'notebookRemove', 'notebookPrompt', 'notebookReveal', 'drillPrompt', 'drillReveal']) {
     await assert.rejects(store[method]({ handId: randomUUID(), seq: 2049 }), /reference/);
   }
   await assert.rejects(store.notebookList(0), /page/);
@@ -97,6 +97,7 @@ test('socket-only disposable MySQL: replay, retries, pagination, orphan cleanup 
     await store.saveFeedback(feedback);
     assert.equal(await store.getHand(h.handId), null);
     assert.deepEqual(await store.listHands(1), []);
+    assert.deepEqual(await store.drillList(), { scenarios: { bbVsBtn: [], facingThreeBet: [], flopCBet: [] } });
     await store.saveHand(h);
     await store.saveHand({ ...h, net: 999 });
     await store.saveFeedback({ ...feedback, rationale: 'duplicate' });
@@ -234,7 +235,7 @@ test('socket-only disposable MySQL: replay, retries, pagination, orphan cleanup 
       await store.saveFeedback({ ...lateRef, requestId: randomUUID(), comment: 'unused retry' });
       assert.equal(await store.notebookAdd(ref(3)), null);
       await store.saveHand(hand);
-      for (const seq of [2, 6]) for (const method of ['notebookAdd', 'notebookRemove', 'notebookPrompt', 'notebookReveal']) {
+      for (const seq of [2, 6]) for (const method of ['notebookAdd', 'notebookRemove', 'notebookPrompt', 'notebookReveal', 'drillPrompt', 'drillReveal']) {
         assert.equal(await store[method](ref(seq)), null, `${method} ${seq}`);
       }
       assert.equal(await store.notebookPrompt(ref(1)), null);
@@ -245,9 +246,10 @@ test('socket-only disposable MySQL: replay, retries, pagination, orphan cleanup 
         heroPos, street: hand.actions[seq - 1].street })), hasMore: false });
       const common = { heroPos, heroCards: ['7s', '2c'], blinds: { sb: 0.5, bb: 1 } };
       assert.deepEqual(await store.notebookPrompt(ref(1)), { ...common, street: 'preflop', board: [], pot: 1.5, stacks, actions: [] });
-      assert.deepEqual(await store.notebookPrompt(ref(3)), { ...common, street: 'flop', board: flop, pot: 6, stacks: afterCall, actions: [
+      const flopPrompt = { ...common, street: 'flop', board: flop, pot: 6, stacks: afterCall, actions: [
         { street: 'preflop', pos: heroPos, action: 'raise', amount: 3 }, { street: 'preflop', pos: 'sb', action: 'call', amount: 2.5 },
-      ] });
+      ] };
+      assert.deepEqual(await store.notebookPrompt(ref(3)), flopPrompt);
       assert.deepEqual((await store.notebookPrompt(ref(5))).board, board.slice(0, 4));
       const actual = { action: 'bet', amount: 4, comment: '', rationale: '' };
       assert.deepEqual(await store.notebookReveal(ref(3)), actual);
@@ -259,6 +261,7 @@ test('socket-only disposable MySQL: replay, retries, pagination, orphan cleanup 
         const key = { handId: copy.handId, seq: 3 };
         await store.saveFeedback({ ...lateRef, ...key, requestId: copy.actions[2].requestId, ...mismatch });
         await store.saveHand(copy);
+        assert.deepEqual(await store.drillReveal(key), actual);
         await store.notebookAdd(key);
         assert.deepEqual(await store.notebookReveal(key), actual);
         await store.notebookRemove(key);
@@ -266,6 +269,8 @@ test('socket-only disposable MySQL: replay, retries, pagination, orphan cleanup 
       for (const seq of [1, 3, 3, 5]) assert.deepEqual(await store.notebookRemove(ref(seq)), { ok: true });
       assert.equal(await store.notebookReveal(ref(3)), null);
       assert.equal(await store.notebookPrompt(ref(3)), null);
+      assert.deepEqual(await store.drillPrompt(ref(3)), flopPrompt);
+      assert.deepEqual(await store.drillReveal(ref(3)), { ...actual, comment: feedback.comment, rationale: feedback.rationale });
       // Listing crosses a page without changing the order on a duplicate add.
       for (const id of [...other, h.handId, other.at(-1)]) await store.notebookAdd({ handId: id, seq: 1 });
       const page1 = await store.notebookList(1), page2 = await store.notebookList(2);
@@ -277,5 +282,24 @@ test('socket-only disposable MySQL: replay, retries, pagination, orphan cleanup 
       await store.saveHand(early);
       assert.deepEqual((await store.getHand(early.handId)).hand, early);
       assert.equal(await store.notebookAdd({ handId: early.handId, seq: 1 }), null);
+    });
+
+    await t.test('drill list returns every matching decision from the newest 100 hands, including ties', async () => {
+      const base = snapshot();
+      base.seats.push({ pos: 'btn', startStack: 100, holeCards: ['As', 'Ks'] });
+      const actions = [['btn', 'raise', 3], ['sb', 'fold', 0], ['bb', 'raise', 9], ['btn', 'call', 6], ['bb', 'check', 0]]
+        .map(([pos, action, amount], i) => ({ seq: i + 1, street: i < 4 ? 'preflop' : 'flop', pos, action, amount }));
+      const scenarios = { bbVsBtn: [], facingThreeBet: [], flopCBet: [] };
+      for (let i = 0; i <= 100; i++) {
+        const handId = `bbbbbbbb-0000-4000-8000-${String(i).padStart(12, '0')}`;
+        const heroPos = ['bb', 'btn', 'sb'][i % 3];
+        await store.saveHand({ ...base, handId, actions, heroPos, endedAt: '2026-12-10T00:00:00.000Z' });
+        if (i === 0) continue; // Matching hand is just outside the 100-hand window.
+        if (heroPos === 'bb') {
+          scenarios.bbVsBtn.unshift({ handId, seq: 3 });
+          scenarios.flopCBet.unshift({ handId, seq: 5 });
+        } else if (heroPos === 'btn') scenarios.facingThreeBet.unshift({ handId, seq: 4 });
+      }
+      assert.deepEqual(await store.drillList(), { scenarios });
     });
   });

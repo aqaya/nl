@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createStatsAccumulator, handOpportunities, handStats, metrics, packStats, periodKey } from './battle-stats.mjs';
+import { createStatsAccumulator, handOpportunities, handScenarios, handStats, metrics, packStats, periodKey } from './battle-stats.mjs';
 
 // Same preflop capture format as the table, omitting cards and other fields
 // that the counters must not consult. Amounts on calls are incremental.
@@ -207,6 +207,35 @@ test('runouts count for live all-ins, never for preflop spectators; splits count
   const sideWinner = row({ ...sidePot, payouts: { utg: 60, sb: 10 } });
   assert.deepEqual(sideWinner.wsd, ratio(1, 1));
   assert.deepEqual(sideWinner.profitRate, ratio(0, 1));
+});
+
+test('BB drill requires a first-in BTN open and an SB fold, not a legal 3-bet', () => {
+  const open = 'utg fold,hj fold,co fold,btn raise 3,sb fold,bb call 2';
+  for (const [line, caps] of [[open, {}], [open.replace('bb call 2', 'bb fold'), { bb: 3 }],
+    [open.replace('btn raise 3', 'btn allin 3'), { btn: 3 }]]) {
+    assert.deepEqual(handScenarios(hand('bb', line, 0, caps)), { bbVsBtn: 6 });
+  }
+  for (const line of [open.replace('utg fold', 'utg call 1'), open.replace('co fold', 'co raise 2'),
+    open.replace('sb fold', 'sb call 2.5'), open.replace('sb fold', 'sb raise 9'), open.replace(',sb fold', ''),
+    open.replace('btn raise 3', 'btn call 1'), open.replace(',bb call 2', '')]) {
+    assert.deepEqual(handScenarios(hand('bb', line)), {}, line);
+  }
+  assert.deepEqual(handScenarios(hand('sb', open)), {});
+});
+
+test('drills use the first actual metric opportunity, whether taken or declined', () => {
+  const pre = 'utg fold,hj fold,co fold,btn raise 3,sb fold,bb raise 9,btn call 6';
+  for (const response of ['call 6', 'fold', 'raise 20']) {
+    assert.deepEqual(handScenarios(hand('btn', pre.replace('btn call 6', `btn ${response}`))), { facingThreeBet: 7 });
+  }
+  for (const flop of ['bb bet 5,btn raise 12,bb fold', 'bb check,btn bet 12,bb fold']) {
+    const h = finish(hand('bb', pre), { flop }, ['btn'], '其他人都弃牌');
+    assert.deepEqual(handScenarios(h), { bbVsBtn: 6, flopCBet: 8 });
+    assert.deepEqual(handScenarios({ ...h, heroPos: 'btn' }), { facingThreeBet: 7 });
+  }
+  const noResponse = hand('btn', pre.replace(',btn call 6', ''));
+  assert.deepEqual(handScenarios(noResponse), {});
+  assert.deepEqual(handScenarios({ ...noResponse, actions: [] }), {});
 });
 
 test('one preflop opportunity points to its first decision or the later converting hit', () => {

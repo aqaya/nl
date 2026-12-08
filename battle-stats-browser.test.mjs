@@ -293,6 +293,123 @@ async function exerciseNotebook() {
   check(live() === parked && index === calls.length, 'no live mutation, inference, or unexpected requests');
 }
 
+async function exerciseScenarioDrill() {
+  const el = id => document.getElementById(id), nb = name => el('abNotebook' + name);
+  const check = (ok, message) => { if (!ok) throw Error(message); };
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+  const click = async button => {
+    check(button?.checkVisibility() && !button.disabled, `expected available ${button?.id || 'scenario button'}`);
+    button.click(); await tick();
+  };
+  const calls = window.mockRequests;
+  let index = 0;
+  const take = endpoint => {
+    const call = calls[index++];
+    check(call?.path === '/api/history/' + endpoint && call.init.method === 'POST', `expected ${endpoint}, got ${call?.path}`);
+    return { body:JSON.parse(call.init.body), reply:async (data, status = 200) => {
+      call.resolve({ ok:status === 200, status, json:async () => data }); await tick();
+    } };
+  };
+  const quiet = message => check(index === calls.length, `${message}: unexpected ${calls[index]?.path}`);
+  const refs = [{handId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', seq:2}, {handId:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', seq:3}];
+  const decision = endpoint => {
+    const { body, reply } = take(endpoint);
+    const i = refs.findIndex(ref => ref.handId === body.handId && ref.seq === body.seq);
+    check(i !== -1 && Object.keys(body).length === 2, `unexpected ${endpoint} reference: ${JSON.stringify(body)}`);
+    return { i, reply };
+  };
+  const prompt = i => ({ heroPos:'bb', street:'preflop', heroCards:['Ad','Ks'], board:[], blinds:{sb:0.5,bb:1},
+    actions:[{seq:1,pos:'btn',action:'raise',amount:3,street:'preflop'}], stacks:{bb:99}, pot:11 + i });
+  const showPrompt = async ({i, reply}) => {
+    await reply(prompt(i));
+    check(nb('Practice').checkVisibility() && nb('Question').checkVisibility() && nb('Spot').innerText.includes(`${11 + i} BB`),
+      `practice must display the snapshot for decision ${i}`);
+    quiet('showing a prompt must not fetch the answer');
+  };
+  const enterStats = async () => {
+    await click(el('statsTab'));
+    const {body, reply} = take('stats'); await reply({...body, rows:[]}); quiet('entering stats');
+  };
+  const open = async (key = null, samples = refs) => {
+    const scenarios = {bbVsBtn:[], facingThreeBet:[], flopCBet:[]};
+    if (key) scenarios[key] = samples;
+    await click(el('abDrillOpen'));
+    await take('drill-list').reply({scenarios});
+    const buttons = [...el('abDrillRows').querySelectorAll('button')];
+    check(buttons.length === 3 && buttons.every((b, i) => b.checkVisibility() && b.disabled === !Object.values(scenarios)[i].length),
+      'expect three scenario buttons in order; empty scenarios must be disabled');
+    quiet('listing scenarios'); return buttons;
+  };
+  const answers = ['弃牌，不跟注', '加注到 9 BB'], actions = ['call','raise'], notes = ['COACH_A','COACH_B'];
+  await enterStats();
+  const [start] = await open('bbVsBtn'); await click(start);
+  const failed = decision('drill-prompt'); await failed.reply({}, 503);
+  check(nb('Retry').checkVisibility() && !nb('Question').checkVisibility(), 'failed drill prompt must be retryable, not answerable');
+  await click(nb('Retry'));
+  const first = decision('drill-prompt'); check(first.i === failed.i, 'retry must load the same decision');
+  await showPrompt(first);
+  el('abDrillReason').value = '位置不利'; nb('Answer').value = answers[first.i]; await click(nb('Submit'));
+  const second = decision('drill-prompt'); check(second.i !== first.i, 'second question must be a different decision');
+  await showPrompt(second);
+  check(nb('Answer').value === '' && !nb('Comparison').innerText.trim(), 'advance without carrying over or comparing the first answer');
+  let confirms = 0; window.confirm = () => { confirms++; return false; };
+  nb('Answer').value = answers[second.i]; await click(nb('Back'));
+  check(confirms === 1 && nb('Question').checkVisibility() && nb('Answer').value === answers[second.i], 'cancel exit must preserve the unfinished session');
+  quiet('cancel exit');
+  await click(nb('Submit'));
+  await decision('drill-reveal').reply({}, 503);
+  check(nb('Retry').checkVisibility() && !el('abDrillReview').checkVisibility(), 'failed review must keep the completed answers for retry');
+  await click(nb('Retry'));
+  const revealed = new Set();
+  for (let n = 0; n < refs.length; n++) {
+    const {i, reply} = decision('drill-reveal');
+    check(!revealed.has(i), 'duplicate reveal'); revealed.add(i);
+    await reply({action:actions[i], comment:notes[i]});
+  }
+  const review = el('abDrillReview');
+  check(review.checkVisibility() && [...answers, ...actions, ...notes, '位置不利'].every(s => review.innerText.includes(s)),
+    'final review must show both submitted answers, original actions and coaching');
+  quiet('finished drill');
+
+  // Start another session to exercise a confirmed exit without revealing unfinished decisions.
+  await click(nb('Back'));
+  const many = Array.from({length:12}, (_, i) => ({handId:crypto.randomUUID(), seq:i + 1}));
+  const cap = (await open('flopCBet', many))[2]; check(cap.textContent.includes('12'), 'display total available, not group size');
+  await click(cap);
+  const picked = new Set();
+  for (let n = 1; n <= 10; n++) {
+    const {body, reply} = take('drill-prompt');
+    check(many.some(r => r.handId === body.handId && r.seq === body.seq) && !picked.has(body.handId), 'ten distinct real references');
+    picked.add(body.handId); await reply(prompt(0)); nb('Answer').value = '跟注'; await click(nb('Submit'));
+  }
+  for (let n = 0; n < 10; n++) {
+    const {body, reply} = take('drill-reveal'); check(picked.delete(body.handId), 'review sampled hands only'); await reply({action:'call'});
+  }
+  quiet('ten-hand limit'); await click(nb('Back'));
+  await click(el('arenaTab')); await enterStats();
+  const [, restart] = await open('facingThreeBet'); await click(restart); await showPrompt(decision('drill-prompt'));
+  window.confirm = () => { confirms++; return true; };
+  nb('Answer').value = 'unfinished'; await click(nb('Back'));
+  check(confirms === 2 && !nb('Practice').checkVisibility() && el('abStatsPanel').checkVisibility(), 'confirm exit returns to my data');
+  quiet('discarded drill');
+  await click(el('arenaTab')); await enterStats();
+  for (const button of await open()) button.click();
+  await tick(); quiet('empty scenario clicks');
+  check(!nb('Practice').checkVisibility(), 'empty scenarios cannot start a session');
+
+  // The same form must still perform the notebook’s single-question, immediate reveal.
+  await click(nb('Open'));
+  await take('notebook-list').reply({rows:[{...refs[0], endedAt:new Date().toISOString(), heroPos:'bb',street:'preflop'}], hasMore:false});
+  await click(nb('Rows').querySelector('button'));
+  const saved = decision('notebook-prompt'); check(saved.i === 0, 'open the saved decision'); await showPrompt(saved);
+  nb('Answer').value = 'saved answer'; await click(nb('Submit'));
+  const comparison = decision('notebook-reveal'); check(comparison.i === 0, 'reveal the saved decision');
+  await comparison.reply({action:'fold',comment:'NOTEBOOK_ONLY'});
+  check(nb('Comparison').checkVisibility() && ['saved answer','fold','NOTEBOOK_ONLY'].every(s => nb('Comparison').innerText.includes(s)) &&
+    !review.checkVisibility(), 'notebook reveals immediately in its own comparison, not the drill review');
+  quiet('notebook regression');
+}
+
 const options = { skip: !process.env.CHROME_BIN && '设置 CHROME_BIN 为本机 Chrome 可执行文件路径', timeout:30000 };
 async function runExercise(t, scenario, browserArgs = []) {
   const html = await readFile(new URL('./poker-range-analyzer.html', import.meta.url), 'utf8');
@@ -323,6 +440,7 @@ async function runExercise(t, scenario, browserArgs = []) {
   assert.equal(stdout.match(/<output id="test-result">([\s\S]*?)<\/output>/)?.[1], 'passed');
 }
 
+test('场景训练：题目重试、连续盲答后统一对照、退出确认及错题本隔离', options, t => runExercise(t, exerciseScenarioDrill));
 test('决策错题本：收藏、独立盲练、作答后对照、忽略过期响应和确认移除', options, t => runExercise(t, exerciseNotebook));
 test('我的数据：按需请求、周期切换、样本分母、空状态和重试', options, t => runExercise(t, exercise));
 test('指标机会：范围、游标续页与重试、只读复盘和返回明细', options, t =>

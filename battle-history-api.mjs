@@ -7,8 +7,9 @@ const streets = ['preflop', 'flop', 'turn', 'river'];
 const chips = n => Number.isFinite(n) && n >= 0;
 const cards = (v, max) => Array.isArray(v) && v.length <= max && v.every(c => typeof c === 'string' && /^[2-9TJQKA][shdc]$/.test(c));
 const stacks = v => v && positions.every(pos => chips(v[pos]));
-const notebook = { 'notebook-add': 'notebookAdd', 'notebook-remove': 'notebookRemove',
-  'notebook-prompt': 'notebookPrompt', 'notebook-reveal': 'notebookReveal' };
+const decisionRoutes = { 'notebook-add': 'notebookAdd', 'notebook-remove': 'notebookRemove',
+  'notebook-prompt': 'notebookPrompt', 'notebook-reveal': 'notebookReveal',
+  'drill-prompt': 'drillPrompt', 'drill-reveal': 'drillReveal' };
 
 function validHand(h) {
   const date = s => typeof s === 'string' && s.length === 24 && Number.isFinite(Date.parse(s));
@@ -34,14 +35,16 @@ export async function handleHistory(route, input, store, json) {
       route === 'stats' && !validStats(input) || route === 'save' && !validHand(input) || route === 'get' && !isHistoryId(input?.handId) ||
       route === 'list' && !isHistoryPage(input?.page) ||
       route === 'notebook-list' && !(isHistoryPage(input?.page) && Object.keys(input).length === 1) ||
-      Object.hasOwn(notebook, route) && !isNotebookRef(input)) {
+      route === 'drill-list' && (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== 0) ||
+      Object.hasOwn(decisionRoutes, route) && !isNotebookRef(input)) {
     return json(400, { error: '历史牌局请求格式无效' });
   }
   if (!store) return json(503, { error: '未配置本地 MySQL' });
   try {
     if (route === 'notebook-list') return json(200, await store.notebookList(input.page));
-    if (Object.hasOwn(notebook, route)) {
-      const result = await store[notebook[route]](input);
+    if (route === 'drill-list') return json(200, await store.drillList());
+    if (Object.hasOwn(decisionRoutes, route)) {
+      const result = await store[decisionRoutes[route]](input);
       return result ? json(200, result) : json(404, { error: '没有这条玩家决策记录' });
     }
     if (route === 'save') {
