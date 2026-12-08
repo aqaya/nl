@@ -1730,6 +1730,10 @@
 #abHistoryList button[aria-current=true], #abReplayStreets button[aria-current=step] { border-color:#70dec0; background:#23473e; }
 #abHistoryList small, #abHistoryReplay header small { color:#9eb9b6; }
 #abHistoryList small { display:block; font-variant-numeric:tabular-nums; }
+#abReplayCallPanel { margin:10px 0; padding:12px; border:1px solid #467169; border-radius:8px; background:#13201f; }
+#abReplayCallPanel p { white-space:pre-line; }
+#abReplayCallRange { box-sizing:border-box; min-width:0; max-width:100%; padding:6px 8px; font:inherit; }
+#abReplayCallPanel small { color:#bad0cb; }
 #abHistoryReplay header small { font-size:10px; letter-spacing:.14em; }
 #abSavedHistory .battle-btn { padding:5px 9px; min-height:32px; }
 #abReplayStep { margin:8px 0; color:#cde1d9; }
@@ -3138,7 +3142,7 @@
         </div>
         <ol id="abHistoryList"></ol>
       </section>
-      <p id="abReplayPlaceholder">从列表选择一手牌，查看牌桌和逐街行动。</p>
+      <p id="abReplayPlaceholder">从列表选择一手牌，查看牌桌和逐街行动。若进入河牌时只剩两人，可在自己面对下注的那一步分析跟注 EV。</p>
       <section id="abHistoryReplay" aria-label="只读牌局复盘" hidden>
         <header><small>HAND HISTORY · 只读复盘</small><h3 id="abReplayId"></h3></header>
         <div class="ab-replay-controls">
@@ -3158,6 +3162,21 @@
         <div id="abReplayStreets" aria-label="逐街行动"></div>
         <button type="button" class="battle-btn ghost" id="abNotebookSave" hidden>收藏此决策到错题本</button>
         <span id="abNotebookSaveStatus" role="status"></span>
+        <button type="button" class="battle-btn ghost" id="abReplayCallOpen" aria-expanded="false" aria-controls="abReplayCallPanel" hidden>分析这次跟注</button>
+        <section id="abReplayCallPanel" aria-labelledby="abReplayCallTitle" hidden>
+          <h3 id="abReplayCallTitle">河牌跟注验算</h3>
+          <p id="abReplayCallCards"></p><p id="abReplayCallPrice"></p>
+          <form id="abReplayCallForm">
+            <label for="abReplayCallRange">假设对手的下注范围（如 AKs:50 表示同花 AK 以 50% 频率下注）</label>
+            <div class="ab-replay-controls">
+              <input id="abReplayCallRange" type="text" autocomplete="off" placeholder="例如：QQ+, AKs:50">
+              <button type="button" id="abReplayCallRandom" class="battle-btn ghost">随机范围</button>
+              <button type="submit" id="abReplayCallRun" class="battle-btn">计算跟注 EV</button>
+            </div>
+          </form>
+          <p id="abReplayCallResult" role="status"></p>
+          <small>仅比较跟注和弃牌（0 BB）；权益包含平分底池，不使用对手的真实底牌。</small>
+        </section>
         <p id="abReplayAction"></p><div id="abReplayFeedback"></div><p id="abReplaySummary"></p>
       </section>
       </div>
@@ -9594,6 +9613,94 @@ function _rangeToWeightedCombos(rangeStr, blockedCards) {
   return result;
 }
 
+function abRiverCardsValid(heroCards, board) {
+  if (!Array.isArray(heroCards) || heroCards.length !== 2 || !Array.isArray(board) || board.length !== 5) return false;
+  const cards = [...heroCards, ...board];
+  return cards.every(c => typeof c === 'string' && /^[2-9TJQKA][shdc]$/.test(c)) && new Set(cards).size === 7;
+}
+
+// 快照是行动后的状态；还原价格时必须停在玩家行动之前。
+function abRiverCallSpot(hand, step) {
+  if (!Number.isInteger(step) || step < 2 || !Array.isArray(hand?.actions) || !Array.isArray(hand.seats)) return null;
+  const { actions, seats, heroPos, initial } = hand;
+  const target = actions[step - 1];
+  if (target?.street !== 'river' || target.pos !== heroPos || target.seq !== step) return null;
+  const validBB = n => Number.isFinite(n) && n >= 0 && abBB(n) === n && Number.isSafeInteger(Math.round(n * 10));
+  if (!seats.every(s => s && AB_POSITIONS_6MAX.includes(s.pos) && validBB(s.startStack))) return null;
+  const live = new Set(seats.map(s => s.pos));
+  if (live.size !== seats.length || !live.has(heroPos)) return null;
+  const heroCards = seats.find(s => s.pos === heroPos).holeCards;
+  const before = actions[step - 2], board = before?.board;
+  if (before?.street !== 'river' || !abRiverCardsValid(heroCards, board)) return null;
+
+  // Verify chip conservation and continuity up to (but excluding) the target.
+  const validSnapshot = (snap, boardSize) => snap && validBB(snap.pot) && snap.stacks &&
+    Object.keys(snap.stacks).length === seats.length && seats.every(({ pos, startStack }) =>
+      validBB(snap.stacks[pos]) && snap.stacks[pos] <= startStack) &&
+    snap.pot === abBB(seats.reduce((sum, s) => sum + (s.startStack - snap.stacks[s.pos]), 0)) &&
+    Array.isArray(snap.board) && snap.board.length === boardSize && [...snap.board].every((c, i) => c === board[i]);
+  if (!validSnapshot(initial, 0)) return null;
+  const streets = ['preflop', 'flop', 'turn', 'river'];
+  let previous = initial, streetIndex = 0, entry, villain;
+  for (let i = 0; i < step - 1; i++) {
+    const a = actions[i], street = streets.indexOf(a?.street);
+    if (!a || a.seq !== i + 1 || street < streetIndex || street > streetIndex + 1 || (!i && street !== 0) ||
+        !live.has(a.pos) || previous.stacks[a.pos] <= 0 || !validSnapshot(a, [0, 3, 4, 5][street]) ||
+        seats.some(s => s.pos !== a.pos && a.stacks[s.pos] !== previous.stacks[s.pos])) return null;
+    const paidNow = previous.stacks[a.pos] - a.stacks[a.pos];
+    if (paidNow < 0 || ((a.action === 'fold' || a.action === 'check') !== (paidNow === 0))) return null;
+    if (street === 3 && !entry) {
+      if (live.size !== 2 || !live.has(heroPos)) return null;
+      villain = [...live].find(p => p !== heroPos);
+      entry = previous;
+      const paid = s => abBB(s.startStack - entry.stacks[s.pos]);
+      const matched = paid(seats.find(s => s.pos === heroPos));
+      if (paid(seats.find(s => s.pos === villain)) !== matched || seats.some(s => paid(s) > matched)) return null;
+    }
+    if (a.action === 'fold') live.delete(a.pos);
+    else if (!['check', 'call', 'bet', 'raise', 'allin'].includes(a.action)) return null;
+    previous = a;
+    streetIndex = street;
+  }
+  if (!entry || live.size !== 2) return null;
+  const heroPut = entry.stacks[heroPos] - before.stacks[heroPos];
+  const villainPut = entry.stacks[villain] - before.stacks[villain];
+  const owed = abBB(villainPut - heroPut), cost = Math.min(owed, before.stacks[heroPos]);
+  if (cost <= 0) return null;
+  const pot = before.pot, finalPot = abBB(pot - (owed - cost) + cost);
+  return { heroCards: [...heroCards], board: [...board], pot, cost, finalPot, threshold: cost / finalPot };
+}
+
+function abRiverCallEquity(spot, range) {
+  if (!abRiverCardsValid(spot?.heroCards, spot?.board) || !Number.isFinite(spot.cost) || spot.cost <= 0 ||
+      !Number.isFinite(spot.finalPot) || spot.finalPot <= spot.cost || typeof range !== 'string') return null;
+  // Normalize ten ranks without rewriting the 10 in a weight such as ':100'.
+  const text = range.trim().replace(/:[^,\s]*|10/g, part => part === '10' ? 'T' : part);
+  if (!text) return null;
+  // 通用范围解析会跳过无效项；这里不能静默缩小玩家假设的范围。
+  if (!/^[2-9TJQKA][shdc][\s,]*[2-9TJQKA][shdc]$/i.test(text)) {
+    for (const token of text.split(/[\s,]+/).filter(Boolean)) {
+      const m = /^([2-9TJQKAso]+)(?:\+|-([2-9TJQKAso]+))?(?::(\d+(?:\.\d*)?|\.\d+))?$/i.exec(token);
+      if (!m || (m[3] !== undefined && Number(m[3]) > 100)) return null;
+      const first = expandRange(m[1]), last = m[2] && expandRange(m[2]);
+      if (!first.length || (m[2] && (!last.length || first[0].length !== last[0].length ||
+          (first[0].length === 3 && (first[0][0] !== last[0][0] || first[0][2] !== last[0][2]))))) return null;
+    }
+  }
+  const heroScore = abBestHandFrom7(spot.heroCards, spot.board).score;
+  let share = 0, total = 0, combos = 0;
+  for (const { cards, weight } of _rangeToWeightedCombos(text, [...spot.heroCards, ...spot.board])) {
+    if (!(weight > 0)) continue;
+    const score = abBestHandFrom7(cards, spot.board).score;
+    share += weight * (heroScore > score ? 1 : heroScore === score ? 0.5 : 0);
+    total += weight;
+    combos++;
+  }
+  if (!total) return null;
+  const equity = share / total;
+  return { equity, ev: equity * spot.finalPot - spot.cost, combos };
+}
+
 /**
  * Fisher-Yates 洗牌
  */
@@ -11212,6 +11319,42 @@ const openOpportunityReplay = (() => {
       if (details.childElementCount > 1) box.append(details);
     }
   }
+  const callOpen = el('abReplayCallOpen'), callPanel = el('abReplayCallPanel');
+  const callRange = el('abReplayCallRange'), callResult = el('abReplayCallResult');
+  const pct = fraction => `${Number((fraction * 100).toFixed(2))}%`;
+  let callSpot = null;
+  function resetCallAnalysis(spot) {
+    callSpot = spot; callOpen.hidden = !spot; callPanel.hidden = true;
+    callOpen.setAttribute('aria-expanded', 'false');
+    callRange.value = callResult.textContent = '';
+  }
+  callOpen.onclick = () => {
+    if (!callSpot) return;
+    stopPlaying(); callPanel.hidden = !callPanel.hidden;
+    callOpen.setAttribute('aria-expanded', String(!callPanel.hidden));
+    if (callPanel.hidden) return;
+    const { heroCards, board, pot, cost, finalPot, threshold } = callSpot;
+    el('abReplayCallCards').textContent = `你的手牌：${heroCards.map(abCardLabel).join(' ')}　公共牌：${board.map(abCardLabel).join(' ')}`;
+    const excess = Number((pot + cost - finalPot).toFixed(3));
+    el('abReplayCallPrice').textContent = `行动前底池：${bb(pot)}　需跟注：${bb(cost)}\n跟注后可争夺底池：${bb(finalPot)}　盈亏平衡胜率：${pct(threshold)}` +
+      (excess > 0 ? `\n已扣除对手无人跟注的 ${bb(excess)}。` : '');
+    callRange.focus();
+  };
+  callRange.oninput = () => { callResult.textContent = ''; };
+  el('abReplayCallRandom').onclick = () => {
+    if (!callSpot) return;
+    const cards = _randomCards(4, [...callSpot.heroCards, ...callSpot.board]);
+    callRange.value = [...new Set([abHoleCardsToKey(cards.slice(0, 2)), abHoleCardsToKey(cards.slice(2))])].join(', ');
+    callRange.dispatchEvent(new Event('input')); callRange.focus();
+  };
+  el('abReplayCallForm').onsubmit = event => {
+    event.preventDefault();
+    if (!callSpot || callPanel.hidden) return;
+    const result = abRiverCallEquity(callSpot, callRange.value.trim());
+    if (!result) { callResult.textContent = '没有可计算的组合，请检查范围格式、权重以及是否与已知牌冲突。'; return; }
+    const { combos, equity, ev } = result;
+    callResult.textContent = `假设范围：${combos} 个可用组合　权益：${pct(equity)}\n跟注 EV：${ev > 0 ? '+' : ''}${bb(Number(ev.toFixed(3)))}`;
+  };
   function drawStreets(played) {
     const focused = timeline.contains(document.activeElement);
     timeline.replaceChildren();
@@ -11245,6 +11388,7 @@ const openOpportunityReplay = (() => {
     if (final) stopPlaying();
     play.disabled = final;
     const action = step && !final ? hand.actions[step - 1] : null;
+    resetCallAnalysis(action?.pos === hand.heroPos && action.street === 'river' ? abRiverCallSpot(hand, step) : null);
     notebook.bindSave(action && action.pos === hand.heroPos && Number.isInteger(action.seq) ? { handId:hand.handId, seq:action.seq } : null, stopPlaying);
     const snapshot = action || (final && hand.actions.at(-1)) || hand.initial || {};
     el('abReplayPrev').disabled = !step; el('abReplayNext').disabled = final;
@@ -11307,7 +11451,7 @@ const openOpportunityReplay = (() => {
     } catch { if (version === generation) status.textContent = '该手牌局暂不可用，可稍后重试。'; }
   }
   function closeReplay() {
-    notebook.bindSave(null);
+    resetCallAnalysis(null); notebook.bindSave(null);
     ++generation; stopPlaying(); selected = null; hand = null; feedback = []; step = 0;
     replay.hidden = true; placeholder.hidden = false; markSelected();
   }

@@ -410,8 +410,128 @@ async function exerciseScenarioDrill() {
   quiet('notebook regression');
 }
 
+// A saved six-handed game, not a live table state. Every action carries the public
+// snapshot AFTER it (calls pay a delta; bets/raises record the street total).
+function riverHand({ river = [['sb','bet',10], ['bb','call',10]], heroStack = 100, multiway = false } = {}) {
+  const heroPos = 'bb', board = ['As','9h','7d','4c','2s'];
+  const seats = [['utg','3d','6h'], ['hj','4h','5h'], ['co','8d','Td'], ['btn','Jc','Th'], ['sb','Qh','Qd'], ['bb','Ad','Kc']]
+    .map(([pos, ...holeCards]) => ({ pos, holeCards, startStack:pos === heroPos ? heroStack : 100 }));
+  const stacks = Object.fromEntries(seats.map(s => [s.pos, s.startStack]));
+  const blinds = { sb:0.5, bb:1 }; stacks.sb -= blinds.sb; stacks.bb -= blinds.bb;
+  const initial = { pot:1.5, stacks:{...stacks}, board:[] }, actions = [];
+  let pot = initial.pot;
+  function street(name, count, moves, posted = {}) {
+    const inFront = {...posted};
+    for (const [pos, action, amount = 0] of moves) {
+      const paid = action === 'call' ? amount : ['bet','raise','allin'].includes(action) ? amount - (inFront[pos] || 0) : 0;
+      stacks[pos] -= paid; pot += paid; inFront[pos] = (inFront[pos] || 0) + paid;
+      actions.push({ seq:actions.length + 1, street:name, pos, action, amount, pot, stacks:{...stacks}, board:board.slice(0, count),
+        source:pos === heroPos ? '玩家' : '本地' });
+    }
+  }
+  street('preflop', 0, [['utg','fold'], ['hj','fold'], ['co','fold'], multiway ? ['btn','call',1] : ['btn','fold'],
+    ['sb','raise',10], ['bb','call',9], ...(multiway ? [['btn','call',9]] : [])], blinds);
+  const checks = (multiway ? ['sb','bb','btn'] : ['sb','bb']).map(pos => [pos,'check']);
+  street('flop', 3, checks); street('turn', 4, checks); street('river', 5, river);
+  const heroFold = river.some(([p,a]) => p === heroPos && a === 'fold');
+  const winner = heroFold ? 'sb' : heroPos; // BB's pair of aces beats SB's queens at showdown.
+  const putIn = pos => seats.find(s => s.pos === pos).startStack - stacks[pos];
+  const refund = Math.max(0, putIn('sb') - putIn('bb'));
+  const payouts = { [winner]:pot - refund }; payouts.sb = (payouts.sb || 0) + refund;
+  return { handId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', startedAt:'2026-12-01T12:00:00Z', endedAt:'2026-12-01T12:01:00Z',
+    heroPos, seats, initial, blinds, actions, board, pot, payouts, winners:[winner], net:(payouts.bb || 0) - putIn('bb') };
+}
+
+async function exerciseRiverPrices(hands) {
+  const check = (ok, message) => { if (!ok) throw Error(message); };
+  function price(hand, step, pot, cost, finalPot) {
+    const spot = abRiverCallSpot(hand, step), label = `step ${step} facing ${pot}: ${JSON.stringify(spot)}`;
+    check(spot && spot.pot === pot && spot.cost === cost && spot.finalPot === finalPot &&
+      Math.abs(spot.threshold - cost / finalPot) < 1e-10, label);
+    check(JSON.stringify(Object.keys(spot).sort()) === JSON.stringify(['board','cost','finalPot','heroCards','pot','threshold']),
+      'unexpected data in the pre-decision spot: ' + label);
+    check(JSON.stringify(spot.heroCards) === JSON.stringify(['Ad','Kc']) &&
+      JSON.stringify(spot.board) === JSON.stringify(hand.board), 'wrong known cards: ' + label);
+  }
+  const { call, fold, raise, changedCards, reraise, short, multi, checked } = hands;
+  const decision = call.actions.length;
+  // These snapshots have different resulting pots/stacks and different cards at showdown.
+  for (const hand of [call, fold, raise, changedCards]) price(hand, decision, 30, 10, 40);
+  // SB bet 5, BB raised to 15, SB reraised to 35: BB already has 15 in.
+  price(reraise, reraise.actions.length, 70, 20, 90);
+  // SB bet 50 into 20; BB has only 7 left. The unmatched 43 cannot be won.
+  price(short, short.actions.length, 70, 7, 34);
+  for (const [hand, step] of [[call,0], [call,6], [call,decision - 1], [call,decision + 1],
+    [multi,multi.actions.length - 1], [checked,checked.actions.length]]) {
+    check(abRiverCallSpot(hand, step) === null, `ineligible ${hand.actions[step - 1]?.street} step ${step} offered a call`);
+  }
+}
+
+async function exerciseRiverEquity(hand) {
+  const spot = abRiverCallSpot(hand, hand.actions.length);
+  function result(range, combos, equity) {
+    const r = abRiverCallEquity(spot, range);
+    if (!r || r.combos !== combos || Math.abs(r.equity - equity) > 1e-10 || !Number.isFinite(r.equity) ||
+      !Number.isFinite(r.ev) || Math.abs(r.ev - (40 * equity - 10)) > 1e-10) throw Error(`${range}: ${JSON.stringify(r)}`);
+  }
+  result('QQ', 6, 1); // Includes the actual SB cards: only hero and board are blockers.
+  result('AA', 1, 0); // One ace on the board, one in hero's hand.
+  result('AKs, AKo', 6, 0.5); // Two remaining aces x three remaining kings; all chop.
+  result('AA, QQ:50, AKs:25, AKo:25', 13, (3 + 0.75) / (1 + 3 + 1.5));
+  for (const range of ['', 'not-a-range', 'QQ:0', 'AdQh', 'AsQh']) {
+    if (abRiverCallEquity(spot, range) !== null) throw Error(`no legal combos expected for ${range}`);
+  }
+}
+
+async function exerciseRiverReplay(hand) {
+  const el = id => document.getElementById(id), call = name => el('abReplayCall' + name);
+  const check = (ok, message) => { if (!ok) throw Error(message); };
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+  const click = async button => {
+    check(button?.checkVisibility() && !button.disabled, `expected available ${button?.id || 'button'}`);
+    button.click(); await tick();
+  };
+  let consumed = 0;
+  async function reply(path, body, payload) {
+    const req = window.mockRequests[consumed++];
+    check(req?.path === '/api/history/' + path && req.init.method === 'POST' && req.init.body === JSON.stringify(body), `expected ${path}`);
+    req.resolve({ ok:true, status:200, json:async () => payload }); await tick();
+  }
+  await click(el('arenaTab')); await click(el('abSavedHistory').querySelector('summary'));
+  const { handId, startedAt, heroPos, net, winners, pot } = hand;
+  await reply('list', {page:1}, {hands:[{ handId, startedAt, heroPos, net, winners, pot, heroCards:['Ad','Kc'] }]});
+  await click(el('abHistoryList').querySelector('button')); await reply('get', {handId}, {hand, feedback:[]});
+  const eligible = hand.actions.length;
+  for (let step = 0; step < eligible; step++) {
+    check(Number(el('abReplaySeek').value) === step && !call('Open').checkVisibility() && !call('Panel').checkVisibility(),
+      `analysis should not be available at step ${step}`);
+    await click(el('abReplayNext'));
+  }
+  check(Number(el('abReplaySeek').value) === eligible && !call('Panel').checkVisibility(), 'arrived at hero decision');
+  await click(call('Open'));
+  const price = call('Price').innerText;
+  check(call('Panel').checkVisibility() && call('Price').checkVisibility() &&
+    [/\b30(?:\.0+)?\s*BB/i, /\b10(?:\.0+)?\s*BB/i, /\b40(?:\.0+)?\s*BB/i, /\b25(?:\.0+)?\s*%/].every(re => re.test(price)), `wrong price: ${price}`);
+  const input = call('Range'), result = call('Result');
+  const edit = text => { input.value = text; input.dispatchEvent(new Event('input', {bubbles:true})); };
+  edit('QQ'); await click(call('Run'));
+  check(result.checkVisibility() && /100(?:\.0+)?\s*%/.test(result.innerText) && /\b30(?:\.0+)?\s*BB/i.test(result.innerText), `winning range: ${result.innerText}`);
+  edit('AA:37.5'); check(!result.textContent.trim(), 'editing must clear the old EV'); await click(call('Run'));
+  check(/-10(?:\.0+)?\s*BB/i.test(result.innerText), `losing range: ${result.innerText}`);
+  await click(call('Random'));
+  check(input.value.trim() && input.value !== 'AA:37.5' && !result.textContent.trim(), 'random range must replace input and invalidate EV');
+  await click(call('Run')); check(/EV/i.test(result.innerText), `random range is not usable: ${result.innerText}`);
+  await click(el('abReplayPrev'));
+  check(!call('Panel').checkVisibility() && !call('Open').checkVisibility(), 'stepping back to opponent bet must close analysis');
+  await click(el('abReplayNext')); await click(call('Open'));
+  check(!result.textContent.trim(), 'revisited decision should not reuse a result');
+  await click(el('abReplayNext'));
+  check(!call('Panel').checkVisibility() && !call('Open').checkVisibility(), 'settlement must close analysis');
+  check(consumed === window.mockRequests.length, 'analyzing a saved decision should not make requests');
+}
+
 const options = { skip: !process.env.CHROME_BIN && '设置 CHROME_BIN 为本机 Chrome 可执行文件路径', timeout:30000 };
-async function runExercise(t, scenario, browserArgs = []) {
+async function runExercise(t, scenario, browserArgs = [], fixture = null) {
   const html = await readFile(new URL('./poker-range-analyzer.html', import.meta.url), 'utf8');
   // Install before production scripts so an eager initialization request cannot escape the assertion.
   const page = html.replace('<head>', `<head><meta name="battle-chatgpt-status" content="offline"><script>
@@ -423,7 +543,7 @@ async function runExercise(t, scenario, browserArgs = []) {
     if (req.url === '/') { res.setHeader('Content-Type', 'text/html; charset=utf-8'); return res.end(page); }
     if (req.url === '/test.js') {
       res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
-      return res.end(`(${scenario})().then(() => 'passed', e => e.stack).then(message => {
+      return res.end(`(${scenario})(${JSON.stringify(fixture)}).then(() => 'passed', e => e.stack).then(message => {
         const report = document.createElement('output'); report.id = 'test-result'; report.textContent = message;
         document.body.replaceChildren(report);
       });`);
@@ -439,6 +559,23 @@ async function runExercise(t, scenario, browserArgs = []) {
     ...browserArgs, `--user-data-dir=${profile}`, '--virtual-time-budget=5000', '--dump-dom', `http://127.0.0.1:${server.address().port}/`], { timeout:22000, maxBuffer:4 << 20 });
   assert.equal(stdout.match(/<output id="test-result">([\s\S]*?)<\/output>/)?.[1], 'passed');
 }
+
+test('河牌跟注：从行动前快照定价，处理再加注、短码与非单挑决策', options, t => {
+  const changedCards = riverHand(); changedCards.seats.find(s => s.pos === 'sb').holeCards = ['Ac','Ah'];
+  Object.assign(changedCards, { payouts:{sb:40}, winners:['sb'], net:-20 });
+  return runExercise(t, exerciseRiverPrices, [], {
+    call:riverHand(), fold:riverHand({river:[['sb','bet',10], ['bb','fold']]}), changedCards,
+    raise:riverHand({river:[['sb','bet',10], ['bb','raise',30], ['sb','fold']]}),
+    reraise:riverHand({river:[['sb','bet',5], ['bb','raise',15], ['sb','raise',35], ['bb','call',20]]}),
+    short:riverHand({heroStack:17, river:[['sb','bet',50], ['bb','call',7]]}),
+    multi:riverHand({multiway:true, river:[['sb','bet',10], ['bb','fold'], ['btn','fold']]}),
+    checked:riverHand({river:[['sb','check'], ['bb','check']]})
+  });
+});
+test('河牌跟注：按未阻挡组合的权重计算胜、平、负及 EV', options, t =>
+  runExercise(t, exerciseRiverEquity, [], riverHand()));
+test('河牌跟注：从已保存牌局逐步打开验算，输入、随机范围和换步清除旧结果', options, t =>
+  runExercise(t, exerciseRiverReplay, [], riverHand()));
 
 test('场景训练：题目重试、连续盲答后统一对照、退出确认及错题本隔离', options, t => runExercise(t, exerciseScenarioDrill));
 test('决策错题本：收藏、独立盲练、作答后对照、忽略过期响应和确认移除', options, t => runExercise(t, exerciseNotebook));
