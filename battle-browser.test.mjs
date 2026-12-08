@@ -321,6 +321,9 @@ test('完整六人桌：逐轮发牌、真实下注线、跨街行动摘要及�
     ['turn','utg','check',0], ['turn','btn','check',0], ['river','utg','check',0], ['river','btn','check',0],
   ]);
   assert.deepEqual(decisions.map(p => p.match(/位置: (\w+)/)?.[1]), ['UTG','HJ','CO','SB','BB','UTG','HJ','UTG','HJ','UTG','UTG']);
+  const liveSeats = prompt => prompt.match(/未弃牌座位及剩余筹码：([^\n]+)/)[1].split('，').map(s => s.split(' ')[0]);
+  assert.deepEqual(liveSeats(decisions[0]).sort(), ['BB','BTN','CO','HJ','SB','UTG']);
+  assert.deepEqual(liveSeats(decisions[5]).sort(), ['BTN','HJ','UTG']);
   for (const p of decisions) for (const c of holes.btn) assert.doesNotMatch(p, cardPattern(c));
   for (const c of holes.utg) assert.match(decisions[5], cardPattern(c));
   assert.equal(await evaluate(`abStage.querySelectorAll('.battle-seat:not(.hero) .hand-card').length`), 10);

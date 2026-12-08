@@ -75,7 +75,10 @@ test('随机实战只接受对手决策和玩家点评，不请求预设场景',
   ]);
   assert.deepEqual(logs.filter(r => r.event === 'model_call').map(r => [r.instructions,r.prompt]), calls.map(c => [c.instructions,c.input[0].content]));
   assert.doesNotMatch(JSON.stringify(logs.filter(r => r.event !== 'model_call')), /测试牌局|instructions|prompt/);
-  assert.ok(calls.every(c => c.instructions.includes('rationale')));
+  for (const call of calls) {
+    assert.match(call.instructions, /rationale.*主要对手的位置.*双方合理范围/);
+    assert.match(call.instructions, /不指定对手底牌/);
+  }
   assert.deepEqual(logs.filter(r => r.event === 'model_output').map(r => r.output), replies);
   assert.doesNotMatch(JSON.stringify(logs.filter(r => r.event !== 'model_output')), /跟注合理/);
   assert.doesNotMatch(JSON.stringify(logs), /example\.invalid/);

@@ -8688,6 +8688,7 @@ async function abAskAI(seat) {
 
   const handTxt = seat.holeCards.map(abCardLabel).join(' ');
   const boardTxt = autoBattle.board.length ? autoBattle.board.map(abCardLabel).join(' ') : '(翻牌前无公共牌)';
+  const liveStacks = autoBattle.seats.filter(s => !s.folded).map(s => `${abPosDisplayName(s.pos)} ${s.stack}BB${s.allIn ? '（已全下）' : ''}`).join('，');
   const historyTxt = autoBattle.actionHistory.length ? autoBattle.actionHistory.map(a => {
     return `[${a.street || 'preflop'}] ${a.pos.toUpperCase()} ${abActionText(a)}`;
   }).join('；') : '(无人行动)';
@@ -8699,10 +8700,10 @@ async function abAskAI(seat) {
 
   const basePrompt = `你正在进行无限注德州扑克训练。你扮演 ${abPosDisplayName(seat.pos)} 位置。按实际行动史判断主动方，不要假定对手的底牌。
 
-【关键】你必须只输出一个 JSON 对象，不要任何其他文字、解释、Markdown 或代码块标记。
+【关键】只输出一个 JSON 对象，不要在对象之外写文字或 Markdown。
 
-格式（必须严格遵守）：
-{"action":"<fold|call|check|raise|bet|allin>","amount":<数字>}
+格式：
+{"action":"<fold|call|check|raise|bet|allin>","amount":<数字>,"rationale":"结合位置和范围的策略摘要"}
 
 其中 amount 字段：
 - fold / check：不填 amount 或填 0
@@ -8716,6 +8717,7 @@ async function abAskAI(seat) {
 公共牌: ${boardTxt}
 底池: ${autoBattle.pot.toFixed(1)}BB | 需跟注: ${callAmt > 0 ? callAmt.toFixed(1)+'BB' : '0（可看牌）'}
 最高注: ${autoBattle.highBet.toFixed(1)}BB | 你的筹码: ${seat.stack.toFixed(1)}BB
+未弃牌座位及剩余筹码：${liveStacks}
 ${postflopCtx}
 
 【行动史】
@@ -8726,8 +8728,9 @@ ${validActions}
 
 直接输出 JSON：`;
 
-  const fallbackPrompt = `可选动作: ${validActions}。下注/加注填本街目标总额，最小 ${minRaise.toFixed(1)} BB（短码全下除外）。回复格式: {"action":"动作","amount":数字}
+  const fallbackPrompt = `可选动作: ${validActions}。下注/加注填本街目标总额，最小 ${minRaise.toFixed(1)} BB（短码全下除外）。回复格式: {"action":"动作","amount":数字,"rationale":"结合位置和范围的策略摘要"}
 你扮演 ${abPosDisplayName(seat.pos)}，底牌 ${handTxt}，公共牌 ${boardTxt}，底池 ${autoBattle.pot.toFixed(1)}BB，需跟注 ${callAmt.toFixed(1)}BB，筹码 ${seat.stack.toFixed(1)}BB。
+未弃牌座位及剩余筹码：${liveStacks}
 ${postflopCtx}
 行动史: ${historyTxt || '(无)'}
 请只输出一个 JSON 对象:`;
