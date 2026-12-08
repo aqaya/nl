@@ -44,16 +44,20 @@ function checkTraces(logs) {
 
 test('随机实战只接受对手决策和玩家点评，不请求预设场景', async t => {
   const calls = [];
+  const replies = [
+    { action: 'check', amount: 0, rationale: '无需跟注，过牌可以免费看牌。' },
+    { comment: '跟注合理。', rationale: '对手下注较小。' },
+  ].map(reply => JSON.stringify(reply));
   const { origin, post, logs } = await start(t, {
     getSession: async () => ({ status: 'connected', sharing: true, identity: { email: 'private@example.invalid' } }),
     listModels: async () => [{ slug: 'default-model' }, { slug: 'gpt-6.2-astra' }],
-    streamResponse: async opts => { calls.push(opts); return { text: calls.length === 2 ? '跟注合理。' : '{"action":"check"}' }; },
+    streamResponse: async opts => { calls.push(opts); return { text: replies[calls.length - 1] }; },
   });
   const html = await (await fetch(origin)).text();
   assert.match(html, /<meta name="battle-chatgpt-model" content="gpt-6.2-astra">/);
   assert.ok(!html.includes('private@example.invalid'));
   assert.equal((await post('preset')).status, 400);
-  assert.deepEqual(await (await post('decision')).json(), { text: '{"action":"check"}' });
+  assert.deepEqual(await (await post('decision')).json(), { text: '{"action":"check","amount":0}' });
   assert.equal((await post('decision', 'https://example.invalid')).status, 403);
   assert.equal((await post('other')).status, 400);
   assert.deepEqual(await (await post('coach')).json(), { text: '跟注合理。' });
@@ -71,12 +75,29 @@ test('随机实战只接受对手决策和玩家点评，不请求预设场景',
   ]);
   assert.deepEqual(logs.filter(r => r.event === 'model_call').map(r => [r.instructions,r.prompt]), calls.map(c => [c.instructions,c.input[0].content]));
   assert.doesNotMatch(JSON.stringify(logs.filter(r => r.event !== 'model_call')), /测试牌局|instructions|prompt/);
-  assert.deepEqual(logs.filter(r => r.event === 'model_output').map(r => r.output), ['{"action":"check"}', '跟注合理。']);
+  assert.ok(calls.every(c => c.instructions.includes('rationale')));
+  assert.deepEqual(logs.filter(r => r.event === 'model_output').map(r => r.output), replies);
   assert.doesNotMatch(JSON.stringify(logs.filter(r => r.event !== 'model_output')), /跟注合理/);
   assert.doesNotMatch(JSON.stringify(logs), /example\.invalid/);
   assert.equal(calls[0].model, 'gpt-6.2-astra');
   assert.deepEqual(calls[0].input, [{ role: 'user', content: '测试牌局 JSON' }]);
   assert.match(calls[0].instructions, /决策/);
+});
+
+test('模型回复格式错误时不把原文或依据回传给牌桌', async t => {
+  let text;
+  const { post, logs } = await start(t, {
+    getSession: async () => ({ status: 'connected', sharing: true }),
+    listModels: async () => [{ slug: 'test-model' }],
+    streamResponse: async () => ({ text }),
+  });
+  for (const [kind, raw] of [['coach', '仅供后台的依据'], ['coach', '{"rationale":"仅供后台"}'], ['decision', '{"action":"bet","amount":{"rationale":"仅供后台"}}']]) {
+    text = raw;
+    const response = await post(kind);
+    assert.equal(response.status, 502);
+    assert.deepEqual(await response.json(), { error: 'ChatGPT 回复格式无效' });
+    assert.equal(logs.filter(r => r.event === 'model_output').at(-1).output, raw);
+  }
 });
 
 test('未授权不推理；同源主动登录后使用套餐实际可选模型，限额错误不泄露详情', async t => {

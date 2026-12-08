@@ -8,9 +8,20 @@ import { createRequire } from 'node:module';
 
 const page = new URL('./poker-range-analyzer.html', import.meta.url);
 const instructions = {
-  decision: '你是无限注德州扑克训练对手。仅根据所给公开行动史、自己的底牌和可选动作决策，只输出包含 action 和 amount 的 JSON 对象。',
-  coach: '你是无限注德州扑克教练。只依据玩家行动当时的公开局面、行动史和玩家自己的底牌，公平点评玩家实际提交的动作和尺度，不要替玩家重新决策。合理打法应予肯定；有更好的选择时简述取舍。不得使用对手底牌、后续公共牌、摊牌结果等事后信息。用简明中文纯文本回答，两三句话，不要 Markdown 或 JSON。',
+  decision: '你是无限注德州扑克训练对手。仅根据所给公开行动史、自己的底牌和可选动作决策，只输出一个 JSON 对象：action 是可选动作名，amount 是以 BB 为单位的数字（无需下注时可省略），rationale 用一句中文指出支持这一动作的关键牌局事实。' +
+    '牌局提示中的格式示例只描述动作字段，仍要在对象内附上 rationale。',
+  coach: '你是无限注德州扑克教练。只依据玩家行动当时的公开局面、行动史和玩家自己的底牌，公平点评玩家实际提交的动作和尺度，不要替玩家重新决策。合理打法应予肯定；有更好的选择时简述取舍。不得使用对手底牌、后续公共牌、摊牌结果等事后信息。只输出一个 JSON 对象：comment 是展示给玩家的两三句简明中文纯文本点评，rationale 另用一句中文指出支持该点评的关键牌局事实。',
 };
+
+function publicReply(kind, raw) {
+  let reply;
+  try { reply = JSON.parse(raw); } catch { return null; }
+  if (kind === 'coach') return typeof reply?.comment === 'string' && reply.comment.trim() ? reply.comment : null;
+  if (!['fold', 'call', 'check', 'raise', 'bet', 'allin'].includes(reply?.action)) return null;
+  const { action, amount } = reply;
+  if (amount !== undefined && !Number.isFinite(amount)) return null;
+  return JSON.stringify({ action, amount });
+}
 
 function problem(err) {
   if (err?.code === 'subscription_sharing_usage_limit_exceeded' || err?.status === 429) return [429, 'ChatGPT 套餐用量已达上限或暂时限流', 'rate_limit'];
@@ -117,7 +128,9 @@ export function battleServer({ client, logger = stdoutLogger } = {}) {
       const { text } = await client.streamResponse(options);
       if (typeof text === 'string') trace.modelOutput(text);
       if (typeof text !== 'string' || !text.trim()) return json(502, { error: 'ChatGPT 未返回决策文本' }, 'empty_response');
-      return json(200, { text });
+      const publicText = publicReply(input.kind, text);
+      if (!publicText) return json(502, { error: 'ChatGPT 回复格式无效' }, 'invalid_response');
+      return json(200, { text: publicText });
     } catch (err) {
       const [code, error, category] = problem(err);
       return json(code, { error }, category);

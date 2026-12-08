@@ -119,7 +119,8 @@ async function arena(t, mode) {
         const reply = Promise.withResolvers();
         coaches.push({ prompt, ...reply });
         server.emit('coach');
-        return reply.promise;
+        const { text } = await reply.promise;
+        return { text: JSON.stringify({ comment: text, rationale: '测试点评依据' }) };
       }
       assert.match(instructions, /训练对手/);
       decisions.push(prompt);
@@ -128,7 +129,7 @@ async function arena(t, mode) {
       assert.ok(step, 'unexpected model turn');
       step.started.resolve();
       if (step.gate) await step.gate.promise;
-      return { text: JSON.stringify({ action: step.action, amount: step.amount }) };
+      return { text: JSON.stringify({ action: step.action, amount: step.amount, rationale: '测试决策依据' }) };
     },
   } });
   const plan = (action, amount = 0, hold = false) => {
