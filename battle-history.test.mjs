@@ -30,6 +30,14 @@ test('disabled without explicit database; rejects unsafe addresses and malformed
   await assert.rejects(store.getHand('not an id'), /ID/);
   await assert.rejects(store.getOpportunities({ metric: 'unknown' }), /opportunity query/);
   await assert.rejects(store.saveHand({ ...snapshot(), actions: [{ systemPrompt: 'not for replay' }] }), /inference/);
+  for (const patch of [{}, { board: [] }, { reason: '提前弃牌，按当前牌力结算' },
+    { board: ['Ah'], reason: '提前弃牌，按当前牌力结算' }]) {
+    await assert.rejects(store.saveHand({ ...snapshot(), actions: [], ...patch }), /Invalid finished hand/);
+  }
+  for (const method of ['notebookAdd', 'notebookRemove', 'notebookPrompt', 'notebookReveal']) {
+    await assert.rejects(store[method]({ handId: randomUUID(), seq: 2049 }), /reference/);
+  }
+  await assert.rejects(store.notebookList(0), /page/);
   await store.close(); // An unused store does not need the optional driver.
   await assert.rejects(store.listHands(1), /closed/);
 });
@@ -205,4 +213,69 @@ test('socket-only disposable MySQL: replay, retries, pagination, orphan cleanup 
       assert.equal(page.nextCursor, null);
     }
     await assert.rejects(store.getOpportunities({ ...q, cursor: { endedAt, handId: 'invalid' } }), /opportunity query/);
+
+    await t.test('notebook uses settled hero decisions, pre-decision state and only accepted coaching', async () => {
+      const hand = snapshot(), handId = hand.handId, heroPos = hand.heroPos;
+      const ref = seq => ({ handId, seq });
+      const stacks = { utg: 100, hj: 100, co: 100, btn: 100, sb: 99.5, bb: 99 };
+      const flop = ['3c', '5d', '6s'], board = [...flop, 'Jh', 'Qd'];
+      const initial = { pot: 1.5, board: [], stacks: { ...stacks, privateNote: 'spoiler' } };
+      const afterCall = { ...stacks, bb: 97, sb: 97 };
+      const step = (seq, pos, street, action, amount, state) => ({ seq, pos, street, action, amount,
+        requestId: randomUUID(), privateNote: 'spoiler', ...state });
+      Object.assign(hand, { initial, board, blinds: { ...hand.blinds, result: 'spoiler' }, actions: [
+        step(1, heroPos, 'preflop', 'raise', 3, { pot: 3.5, board: [], stacks: { ...stacks, bb: 97 } }),
+        step(2, 'sb', 'preflop', 'call', 2.5, { pot: 6, board: [], stacks: { ...afterCall, settlement: 'spoiler' } }),
+        step(3, heroPos, 'flop', 'bet', 4, { pot: 10, board: flop, stacks: { ...afterCall, bb: 93 } }),
+        step(4, 'sb', 'flop', 'call', 4, { pot: 14, board: flop, stacks: { ...afterCall, bb: 93, sb: 93 } }),
+        step(5, heroPos, 'turn', 'check', 0, {}), // Legacy capture: use only the turn prefix of the final board.
+      ] });
+      const lateRef = { ...feedback, ...ref(3), requestId: hand.actions[2].requestId };
+      await store.saveFeedback({ ...lateRef, requestId: randomUUID(), comment: 'unused retry' });
+      assert.equal(await store.notebookAdd(ref(3)), null);
+      await store.saveHand(hand);
+      for (const seq of [2, 6]) for (const method of ['notebookAdd', 'notebookRemove', 'notebookPrompt', 'notebookReveal']) {
+        assert.equal(await store[method](ref(seq)), null, `${method} ${seq}`);
+      }
+      assert.equal(await store.notebookPrompt(ref(1)), null);
+      for (const seq of [1, 3, 5, 3]) assert.deepEqual(await store.notebookAdd(ref(seq)), { ok: true });
+      await store.close();
+      store = createHistoryStore(env);
+      assert.deepEqual(await store.notebookList(1), { rows: [5, 3, 1].map(seq => ({ ...ref(seq), endedAt: hand.endedAt,
+        heroPos, street: hand.actions[seq - 1].street })), hasMore: false });
+      const common = { heroPos, heroCards: ['7s', '2c'], blinds: { sb: 0.5, bb: 1 } };
+      assert.deepEqual(await store.notebookPrompt(ref(1)), { ...common, street: 'preflop', board: [], pot: 1.5, stacks, actions: [] });
+      assert.deepEqual(await store.notebookPrompt(ref(3)), { ...common, street: 'flop', board: flop, pot: 6, stacks: afterCall, actions: [
+        { street: 'preflop', pos: heroPos, action: 'raise', amount: 3 }, { street: 'preflop', pos: 'sb', action: 'call', amount: 2.5 },
+      ] });
+      assert.deepEqual((await store.notebookPrompt(ref(5))).board, board.slice(0, 4));
+      const actual = { action: 'bet', amount: 4, comment: '', rationale: '' };
+      assert.deepEqual(await store.notebookReveal(ref(3)), actual);
+      await store.saveFeedback(lateRef);
+      await store.saveFeedback({ ...lateRef, comment: 'duplicate' });
+      assert.deepEqual(await store.notebookReveal(ref(3)), { ...actual, comment: feedback.comment, rationale: feedback.rationale });
+      for (const mismatch of [{ kind: 'decision' }, { status: 'invalid_response' }, { seq: 1 }, { handId: randomUUID() }]) {
+        const copy = { ...hand, handId: randomUUID(), actions: hand.actions.map(a => ({ ...a, requestId: randomUUID() })) };
+        const key = { handId: copy.handId, seq: 3 };
+        await store.saveFeedback({ ...lateRef, ...key, requestId: copy.actions[2].requestId, ...mismatch });
+        await store.saveHand(copy);
+        await store.notebookAdd(key);
+        assert.deepEqual(await store.notebookReveal(key), actual);
+        await store.notebookRemove(key);
+      }
+      for (const seq of [1, 3, 3, 5]) assert.deepEqual(await store.notebookRemove(ref(seq)), { ok: true });
+      assert.equal(await store.notebookReveal(ref(3)), null);
+      assert.equal(await store.notebookPrompt(ref(3)), null);
+      // Listing crosses a page without changing the order on a duplicate add.
+      for (const id of [...other, h.handId, other.at(-1)]) await store.notebookAdd({ handId: id, seq: 1 });
+      const page1 = await store.notebookList(1), page2 = await store.notebookList(2);
+      assert.deepEqual(page1.rows.map(r => r.handId), other);
+      assert.equal(page1.hasMore, true);
+      assert.deepEqual(page2.rows.map(r => r.handId), [h.handId]);
+      assert.equal(page2.hasMore, false);
+      const early = { ...hand, handId: randomUUID(), actions: [], board: [], reason: '提前弃牌，按当前牌力结算' };
+      await store.saveHand(early);
+      assert.deepEqual((await store.getHand(early.handId)).hand, early);
+      assert.equal(await store.notebookAdd({ handId: early.handId, seq: 1 }), null);
+    });
   });

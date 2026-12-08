@@ -1,5 +1,5 @@
-import { isHistoryId, isOpportunityQuery } from './battle-history.mjs';
-export { isHistoryId };
+import { isHistoryId, isHistoryPage, isNotebookRef, isOpportunityQuery, isSequence, validActionCount } from './battle-history.mjs';
+export { isHistoryId, isSequence };
 
 const positions = ['utg', 'hj', 'co', 'btn', 'sb', 'bb'];
 const actions = ['fold', 'check', 'call', 'raise', 'bet', 'allin'];
@@ -7,7 +7,8 @@ const streets = ['preflop', 'flop', 'turn', 'river'];
 const chips = n => Number.isFinite(n) && n >= 0;
 const cards = (v, max) => Array.isArray(v) && v.length <= max && v.every(c => typeof c === 'string' && /^[2-9TJQKA][shdc]$/.test(c));
 const stacks = v => v && positions.every(pos => chips(v[pos]));
-export const isSequence = n => Number.isInteger(n) && n > 0 && n <= 2048;
+const notebook = { 'notebook-add': 'notebookAdd', 'notebook-remove': 'notebookRemove',
+  'notebook-prompt': 'notebookPrompt', 'notebook-reveal': 'notebookReveal' };
 
 function validHand(h) {
   const date = s => typeof s === 'string' && s.length === 24 && Number.isFinite(Date.parse(s));
@@ -16,7 +17,7 @@ function validHand(h) {
     chips(h.initial?.pot) && cards(h.initial.board, 0) && stacks(h.initial.stacks) && cards(h.board, 5) &&
     Array.isArray(h.seats) && h.seats.length === 6 && new Set(h.seats.map(s => s?.pos)).size === 6 &&
     h.seats.every(s => positions.includes(s?.pos) && chips(s.startStack) && cards(s.holeCards, 2) && s.holeCards.length === 2) &&
-    Array.isArray(h.actions) && isSequence(h.actions.length) && h.actions.every((a, i) => a?.seq === i + 1 &&
+    validActionCount(h) && h.actions.every((a, i) => a?.seq === i + 1 &&
       positions.includes(a.pos) && streets.includes(a.street) && actions.includes(a.action) && chips(a.amount) &&
       cards(a.board, 5) && chips(a.pot) && stacks(a.stacks) && (a.requestId == null || isHistoryId(a.requestId))) &&
     Array.isArray(h.winners) && h.winners.length > 0 && h.winners.every(p => positions.includes(p)) &&
@@ -31,11 +32,18 @@ function validStats(input) {
 export async function handleHistory(route, input, store, json) {
   if (route === 'opportunities' && !isOpportunityQuery(input) ||
       route === 'stats' && !validStats(input) || route === 'save' && !validHand(input) || route === 'get' && !isHistoryId(input?.handId) ||
-      route === 'list' && !(Number.isInteger(input?.page) && input.page >= 1 && input.page <= 100000)) {
+      route === 'list' && !isHistoryPage(input?.page) ||
+      route === 'notebook-list' && !(isHistoryPage(input?.page) && Object.keys(input).length === 1) ||
+      Object.hasOwn(notebook, route) && !isNotebookRef(input)) {
     return json(400, { error: '历史牌局请求格式无效' });
   }
   if (!store) return json(503, { error: '未配置本地 MySQL' });
   try {
+    if (route === 'notebook-list') return json(200, await store.notebookList(input.page));
+    if (Object.hasOwn(notebook, route)) {
+      const result = await store[notebook[route]](input);
+      return result ? json(200, result) : json(404, { error: '没有这条玩家决策记录' });
+    }
     if (route === 'save') {
       await store.saveHand(input);
       return json(200, { saved: true });

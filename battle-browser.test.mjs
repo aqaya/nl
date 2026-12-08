@@ -9,13 +9,14 @@ const options = { skip: !port && '设置 CHROME_DEBUG_PORT 连接本机测试 Ch
 // In draw order (deck.pop): SB BB UTG HJ CO BTN twice, then burn/flop/burn/turn/burn/river.
 const draws = ['As','Qc','Kd','9d','Ts','7c', 'Jc','Kh','Ks','9c','Th','2d',
   'Ac','5s','Jh','Qd', '3s','4c', '8h','6d'];
-const deck = [...draws, ...Array.from('23456789TJQKA').flatMap(r => Array.from('shdc', s => r + s)).filter(c => !draws.includes(c))].reverse();
+const makeDeck = first => [...first, ...Array.from('23456789TJQKA').flatMap(r => Array.from('shdc', s => r + s)).filter(c => !first.includes(c))].reverse();
+const deck = makeDeck(draws);
 const holes = Object.fromEntries(['sb','bb','utg','hj','co','btn'].map((pos, i) => [pos, [draws[i], draws[i + 6]]]));
 const board = [draws[13], draws[14], draws[15], draws[17], draws[19]];
 const label = ([r, s]) => r + ({ s:'♠', h:'♥', d:'♦', c:'♣' })[s];
 const cardPattern = c => new RegExp(`(?:\\b${c}\\b|${label(c)})`);
 
-async function browser(t, url, mobile) {
+async function browser(t, url, mobile, orderedDeck = deck) {
   const chrome = `http://127.0.0.1:${port}`;
   const page = await (await fetch(`${chrome}/json/new?about:blank`, { method: 'PUT' })).json();
   const ws = new WebSocket(page.webSocketDebuggerUrl);
@@ -63,10 +64,12 @@ async function browser(t, url, mobile) {
     assert.ok(point, `${selector} should be reachable`);
     return point;
   };
-  const click = async selector => {
+  const click = async (selector, count = 1) => {
     const point = await hitPoint(selector);
-    for (const type of ['mousePressed', 'mouseReleased']) {
-      await command('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+    for (let clickCount = 1; clickCount <= count; clickCount++) {
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await command('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount });
+      }
     }
   };
   const arrow = async key => {
@@ -97,7 +100,7 @@ async function browser(t, url, mobile) {
   await command('Page.navigate', { url });
   await ready;
   // Replace only the shuffle, not dealing, timers, seat selection, history or settlement.
-  await evaluate(`{ const order = ${JSON.stringify(deck)}; abShuffle = cards => cards.sort((a,b) => order.indexOf(a) - order.indexOf(b)); window.confirm = () => true; }`);
+  await evaluate(`{ const order = ${JSON.stringify(orderedDeck)}; abShuffle = cards => cards.sort((a,b) => order.indexOf(a) - order.indexOf(b)); window.confirm = () => true; }`);
   const start = async pos => { await evaluate(`abUserPos.value = ${JSON.stringify(pos)}`); await click('#abStartBtn'); };
   const history = () => evaluate('autoBattle.actionHistory.map(({street,pos,action,amount}) => [street,pos,action,amount])');
   const score = () => evaluate(`['abHands', 'abWins', 'abNet', 'abWinRate'].map(id => document.getElementById(id).textContent)`);
@@ -113,7 +116,7 @@ async function browser(t, url, mobile) {
   return { evaluate, waitFor, hitPoint, click, arrow, tab, assertPage, start, history, score, hero, reload };
 }
 
-async function arena(t, mode) {
+async function arena(t, mode, orderedDeck) {
   let sharing = mode === 'error';
   const decisions = [], coaches = [], queue = [], calls = [], gates = [];
   const saves = [], feedback = [], historyRequests = [];
@@ -164,7 +167,7 @@ async function arena(t, mode) {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
   });
-  const app = await browser(t, `http://127.0.0.1:${server.address().port}/`, mode === 'offline');
+  const app = await browser(t, `http://127.0.0.1:${server.address().port}/`, mode === 'offline', orderedDeck);
   const submit = selector => Promise.all([once(server, 'coach', { signal: AbortSignal.timeout(5000) }), app.click(selector)]);
   await app.assertPage('analysis');
   assert.equal(await app.evaluate(`document.querySelector('#abMode, #abPracticePanel') === null`), true);
@@ -214,11 +217,12 @@ test('实战按同一副牌轮流发牌，保存的位置范围不影响底牌',
   assert.deepEqual(await evaluate(`[abHoleCardsToKey(autoBattle.seats.find(s => s.isUser).holeCards), new Set([...autoBattle.deck, ...autoBattle.seats.flatMap(s => s.holeCards)]).size]`), ['KK',52]);
 });
 
-async function openReplay({ click, evaluate, waitFor }) {
+async function openReplay({ click, evaluate, waitFor }, expected = /BTN.*盈亏.*-11 BB/) {
   if (!await evaluate('abSavedHistory.open')) await click('#abSavedHistory > summary');
   else await click('#abHistoryRefresh');
   await waitFor(`abHistoryList.querySelector('button')`);
-  assert.deepEqual(await evaluate(`[...abHistoryList.querySelectorAll('button')].map(el => /BTN.*盈亏.*-11 BB/.test(el.innerText))`), [true]);
+  const entries = await evaluate(`[...abHistoryList.querySelectorAll('button')].map(el => el.innerText)`);
+  assert.equal(entries.length, 1); assert.match(entries[0], expected);
   await click('#abHistoryList button');
   await waitFor('abHistoryReplay.checkVisibility() && abReplayPrev.disabled');
 }
@@ -479,6 +483,116 @@ test('玩家弃牌后旁观：AI 继续到摊牌，或只剩一人时直接收�
   assert.deepEqual(await evaluate('autoBattle.board'), []);
   assert.equal(decisions.length, 12);
   assert.deepEqual((await score()).slice(0,3), ['2','0','-1.5']);
+});
+
+const resign = '#abResignBtn';
+const resignReason = '提前弃牌，按当前牌力结算';
+const stacksByPos = 'Object.fromEntries(autoBattle.seats.map(s => [s.pos, s.stack]))';
+
+async function resignArena(t, orderedDeck) {
+  const app = await arena(t, 'model', orderedDeck);
+  await app.click(app.tab('arena')); await app.click('#abLogin'); await app.waitFor('abLogin.hidden');
+  // Keep the real turn promise so tests can await the browser applying (or ignoring)
+  // a gated response, rather than guessing when the network round trip has finished.
+  await app.evaluate('{ const run = abRunNext; abRunNext = (...args) => window.runningTurn = run(...args); }');
+  return app;
+}
+
+// Drive settlement through the live control. Compare both the table and the server's
+// validated snapshot to the exact action boundary at which the player intervened.
+async function settleEarly(app, { pot, payouts, net, clicks = 1 }) {
+  const { evaluate, waitFor, click, history, score, saves, historyRequests } = app;
+  const cards = () => evaluate('[autoBattle.board, autoBattle.deck]');
+  const before = await cards(), played = await history(), stacks = await evaluate(stacksByPos);
+  const eligible = await evaluate('autoBattle.seats.filter(s => !s.isUser && !s.folded).map(s => s.pos).sort()');
+  assert.equal(await evaluate('autoBattle.pot'), pot);
+  assert.equal(await evaluate('abResignBtn.innerText.trim()'), '提前弃牌并结算');
+  await click(resign, clicks);
+  await waitFor('autoBattle.handOver && !autoBattle.active && abResult.checkVisibility() && !abAgainBtn.disabled');
+  assert.ok((await evaluate('abResult.innerText')).includes(resignReason));
+  assert.deepEqual(await cards(), before, 'do not burn or deal any more cards');
+  assert.deepEqual(await history(), played, 'resignation is not a betting action');
+  for (const [pos, amount] of Object.entries(payouts)) stacks[pos] = Math.round((stacks[pos] + amount) * 10) / 10;
+  assert.deepEqual(await evaluate(stacksByPos), stacks);
+  assert.deepEqual((await score()).slice(0,3).map(Number), [1, 0, net]);
+  await waitFor(`abSaveStatus.textContent.includes('已保存')`);
+  assert.equal(historyRequests.filter(p => p === '/api/history/save').length, 1);
+  assert.equal(saves.length, 1);
+  const [hand] = saves;
+  assert.deepEqual(hand.actions.map(({street,pos,action,amount}) => [street,pos,action,amount]), played);
+  assert.deepEqual(hand.board, before[0]);
+  assert.equal(hand.reason, resignReason);
+  assert.equal(hand.net, net);
+  assert.equal(hand.pot, pot);
+  assert.deepEqual(hand.payouts, payouts);
+  assert.deepEqual([...hand.winners].sort(), Object.keys(payouts).sort());
+  assert.deepEqual(hand.pots.map(p => [p.amount, p.refund ?? null, [...p.eligible].sort()]), [[pot, null, eligible]]);
+}
+
+test('提前弃牌：玩家首动取消后仍可行动，确认后零动作底池也能保存和复盘', options, async t => {
+  const app = await resignArena(t);
+  const { evaluate, waitFor, click, start, hero, reload, calls, decisions, coaches } = app;
+  await start('utg'); await hero('preflop','call');
+  const state = () => evaluate(`[autoBattle.actorIdx, autoBattle.turnVersion, autoBattle.stats, autoBattle.seats, autoBattle.board,
+    autoBattle.deck, autoBattle.pot, autoBattle.actionHistory, abStatus.innerText, abActions.innerText, abResult.checkVisibility()]`);
+  const before = await state();
+  await evaluate('window.confirmations = 0; window.confirm = () => ++window.confirmations > 1');
+  await click(resign);
+  assert.equal(await evaluate('window.confirmations'), 1);
+  assert.deepEqual(await state(), before);
+  await app.hitPoint(action('call'));
+  assert.deepEqual(app.saves, []);
+  // Hero's KK is excluded. CO's uninvested TT beats HJ's 99 and both unpaired blinds.
+  await settleEarly(app, { pot: 1.5, payouts: { co: 1.5 }, net: 0 });
+  assert.equal(await evaluate('window.confirmations'), 2);
+  assert.deepEqual(app.saves[0].actions, []);
+  await reload(); await click(app.tab('arena')); await openReplay(app, /UTG.*盈亏/);
+  assert.match(await evaluate('abReplayStep.innerText'), /^0 \/ 1/);
+  await click('#abReplayNext'); await waitFor('abReplayNext.disabled');
+  const summaryText = await evaluate('abReplaySummary.innerText');
+  assert.ok(summaryText.includes(resignReason)); assert.match(summaryText, /CO 1\.5 BB/);
+  assert.match(await evaluate('abReplaySeats.querySelector(".winner").innerText'), /CO · 101\.5 BB/);
+  assert.deepEqual([decisions.length, coaches.length, calls.length], [0,0,0]);
+});
+
+test('提前弃牌：AI 行动中双击只结算一次，同点数不同花色平分含未跟注筹码的整池', options, async t => {
+  // SB AsKs and HJ KdAh tie above BB AdQd. UTG folded a pair; BTN (hero) holds TT.
+  const app = await resignArena(t, makeDeck(['As','Ad','9d','Kd','8s','Tc', 'Ks','Qd','9c','Ah','7s','Th']));
+  const { evaluate, start, hero, history, score, plan, decisions, coaches, historyRequests } = app;
+  plan('fold'); plan('raise', 6); const co = plan('call', 0, true);
+  await start('btn'); await co.started.promise;
+  await evaluate('window.heldTurn = window.runningTurn; void 0');
+  assert.deepEqual(await history(), [['preflop','utg','fold',0], ['preflop','hj','raise',6]]);
+  // 75 tenths: the first tied seat left of BTN gets the odd chip, not the raiser.
+  await settleEarly(app, { pot: 7.5, payouts: { sb: 3.8, hj: 3.7 }, net: 0, clicks: 2 });
+  await start('utg'); await hero('preflop','call');
+  const state = () => evaluate('[autoBattle.actorIdx, autoBattle.seats, autoBattle.actionHistory, autoBattle.pot, autoBattle.board, autoBattle.deck, abStatus.innerText, abActions.innerText]');
+  const parked = await state();
+  co.gate.resolve(); await evaluate('window.heldTurn');
+  assert.deepEqual(await state(), parked);
+  assert.equal((await score())[0], '1');
+  assert.deepEqual([decisions.length, coaches.length], [3,0]);
+  assert.equal(historyRequests.filter(p => p === '/api/history/save').length, 1);
+});
+
+test('提前弃牌：已弃牌玩家旁观翻牌圈时也能结算，按现有公共牌排除已弃牌对手', options, async t => {
+  const app = await resignArena(t);
+  const { evaluate, start, hero, submit, history, plan, coaches, decisions } = app;
+  plan('fold'); plan('raise', 4); plan('call'); plan('fold'); // UTG (KK) folds; HJ and CO continue.
+  plan('call'); plan('check'); plan('bet', 9); const co = plan('call', 0, true);
+  await start('sb'); await hero('preflop','fold'); await submit(action('fold'));
+  coaches[0].resolve({ text: '记录普通弃牌。' });
+  await co.started.promise;
+  assert.match(await evaluate('abStatus.innerText'), /旁观中.*CO/);
+  assert.deepEqual(await evaluate('autoBattle.board'), board.slice(0,3));
+  assert.deepEqual((await history()).filter(([,pos]) => pos === 'sb'), [['preflop','sb','fold',0]]);
+  // BB's KQ has paired the Q; CO's TT would win preflop, and folded UTG's KK would beat both.
+  await settleEarly(app, { pot: 21.5, payouts: { bb: 21.5 }, net: -0.5 });
+  const played = await history();
+  co.gate.resolve(); await evaluate('window.runningTurn');
+  assert.deepEqual(await history(), played);
+  assert.deepEqual(await evaluate('autoBattle.board'), board.slice(0,3));
+  assert.deepEqual([decisions.length, coaches.length], [8,1]);
 });
 
 for (const [mode, source] of [['error','本地策略（ChatGPT 回退）'], ['offline','本地策略（离线）']]) {

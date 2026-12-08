@@ -8,6 +8,13 @@ const uuid = s => typeof s === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9
 const pageSize = 20;
 const maxSeq = 2048;
 const sweepInterval = 60 * 60 * 1000;
+const positions = ['utg', 'hj', 'co', 'btn', 'sb', 'bb'];
+const boardSize = { preflop: 0, flop: 3, turn: 4, river: 5 };
+export const isSequence = n => Number.isInteger(n) && n > 0 && n <= maxSeq;
+export const validActionCount = h => Array.isArray(h.actions) && (isSequence(h.actions.length) ||
+  (h.actions.length === 0 && h.reason === '提前弃牌，按当前牌力结算' && Array.isArray(h.board) && h.board.length === 0));
+export const isNotebookRef = v => isHistoryId(v?.handId) && isSequence(v.seq) && Object.keys(v).length === 2;
+export const isHistoryPage = page => Number.isInteger(page) && page >= 1 && page <= 100000;
 
 function poolOptions(config) {
   const { database, user, password, socketPath, port } = config;
@@ -38,6 +45,14 @@ const feedbackDDL = `CREATE TABLE IF NOT EXISTS battle_history_feedback (
   comment TEXT NOT NULL, status VARCHAR(32) CHARACTER SET ascii NOT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX feedback_order (hand_id, seq, request_id), INDEX orphan_age (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`;
+// Settled hands are immutable. Keep only the decision key and list metadata here;
+// in particular, coaching may still arrive after the decision was bookmarked.
+const notebookDDL = `CREATE TABLE IF NOT EXISTS battle_history_notebook (
+  hand_id CHAR(36) CHARACTER SET ascii NOT NULL, seq INT UNSIGNED NOT NULL,
+  ended_at CHAR(24) CHARACTER SET ascii NOT NULL, hero_pos VARCHAR(16) CHARACTER SET ascii NOT NULL,
+  street VARCHAR(16) CHARACTER SET ascii NOT NULL, PRIMARY KEY (hand_id, seq),
+  INDEX notebook_order (ended_at, hand_id, seq)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`;
 const prune = `DELETE FROM battle_history_feedback
   WHERE created_at < CURRENT_TIMESTAMP - INTERVAL 1 DAY AND NOT EXISTS
@@ -136,6 +151,7 @@ export function createHistoryStore(env = process.env) {
     setup ??= run(async conn => {
       await conn.execute(handsDDL);
       await conn.execute(feedbackDDL);
+      await conn.execute(notebookDDL);
     }).catch(err => { setup = undefined; throw err; });
     await setup;
     // Opportunistic and bounded: no background timer keeps the app or pool alive.
@@ -148,11 +164,75 @@ export function createHistoryStore(env = process.env) {
     }
   }
 
+  async function withHeroDecision(ref, bookmarked, operation) {
+    if (!isNotebookRef(ref)) throw TypeError('Invalid notebook reference');
+    const { handId, seq } = ref;
+    await ready();
+    return run(async conn => {
+      const [[row]] = await conn.execute(`SELECT h.snapshot, h.ended_at FROM battle_history_hands h
+        ${bookmarked ? 'JOIN battle_history_notebook n ON n.hand_id = h.hand_id AND n.seq = ?' : ''}
+        WHERE h.hand_id = ?`, bookmarked ? [seq, handId] : [handId]);
+      if (!row) return null;
+      const hand = JSON.parse(row.snapshot), target = hand.actions[seq - 1];
+      if (target?.seq !== seq || target.pos !== hand.heroPos || !Object.hasOwn(boardSize, target.street)) return null;
+      return operation(conn, hand, target, row.ended_at);
+    });
+  }
+
   return {
+    async notebookAdd(ref) {
+      return withHeroDecision(ref, false, async (conn, hand, target, endedAt) => {
+        await insert(conn, `INSERT INTO battle_history_notebook (hand_id, seq, ended_at, hero_pos, street)
+          VALUES (?, ?, ?, ?, ?)`, [hand.handId, target.seq, endedAt, hand.heroPos, target.street]);
+        return { ok: true };
+      });
+    },
+    async notebookRemove(ref) {
+      return withHeroDecision(ref, false, async conn => {
+        await conn.execute('DELETE FROM battle_history_notebook WHERE hand_id = ? AND seq = ?', [ref.handId, ref.seq]);
+        return { ok: true };
+      });
+    },
+    async notebookList(page) {
+      if (!isHistoryPage(page)) throw RangeError('Invalid notebook page');
+      await ready();
+      const [rows] = await run(conn => conn.execute(`SELECT hand_id AS handId, seq, ended_at AS endedAt,
+        hero_pos AS heroPos, street FROM battle_history_notebook ORDER BY ended_at DESC, hand_id DESC, seq DESC
+        LIMIT ${pageSize + 1} OFFSET ?`, [String((page - 1) * pageSize)]));
+      return { rows: rows.slice(0, pageSize), hasMore: rows.length > pageSize };
+    },
+    async notebookPrompt(ref) {
+      return withHeroDecision(ref, true, (_, hand, target) => {
+        // Action captures are POST-action. Only the board on the target street
+        // is already visible; the target's chips and action are the answer.
+        const before = target.seq === 1 ? hand.initial : hand.actions[target.seq - 2];
+        const { heroPos, blinds: { sb, bb } } = hand;
+        return { heroPos, heroCards: hand.seats.find(s => s.pos === heroPos).holeCards,
+          blinds: { sb, bb }, street: target.street, board: (target.board ?? hand.board).slice(0, boardSize[target.street]),
+          pot: before.pot, stacks: Object.fromEntries(positions.map(pos => [pos, before.stacks[pos]])),
+          actions: hand.actions.slice(0, target.seq - 1).map(({ street, pos, action, amount }) => ({ street, pos, action, amount })) };
+      });
+    },
+    async notebookReveal(ref) {
+      return withHeroDecision(ref, true, async (conn, hand, target) => {
+        const reveal = { action: target.action, amount: target.amount, comment: '', rationale: '' };
+        if (!target.requestId) return reveal;
+        const [[coach]] = await conn.execute(`SELECT request_id, hand_id, comment, rationale FROM battle_history_feedback
+          WHERE request_id = ? AND hand_id = ? AND seq = ? AND kind = 'coach' AND status COLLATE ascii_bin = 'ok'`,
+          [target.requestId, hand.handId, target.seq]);
+        // UUID columns can have a case-insensitive collation. Use the indexed
+        // lookup above, then require the literal IDs the capture accepted.
+        if (coach?.request_id === target.requestId && coach.hand_id === hand.handId) {
+          reveal.comment = coach.comment;
+          reveal.rationale = coach.rationale;
+        }
+        return reveal;
+      });
+    },
     async saveHand(snapshot) {
       const { handId, startedAt, endedAt, heroPos, net } = snapshot;
       const start = instant(startedAt), end = instant(endedAt);
-      if (!uuid(handId) || end < start || typeof heroPos !== 'string' || !/^[a-z][a-z0-9+_-]{0,15}$/.test(heroPos) || !Number.isFinite(net)) {
+      if (!uuid(handId) || !validActionCount(snapshot) || end < start || typeof heroPos !== 'string' || !/^[a-z][a-z0-9+_-]{0,15}$/.test(heroPos) || !Number.isFinite(net)) {
         throw TypeError('Invalid finished hand');
       }
       // Inference prompts, instructions and raw model output belong to the existing
@@ -170,7 +250,7 @@ export function createHistoryStore(env = process.env) {
         [handId, start, end, heroPos, net, packStats(handStats(snapshot)), json]));
     },
     async saveFeedback({ handId, seq, requestId, kind, rationale = '', comment = '', status }) {
-      if (!uuid(handId) || !uuid(requestId) || !Number.isInteger(seq) || seq < 1 || seq > maxSeq ||
+      if (!uuid(handId) || !uuid(requestId) || !isSequence(seq) ||
           !['coach', 'decision'].includes(kind) || typeof status !== 'string' || !/^[\w-]{1,32}$/.test(status) ||
           [rationale, comment].some(s => typeof s !== 'string' || Buffer.byteLength(s) > 8192)) throw TypeError('Invalid feedback');
       await ready();

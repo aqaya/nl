@@ -66,6 +66,18 @@ test('walk counts for profit, not VPIP/PFR; BB option, SB completion and folds a
   assert.equal(saved.rows[0].hands, 1);
 });
 
+test('提前结算统计实际盈亏，不补记玩家的弃牌或摊牌', () => {
+  const reason = '提前弃牌，按当前牌力结算';
+  const preflop = row(finish(hand('utg', 'utg raise 3,hj raise 9', -3), {}, ['co'], reason));
+  assert.equal(preflop.net, -3);
+  assert.deepEqual(preflop.pfr, ratio(1, 1));
+  assert.deepEqual(preflop.foldToThreeBet, ratio(0, 0));
+  const flop = row(finish(hand('utg', 'utg raise 3,bb call 2', -3), { flop:'bb check' }, ['bb'], reason));
+  assert.deepEqual(flop.cBet, ratio(0, 0));
+  assert.deepEqual(flop.wtsd, ratio(0, 1));
+  assert.deepEqual(flop.wsd, ratio(0, 0));
+});
+
 test('squeeze over an open and cold call; neither the opener nor cold caller faces a 3-bet opportunity on return', () => {
   const line = 'utg raise 3,hj fold,co call 3,btn fold,sb allin 10,bb fold,utg raise 22,co fold';
   for (const [hero, hits, opps] of [['utg', 0, 0], ['hj', 0, 1], ['co', 0, 1], ['sb', 1, 1], ['bb', 0, 0]]) {

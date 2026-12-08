@@ -230,7 +230,9 @@ test('历史接口只接受同源 JSON POST；不完整结算或无效行动编�
   const store = fakeHistory(), hand = walk();
   const { send, origin, logs } = await start(t, {}, undefined, store);
   const routes = { save: hand, list: { page: 1 }, get: { handId: hand.handId }, stats: { period: 'day', timeZone: 'UTC' },
-    opportunities: { metric: 'vpip', period: 'day', timeZone: 'UTC', from: null, to: null, cursor: null } };
+    opportunities: { metric: 'vpip', period: 'day', timeZone: 'UTC', from: null, to: null, cursor: null },
+    'notebook-list': { page: 1 }, ...Object.fromEntries(['add', 'remove', 'prompt', 'reveal'].map(op =>
+      ['notebook-' + op, { handId: hand.handId, seq: 2 }])) };
   for (const [route, body] of Object.entries(routes)) {
     const path = '/api/history/' + route;
     assert.equal((await send(path, body, { from: 'https://example.invalid' })).status, 403, route);
@@ -252,6 +254,49 @@ test('历史接口只接受同源 JSON POST；不完整结算或无效行动编�
   assert.deepEqual(store.calls, []);
   assert.deepEqual(await (await send('/api/history/stats', routes.stats)).json(), { period: 'day', timeZone: 'UTC', rows: [] });
   assert.deepEqual(store.calls, [['stats', 'day', 'UTC']]);
+});
+
+test('zero-action settlement is accepted only for preflop early finish', async t => {
+  const store = fakeHistory(), early = { ...walk(), actions: [], reason: '提前弃牌，按当前牌力结算' };
+  const { send } = await start(t, {}, undefined, store);
+  for (const patch of [{ reason: '其他人均已弃牌' }, { reason: early.reason + ' ' }, { board: ['As', '2c', '3h'] }, { board: null }]) {
+    assert.equal((await send('/api/history/save', { ...early, ...patch })).status, 400);
+  }
+  assert.deepEqual(store.calls, []);
+  assert.deepEqual(await (await send('/api/history/save', early)).json(), { saved: true });
+  assert.deepEqual((await (await send('/api/history/get', { handId: early.handId })).json()).hand, early);
+});
+
+test('notebook routes validate exact inputs, dispatch to history only and distinguish missing decisions', async t => {
+  const store = fakeHistory(), hand = walk(), key = { handId: hand.handId, seq: 2 };
+  const { send, logs } = await start(t, {}, undefined, store);
+  const post = (op, body) => send('/api/history/notebook-' + op, body);
+  for (const page of [null, 0, 1.1, 100001, '1']) assert.equal((await post('list', { page })).status, 400);
+  assert.equal((await post('list', { page: 1, seq: 1 })).status, 400);
+  const list = { rows: [{ ...key, endedAt: hand.endedAt, heroPos: hand.heroPos, street: 'preflop' }], hasMore: false };
+  store.notebookList = async page => { assert.equal(page, 2); return list; };
+  assert.deepEqual(await (await post('list', { page: 2 })).json(), list);
+  for (const [op, method, result] of [
+    ['add', 'notebookAdd', { ok: true }], ['remove', 'notebookRemove', { ok: true }],
+    ['prompt', 'notebookPrompt', { heroPos: 'hj', heroCards: ['3s', '3c'], blinds: hand.blinds, street: 'preflop', ...hand.initial,
+      actions: [{ street: 'preflop', pos: 'utg', action: 'fold', amount: 0 }] }],
+    ['reveal', 'notebookReveal', { action: 'fold', amount: 0, comment: '', rationale: '' }],
+  ]) {
+    for (const invalid of [null, {}, { ...key, seq: '2' }, { ...key, seq: 0 }, { ...key, seq: 2049 },
+      { ...key, seq: 1.1 }, { ...key, handId: 'not a uuid' }, { ...key, requestId: randomUUID() }]) {
+      assert.equal((await post(op, invalid)).status, 400, op);
+    }
+    store[method] = async input => { assert.deepEqual(input, key); return result; };
+    assert.deepEqual(await (await post(op, key)).json(), result);
+    store[method] = async () => null;
+    assert.equal((await post(op, key)).status, 404);
+    store[method] = async () => { throw Error('private snapshot'); };
+    const unavailable = await post(op, key);
+    assert.equal(unavailable.status, 503);
+    assert.doesNotMatch(await unavailable.text(), /private snapshot/);
+  }
+  assert.deepEqual(store.calls, []);
+  assert.deepEqual(logs, []);
 });
 
 test('opportunities validates civil periods and cursor before storage, and forwards continuation pages', async t => {

@@ -209,6 +209,90 @@ async function exerciseOpportunities() {
   check(buttons().length === 2 && !more.checkVisibility() && calls.length === consumed && live() === parked, 'restored cursor exhausts without changing live state');
 }
 
+async function exerciseNotebook() {
+  const el = id => document.getElementById(id), nb = suffix => el('abNotebook' + suffix);
+  const check = (ok, message) => { if (!ok) throw Error(message); };
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+  const click = async button => {
+    check(button?.checkVisibility() && !button.disabled, `expected available ${button?.id || button?.textContent}`);
+    button.click(); await tick();
+  };
+  const calls = window.mockRequests;
+  let index = 0;
+  const take = (endpoint, expected) => {
+    const call = calls[index++];
+    check(call?.path === '/api/history/' + endpoint && call.init.method === 'POST' && call.init.redirect === 'error' &&
+      call.init.mode === 'same-origin', `expected ${endpoint}, got ${call?.path}`);
+    const body = JSON.parse(call.init.body);
+    check(Object.keys(body).length === Object.keys(expected).length && Object.keys(expected).every(k => body[k] === expected[k]), call.init.body);
+    return async (data, code = 200) => { call.resolve({ ok:code === 200, status:code, json:async () => data }); await tick(); };
+  };
+  const request = (op, body) => take('notebook-' + op, body);
+  const handId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', ref = {handId, seq:2}, heroPos = 'co', street = 'flop';
+  const row = {...ref, endedAt:new Date().toISOString(), heroPos, street};
+  const live = () => JSON.stringify([autoBattle.capture, autoBattle.deck, autoBattle.board, autoBattle.seats,
+    autoBattle.pot, autoBattle.actorIdx, autoBattle.actionHistory, autoBattle.stats, el('abActions').innerText]);
+  await click(el('arenaTab')); el('abUserPos').value = 'utg'; await click(el('abStartBtn'));
+  check(autoBattle.active && autoBattle.seats[autoBattle.actorIdx].isUser, 'parked on live hero turn');
+  const parked = live();
+  await click(el('abSavedHistory').querySelector('summary'));
+  await take('list', {page:1})({hands:[{...row, net:55, winners:['co']}]});
+  await click(el('abHistoryList').querySelector('button'));
+  const actions = [{seq:1, pos:'bb', action:'bet', amount:3, street}, {...ref, pos:heroPos, action:'raise', amount:19, street, requestId:'original'}];
+  await take('get', {handId})({hand:{...row, actions, seats:[{pos:heroPos,holeCards:['Ad','Ks']},{pos:'bb',holeCards:['2h','2c']}],
+    reason:'SECRET_RESULT', winners:['co'], board:['Qs','Js','8c','4d','5s']}, feedback:[{...ref, kind:'coach', requestId:'original', comment:'REPLAY_COACH'}]});
+  check(!nb('Save').checkVisibility(), 'no save at initial snapshot');
+  await click(el('abReplayNext')); check(!nb('Save').checkVisibility(), 'no save at opponent step');
+  await click(el('abReplayNext')); await click(nb('Save'));
+  await request('add', ref)({}, 503); check(nb('SaveStatus').innerText.includes('失败'), 'save error and retry');
+  await click(nb('Save')); await request('add', ref)({ok:true});
+  check(nb('SaveStatus').innerText.includes('已收藏'), 'save succeeded');
+  await click(nb('Save')); const duplicate = request('add', ref);
+  await click(el('abReplayNext')); await duplicate({ok:true});
+  check(!nb('Save').checkVisibility() && !nb('SaveStatus').textContent && el('abReplaySummary').innerText.includes('SECRET_RESULT'), 'final step ignores stale add');
+  await click(el('statsTab'));
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  await take('stats', {period:'day', timeZone})({period:'day',timeZone,rows:[]});
+  await click(nb('Open')); await request('list',{page:1})({},503);
+  check(nb('ListStatus').innerText.includes('失败'), 'available without aggregate rows; list error');
+  await click(nb('Refresh')); const staleList = request('list',{page:1});
+  await click(nb('Refresh')); await request('list',{page:1})({rows:[row],hasMore:true});
+  await staleList({rows:[],hasMore:false}); await click(nb('Next'));
+  await request('list',{page:2})({rows:[],hasMore:false}); check(nb('Next').disabled, 'terminal pagination');
+  await click(nb('Prev')); await request('list',{page:1})({rows:[row],hasMore:false});
+  const [redo, remove] = nb('Rows').querySelectorAll('button');
+  // Even an oversized snapshot must stop at the target street and before the target action.
+  const prompt = {heroPos, street, heroCards:['Ad','Ks'], board:['Qs','Js','8c','4d','5s'], blinds:{sb:0.5,bb:1}, pot:11, stacks:{bb:90,co:83},
+    actions, reason:'SECRET_RESULT', comment:'REPLAY_COACH'};
+  await click(redo); const stalePrompt = request('prompt',ref); await click(nb('Back'));
+  await click(redo); await request('prompt',ref)({},404);
+  check(nb('Retry').checkVisibility() && !nb('Question').checkVisibility(), 'missing prompt is retryable');
+  await click(nb('Retry')); await request('prompt',ref)(prompt);
+  await stalePrompt({...prompt,pot:12345});
+  check(nb('Spot').innerText.includes('11 BB') && !nb('Spot').innerText.includes('12345') && nb('Actions').innerText.includes('3BB'), 'current pre-action snapshot');
+  check(nb('Actions').children.length === 1 && !nb('Spot').innerText.includes(abCardLabel('4d')), 'future streets and target action excluded');
+  check(!el('abStatsPanel').checkVisibility() && !el('arenaPage').checkVisibility() && !/SECRET_RESULT|REPLAY_COACH|19 BB/.test(document.body.innerText), 'practice isolated from final replay, answer, coach and stats');
+  await click(nb('Submit')); nb('Answer').value = '   '; await click(nb('Submit'));
+  check(index === calls.length && !nb('Comparison').innerText, 'blank and whitespace answers cannot reveal');
+  nb('Answer').value = 'call 3 BB'; await click(nb('Submit')); const staleReveal = request('reveal',ref);
+  await click(nb('Back')); await click(redo); await request('prompt',ref)(prompt);
+  await staleReveal({action:'fold',comment:'STALE'});
+  check(nb('Answer').value === '' && !nb('Comparison').textContent, 'reopening resets answer and invalidates previous reveal');
+  nb('Answer').value = 'raise to 9.5 BB'; await click(nb('Submit')); await request('reveal',ref)({},503);
+  check(nb('PracticeStatus').innerText.includes('失败') && nb('Answer').value === 'raise to 9.5 BB', 'reveal failure preserves answer for retry');
+  await click(nb('Submit')); await request('reveal',ref)({action:'raise',amount:19,comment:'EXACT <img>',rationale:'REASON'});
+  check(['raise to 9.5 BB','raise · 19 BB','EXACT <img>','REASON'].every(s => nb('Comparison').innerText.includes(s)) &&
+    !nb('Comparison').querySelector('img'), 'compare submitted move and exact archived response as text');
+  await click(nb('Back')); check(document.activeElement === redo, 'back restores list focus');
+  let confirms = 0; window.confirm = () => ++confirms > 1;
+  await click(remove); check(confirms === 1 && calls.length === index, 'cancel removal does not write');
+  await click(remove); await request('remove',ref)({},503); check(nb('ListStatus').innerText.includes('失败'), 'remove failure retryable');
+  await click(remove); await request('remove',ref)({ok:true}); await request('list',{page:1})({rows:[],hasMore:false});
+  check(!nb('Rows').children.length && nb('ListStatus').innerText.includes('暂无'), 'removed from notebook');
+  await click(el('arenaTab'));
+  check(live() === parked && index === calls.length, 'no live mutation, inference, or unexpected requests');
+}
+
 const options = { skip: !process.env.CHROME_BIN && '设置 CHROME_BIN 为本机 Chrome 可执行文件路径', timeout:30000 };
 async function runExercise(t, scenario, browserArgs = []) {
   const html = await readFile(new URL('./poker-range-analyzer.html', import.meta.url), 'utf8');
@@ -239,6 +323,7 @@ async function runExercise(t, scenario, browserArgs = []) {
   assert.equal(stdout.match(/<output id="test-result">([\s\S]*?)<\/output>/)?.[1], 'passed');
 }
 
+test('决策错题本：收藏、独立盲练、作答后对照、忽略过期响应和确认移除', options, t => runExercise(t, exerciseNotebook));
 test('我的数据：按需请求、周期切换、样本分母、空状态和重试', options, t => runExercise(t, exercise));
 test('指标机会：范围、游标续页与重试、只读复盘和返回明细', options, t =>
   runExercise(t, exerciseOpportunities, ['--window-size=500,850']));

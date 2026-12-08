@@ -1764,7 +1764,12 @@
   #abReplaySeats li { font-size:11px; padding:3px; }
 }
 #abStatsPanel { box-sizing:border-box; max-width:1120px; margin:16px auto; padding:clamp(14px,3vw,30px); border:1px solid #414247; border-radius:12px; background:#212226; color:#f5f4f3; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
-#abStatsPanel [hidden] { display:none; }
+#abStatsPanel [hidden], #abNotebookPractice [hidden], #abNotebookSave[hidden] { display:none; }
+#abNotebookPractice { box-sizing:border-box; max-width:720px; margin:16px auto; padding:clamp(14px,3vw,30px); background:#212226; color:#f5f4f3; border-radius:12px; overflow-wrap:anywhere; }
+#abNotebookPractice p { white-space:pre-line; }
+#abNotebookPractice input { max-width:100%; box-sizing:border-box; padding:8px; font:inherit; }
+#abNotebookRows { padding:0; list-style:none; }
+#abNotebookRows li, #abNotebookPractice form { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:10px 0; }
 #abStatsPanel h2 { margin:0; font-size:24px; }
 #abStatsPanel h3 { margin:0 0 12px; font-size:18px; }
 #abStatsPanel .ab-stats-title { display:inline-block; padding-bottom:8px; border-bottom:3px solid #ff666b; }
@@ -3083,6 +3088,7 @@
         </div>
         <div class="arena-hand-controls">
           <button id="abStartBtn" class="battle-btn">开始</button>
+          <button id="abResignBtn" type="button" class="battle-btn ghost" disabled>提前弃牌并结算</button>
           <button id="abStopBtn" class="battle-btn ghost" disabled>停止</button>
           <button id="abAgainBtn" class="battle-btn ghost" disabled>再来一手</button>
         </div>
@@ -3150,6 +3156,8 @@
           <ul id="abReplaySeats" aria-label="各位置筹码和手牌"></ul>
         </div>
         <div id="abReplayStreets" aria-label="逐街行动"></div>
+        <button type="button" class="battle-btn ghost" id="abNotebookSave" hidden>收藏此决策到错题本</button>
+        <span id="abNotebookSaveStatus" role="status"></span>
         <p id="abReplayAction"></p><div id="abReplayFeedback"></div><p id="abReplaySummary"></p>
       </section>
       </div>
@@ -3158,11 +3166,39 @@
 </section>
 
 <section id="statsPage" role="tabpanel" aria-labelledby="statsTab" hidden>
+  <section id="abNotebookPractice" aria-labelledby="abNotebookPracticeTitle" hidden>
+    <h2 id="abNotebookPracticeTitle" tabindex="-1">重做决策</h2>
+    <button type="button" class="battle-btn ghost" id="abNotebookBack">返回错题本</button>
+    <p id="abNotebookPracticeStatus" role="status"></p>
+    <button type="button" class="battle-btn ghost" id="abNotebookRetry" hidden>重新读取题目</button>
+    <div id="abNotebookQuestion" hidden>
+      <p id="abNotebookSpot"></p><h3>行动前的记录</h3><ol id="abNotebookActions"></ol>
+      <form id="abNotebookForm">
+        <label for="abNotebookAnswer">你会怎么打？如需下注或加注，请写明 BB 数。</label>
+        <input id="abNotebookAnswer" type="text" required autocomplete="off" placeholder="例如：加注到 6 BB">
+        <button class="battle-btn" id="abNotebookSubmit" type="submit">提交并对照原行动</button>
+      </form>
+      <p id="abNotebookComparison"></p>
+    </div>
+  </section>
   <div id="abStatsPanel">
     <h2>我的数据</h2>
     <p class="ab-stats-note">仅统计已结算并保存的牌局。<span id="abStatsZone"></span></p>
     <button type="button" id="abStatsRefresh" class="battle-btn ghost">刷新数据</button>
     <p id="abStatsStatus" role="status"></p>
+    <section aria-labelledby="abNotebookTitle">
+      <h3 id="abNotebookTitle">决策错题本</h3>
+      <button type="button" id="abNotebookOpen" class="battle-btn ghost" aria-expanded="false" aria-controls="abNotebookList">查看收藏</button>
+      <div id="abNotebookList" hidden>
+        <p id="abNotebookListStatus" role="status"></p><ul id="abNotebookRows"></ul>
+        <div class="ab-stats-controls">
+          <button type="button" id="abNotebookRefresh" class="battle-btn ghost">刷新列表</button>
+          <button type="button" id="abNotebookPrev" class="battle-btn ghost">上一页</button>
+          <span id="abNotebookPage"></span>
+          <button type="button" id="abNotebookNext" class="battle-btn ghost">下一页</button>
+        </div>
+      </div>
+    </section>
     <section aria-labelledby="abStatsHudTitle">
       <h3 class="ab-stats-title" id="abStatsHudTitle">个人指标</h3>
       <div class="ab-stats-controls"><label for="abStatsWindow">指标与趋势范围</label>
@@ -7893,6 +7929,7 @@ function _renderBattleActionLabel(a, posKey, showBlinds) {
 const AB_POSITIONS_6MAX = ['utg','hj','co','btn','sb','bb'];
 // 翻牌后的行动顺序：从 SB/BB 开始，绕回 BTN 结束（BTN 翻牌后位子最好，必须最后行动）
 const AB_POSTFLOP_ORDER_6MAX = ['sb','bb','utg','hj','co','btn'];
+const AB_RESIGN_REASON = '提前弃牌，按当前牌力结算';
 const AB_RANK_ORDER = '23456789TJQKA';
 const AB_SUITS = ['s','h','d','c'];
 
@@ -8266,6 +8303,7 @@ function abUpdateUI() {
   // Action buttons (only when it's user's turn)
   const actions = document.getElementById('abActions');
   abLockSettings(autoBattle.active);
+  document.getElementById('abResignBtn').disabled = !autoBattle.active || !autoBattle.seats.some(s => !s.isUser && !s.folded);
   const status = document.getElementById('abStatus');
   const result = document.getElementById('abResult');
   if (autoBattle.handOver) {
@@ -9139,9 +9177,10 @@ function _abPartialHandDesc(cards) {
   const order = AB_RANK_ORDER;
   const rs = cards.map(c => c[0].toUpperCase()).sort((a, b) => order.indexOf(b) - order.indexOf(a));
   if (cards.length === 2) {
-    if (rs[0] === rs[1]) return { cat: 0, score: 0, desc: `对子 ${rs[0]}${rs[1]}` };
-    if (cards[0][1] === cards[1][1]) return { cat: 0, score: 0, desc: `同花 ${rs.join('')}` };
-    return { cat: 0, score: 0, desc: `高牌 ${rs.join('')}` };
+    const [high, low] = rs.map(rank => order.indexOf(rank));
+    if (high === low) return { cat: 1, score: 169 + high, desc: `对子 ${rs.join('')}` };
+    const score = high * 13 + low;
+    return { cat: 0, score, desc: `${cards[0][1] === cards[1][1] ? '同花' : '高牌'} ${rs.join('')}` };
   }
   return { cat: 0, score: 0, desc: `底牌 ${rs.join('')}` };
 }
@@ -9215,12 +9254,12 @@ function _calcBattleSidePots(seats) {
 }
 
 // 每层只比较该层有资格的玩家；平局零头从按钮左边起顺时针发放。
-function abSettlePots(scores) {
+function abSettlePots(scores, pots) {
   const winners = new Set();
   const payouts = new Map();
   const order = abActionOrder('river');
   const credit = (pos, bb) => payouts.set(pos, abBB((payouts.get(pos) || 0) + bb));
-  for (const pot of _calcBattleSidePots(autoBattle.seats)) {
+  for (const pot of pots) {
     if (pot.refund) {
       credit(pot.refund, pot.amount);
       autoBattle.pot = abBB(autoBattle.pot - pot.amount); // 结果卡展示实际可争夺的底池
@@ -9301,13 +9340,13 @@ async function abSaveSettlement(snapshot) {
  * @param {string} reason 结束原因：摊牌或其他人均已弃牌
  * @param {Map<string, number>} scores 未弃牌座位的相对牌力
  */
-function abEndHand(reason, scores) {
+function abEndHand(reason, scores, pots = _calcBattleSidePots(autoBattle.seats)) {
   if (autoBattle.handOver) return;
   autoBattle.turnVersion++;
   autoBattle.handOver = true;
   autoBattle.active = false;
   const userSeat = autoBattle.seats.find(s => s.isUser);
-  const { payouts, winners: winnerPositions } = abSettlePots(scores);
+  const { payouts, winners: winnerPositions } = abSettlePots(scores, pots);
   autoBattle.settled = true;
   for (const s of autoBattle.seats) s.stack = abBB(s.stack + (payouts.get(s.pos) || 0));
   const wonAmount = payouts.get(userSeat.pos) || 0;
@@ -9345,7 +9384,7 @@ function abEndHand(reason, scores) {
   void abSaveSettlement({
     ...autoBattle.capture, endedAt: new Date().toISOString(), net, board: [...autoBattle.board],
     payouts: Object.fromEntries(payouts), pot: autoBattle.pot, winners: winnerPositions, reason,
-    pots: _calcBattleSidePots(autoBattle.seats),
+    pots,
   });
 }
 
@@ -9388,6 +9427,16 @@ function abStopAutoBattle() {
   document.getElementById('abStartBtn').disabled = false;
   document.getElementById('abAgainBtn').disabled = false;
   document.getElementById('abStopBtn').disabled = true;
+  document.getElementById('abResignBtn').disabled = true;
+}
+
+function abResignHand() {
+  if (!autoBattle.active || autoBattle.handOver) return;
+  const opponents = autoBattle.seats.filter(s => !s.isUser && !s.folded);
+  if (!opponents.length || !window.confirm('提前弃牌并结束本手？不再发牌，整个当前底池判给未弃牌对手中当前牌力最强者，并列则平分。不分边池、不退未跟注额，本手计入盈亏。')) return;
+  const scores = new Map(opponents.map(s => [s.pos, abBestHandFrom7(s.holeCards, autoBattle.board).score]));
+  autoBattle.seats.find(s => s.isUser).folded = true;
+  abEndHand(AB_RESIGN_REASON, scores, [{ amount:autoBattle.pot, eligible:[...scores.keys()] }]);
 }
 
 function abConfirmStop() {
@@ -9441,6 +9490,7 @@ function escapeHtml(s) {
 document.getElementById('abUserPos').append(...AB_POSITIONS_6MAX.map(pos => new Option(pos.toUpperCase(), pos)));
 document.getElementById('abStartBtn').addEventListener('click', abStartAutoBattle);
 document.getElementById('abAgainBtn').addEventListener('click', abStartAutoBattle);
+document.getElementById('abResignBtn').addEventListener('click', abResignHand);
 document.getElementById('abStopBtn').addEventListener('click', abConfirmStop);
 
 /* ============================================================
@@ -10627,6 +10677,131 @@ document.getElementById('rpRun').addEventListener('click', runReplayer);
 document.getElementById('rpHand').addEventListener('keydown', (e) => { if (e.key === 'Enter') runReplayer(); });
 document.getElementById('rpVillRange').addEventListener('keydown', (e) => { if (e.key === 'Enter') runReplayer(); });
 
+// 错题本只使用历史接口；作答视图不接触回放快照、反馈列表或当前牌桌。
+const notebook = (() => {
+  const el = name => document.getElementById('abNotebook' + name);
+  const stats = document.getElementById('abStatsPanel'), practice = el('Practice'), list = el('List');
+  const open = el('Open'), rows = el('Rows'), listStatus = el('ListStatus'), status = el('PracticeStatus');
+  const form = el('Form'), answer = el('Answer'), submit = el('Submit');
+  const street = key => ({ preflop:'翻牌前', flop:'翻牌', turn:'转牌', river:'河牌' }[key] || '未知街道');
+  const bb = n => Number.isFinite(n) ? `${n} BB` : '未记录';
+  let page = 1, version = 0, current = null, origin = null;
+  async function post(operation, body) {
+    if (!abLocalBattleServer()) throw Error('请从本机牌桌服务打开页面。');
+    const response = await fetch('/api/history/notebook-' + operation, { method:'POST', mode:'same-origin', redirect:'error',
+      headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(body), signal:AbortSignal.timeout(12000) });
+    if (!response.ok) throw Error(response.status === 404 ? '该决策不存在，请刷新列表。' : '请检查本机服务和数据库后重试。');
+    return response.json();
+  }
+  const failure = (label, err) => `${label}失败。${err.message || '请重试。'}`;
+  function bindSave(target, pause) {
+    const button = el('Save'), message = el('SaveStatus');
+    message.textContent = ''; button.hidden = !target; button.disabled = false;
+    button.onclick = target && async function save() {
+      pause(); button.disabled = true; message.textContent = '正在收藏…';
+      try {
+        if ((await post('add', target)).ok !== true) throw Error('请重试。');
+        if (button.onclick === save) message.textContent = '已收藏到错题本，同一决策不会重复添加。';
+      } catch (err) { if (button.onclick === save) message.textContent = failure('收藏', err); }
+      finally { if (button.onclick === save) button.disabled = false; }
+    };
+  }
+  function resetPractice() {
+    current = origin = null; practice.hidden = true; stats.hidden = false;
+    el('Question').hidden = el('Retry').hidden = true; el('Actions').replaceChildren();
+    el('Spot').textContent = el('Comparison').textContent = status.textContent = '';
+    form.reset(); form.hidden = false; answer.disabled = submit.disabled = false;
+  }
+  async function loadPrompt() {
+    const request = ++version;
+    status.textContent = '正在读取行动前的牌面…'; el('Retry').hidden = true;
+    try {
+      const data = await post('prompt', current);
+      if (request !== version) return;
+      const boardLength = { preflop:0, flop:3, turn:4, river:5 }[data.street] ?? 0;
+      const prior = data.actions.slice(0, current.seq - 1);
+      const cards = (values, limit) => values.slice(0, limit).map(abCardLabel).join(' ');
+      const stacks = Object.entries(data.stacks || {}).map(([pos, n]) => `${pos.toUpperCase()} ${bb(n)}`).join(' · ');
+      el('Spot').textContent = [ `${street(data.street)} · 你的位置：${data.heroPos.toUpperCase()} · 手牌：${cards(data.heroCards, 2)}`,
+        `盲注：SB ${bb(data.blinds?.sb)} / BB ${bb(data.blinds?.bb)}`, `公共牌：${cards(data.board, boardLength) || '无'} · 底池：${bb(data.pot)}`,
+        `各位置剩余筹码：${stacks || '未记录'}` ].join('\n');
+      el('Actions').replaceChildren(...prior.map(a => {
+        const li = document.createElement('li'); li.textContent = `${street(a.street)} · ${a.pos.toUpperCase()} · ${abActionText(a)}`; return li;
+      }));
+      status.textContent = prior.length ? '' : '此前尚无玩家行动。';
+      el('Question').hidden = false; answer.focus();
+    } catch (err) {
+      if (request !== version) return;
+      status.textContent = failure('读取题目', err); el('Retry').hidden = false;
+    }
+  }
+  el('Retry').onclick = loadPrompt;
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (!current || el('Question').hidden || form.hidden || submit.disabled) return;
+    const own = answer.value.trim();
+    if (!own) { status.textContent = '请先写下自己的行动再提交。'; answer.focus(); return; }
+    const request = ++version;
+    answer.disabled = submit.disabled = true; status.textContent = '正在读取原行动和当时的教练点评…';
+    try {
+      const data = await post('reveal', current);
+      if (request !== version) return;
+      if (!data.action) throw Error('原行动未返回，请重试。');
+      el('Comparison').textContent = [ `你的答案：${own}`, `原行动：${data.action}${Number.isFinite(data.amount) ? ' · ' + bb(data.amount) : ''}`,
+        `教练点评：${data.comment || '未记录'}`, `点评依据：${data.rationale || '未记录'}` ].join('\n');
+      form.hidden = true; status.textContent = '已显示本次决策的对照。';
+    } catch (err) {
+      if (request !== version) return;
+      status.textContent = failure('读取对照', err); answer.disabled = submit.disabled = false;
+    }
+  };
+  el('Back').onclick = () => { ++version; const button = origin; resetPractice(); button?.focus(); };
+  function rowFor(row) {
+    const target = { handId:row.handId, seq:row.seq };
+    const label = `${new Date(row.endedAt).toLocaleString('zh-CN')} · ${row.heroPos.toUpperCase()} · ${street(row.street)} · 第 ${row.seq} 步`;
+    const li = document.createElement('li'), redo = document.createElement('button'), remove = document.createElement('button');
+    redo.type = remove.type = 'button'; redo.className = remove.className = 'battle-btn ghost';
+    redo.textContent = '重做'; remove.textContent = '移除';
+    redo.setAttribute('aria-label', `重做 ${label}`); remove.setAttribute('aria-label', `移除 ${label}`);
+    redo.onclick = () => {
+      current = target; origin = redo; stats.hidden = true; practice.hidden = false;
+      el('PracticeTitle').focus(); loadPrompt();
+    };
+    remove.onclick = async () => {
+      if (!window.confirm(`从错题本移除 ${label}？原牌局不会删除。`)) return;
+      const request = ++version; rows.inert = true; listStatus.textContent = '正在移除…';
+      try {
+        if ((await post('remove', target)).ok !== true) throw Error('请重试。');
+        if (request === version) await loadList(rows.children.length === 1 && page > 1 ? page - 1 : page);
+      } catch (err) { if (request === version) listStatus.textContent = failure('移除', err); }
+      finally { if (request === version) rows.inert = false; }
+    };
+    li.append(label, redo, remove); return li;
+  }
+  async function loadList(target) {
+    const request = ++version; page = target; rows.inert = false; rows.replaceChildren();
+    el('Page').textContent = `第 ${page} 页`; el('Prev').disabled = page === 1; el('Next').disabled = true;
+    listStatus.textContent = '正在读取错题本…';
+    try {
+      const data = await post('list', { page });
+      if (request !== version) return;
+      rows.replaceChildren(...data.rows.map(rowFor)); el('Next').disabled = !data.hasMore;
+      listStatus.textContent = data.rows.length ? '选择一条决策重新作答。' : '本页暂无收藏。可在历史复盘中收藏自己的行动。';
+    } catch (err) { if (request === version) listStatus.textContent = failure('读取错题本', err); }
+  }
+  function close() {
+    ++version; resetPractice(); rows.replaceChildren(); list.hidden = true;
+    open.setAttribute('aria-expanded', 'false'); open.textContent = '查看收藏';
+  }
+  open.onclick = () => {
+    if (!list.hidden) return close();
+    list.hidden = false; open.setAttribute('aria-expanded', 'true'); open.textContent = '收起收藏'; loadList(1);
+  };
+  el('Refresh').onclick = () => loadList(page);
+  el('Prev').onclick = () => loadList(page - 1); el('Next').onclick = () => loadList(page + 1);
+  return { bindSave, close };
+})();
+
 // 我的数据只按需读取汇总，不依赖当前牌局或逐手历史。
 const updateStatsPage = (() => {
   const el = id => document.getElementById(id);
@@ -10836,6 +11011,7 @@ const updateStatsPage = (() => {
   refresh.addEventListener('click', load);
   return () => {
     if (!page.hidden) return load();
+    notebook.close();
     ++version; ++hudVersion; ++chanceVersion; dailyRequest = null;
     if (!chances.hidden && more.disabled) {
       more.disabled = false; more.hidden = false; more.textContent = '继续加载';
@@ -10983,6 +11159,7 @@ const openOpportunityReplay = (() => {
     if (final) stopPlaying();
     play.disabled = final;
     const action = step && !final ? hand.actions[step - 1] : null;
+    notebook.bindSave(action && action.pos === hand.heroPos && Number.isInteger(action.seq) ? { handId:hand.handId, seq:action.seq } : null, stopPlaying);
     const snapshot = action || (final && hand.actions.at(-1)) || hand.initial || {};
     el('abReplayPrev').disabled = !step; el('abReplayNext').disabled = final;
     el('abReplayStep').textContent = `${step} / ${end} · ${final ? '最终结算' : action ? `行动 ${action.seq} · ${text(action.street)}` : '开局（已下盲注）'}`;
@@ -10996,6 +11173,7 @@ const openOpportunityReplay = (() => {
     const seats = el('abReplaySeats'); seats.replaceChildren();
     const heroIdx = AB_POSITIONS_6MAX.indexOf(hand.heroPos);
     const folded = new Set(played.filter(a => a.action === 'fold').map(a => a.pos));
+    if (final && hand.reason === AB_RESIGN_REASON) folded.add(hand.heroPos);
     // Clockwise, with hero at the bottom center (slot 4).
     for (let i = 0; i < AB_POSITIONS_6MAX.length; i++) {
       const seat = hand.seats.find(s => s.pos === AB_POSITIONS_6MAX[(heroIdx + i + 2) % 6]);
@@ -11043,6 +11221,7 @@ const openOpportunityReplay = (() => {
     } catch { if (version === generation) status.textContent = '该手牌局暂不可用，可稍后重试。'; }
   }
   function closeReplay() {
+    notebook.bindSave(null);
     ++generation; stopPlaying(); selected = null; hand = null; feedback = []; step = 0;
     replay.hidden = true; placeholder.hidden = false; markSelected();
   }
