@@ -74,7 +74,7 @@ async function browser(t, url, mobile) {
   };
   const tab = name => `.header #${name}Tab`;
   const assertPage = async (selected, checkFocus = false) => {
-    for (const name of ['analysis', 'arena']) {
+    for (const name of ['analysis', 'arena', 'stats']) {
       const active = name === selected;
       const state = await evaluate(`(() => {
         const el = document.querySelector(${JSON.stringify(tab(name))});
@@ -89,6 +89,7 @@ async function browser(t, url, mobile) {
     }
     assert.equal(await evaluate(`document.querySelector('#arenaPage #autoBattleWrap').checkVisibility()`), selected === 'arena');
     assert.equal(await evaluate(`document.querySelector('#analysisPage .tools-tabs').checkVisibility()`), selected === 'analysis');
+    assert.equal(await evaluate(`document.querySelector('#statsPage #abStatsPeriod').checkVisibility()`), selected === 'stats');
   };
   await command('Page.enable');
   if (mobile) await command('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
@@ -243,6 +244,8 @@ async function walkReplay(app, actions, comments) {
     assert.match(ui.pot, new RegExp(`：${pot} BB$`));
     assert.equal(ui.summary, '');
     assert.equal(ui.seats.length, 6);
+    assert.equal(await evaluate('abHistoryBrowse.checkVisibility()'), true, 'hand picker stays alongside the replay');
+    assert.equal(await evaluate('abReplayStreets.querySelectorAll("section").length'), 4, 'one column per betting street');
     for (const [p, stack] of Object.entries(stacks)) assert.ok(ui.seats.some(s => s.startsWith(p.toUpperCase()) && s.includes(`· ${stack} BB`)), `${p}: ${stack} at step ${step}`);
     const count = { preflop:0, flop:3, turn:4, river:5 }[street];
     for (const c of board.slice(0, count)) assert.match(ui.board, cardPattern(c));
@@ -254,7 +257,11 @@ async function walkReplay(app, actions, comments) {
       const comment = comments[coach++];
       if (comment) { assert.ok(ui.feedback.includes(comment), ui.feedback); assert.match(ui.feedback, /测试点评依据/); }
       else assert.match(ui.feedback, /暂无/);
-    } else assert.ok(ui.feedback.endsWith(`测试决策依据 #${++decision}`), ui.feedback);
+    } else {
+      assert.match(ui.feedback, /可能透露底牌/);
+      await click('#abReplayFeedback summary');
+      assert.ok((await evaluate('abReplayFeedback.innerText')).endsWith(`测试决策依据 #${++decision}`));
+    }
   }
   await click('#abReplayNext');
   assert.equal(await evaluate('abReplayNext.disabled'), true);
@@ -296,11 +303,14 @@ test('完整六人桌：逐轮发牌、真实下注线、跨街行动摘要、�
   assert.deepEqual(await history(), [['preflop','utg','raise',3],['preflop','hj','call',3],['preflop','co','fold',0]]);
   assert.match(await evaluate('abEngine.textContent'), /ChatGPT 模型决策/);
   assert.match(await evaluate(`document.getElementById('abLog').textContent`), /ChatGPT 模型决策/);
-  // The turn remains parked even after visiting analysis and coming back.
+  // Visiting either other workspace must leave the human turn and its available moves intact.
   const navigate = async () => {
-    const state = () => evaluate(`[autoBattle.street, autoBattle.actorIdx, autoBattle.pot, autoBattle.actionHistory, autoBattle.board, abCoach.textContent]`);
+    const state = () => evaluate(`[autoBattle.street, autoBattle.actorIdx, autoBattle.pot, autoBattle.actionHistory, autoBattle.board,
+      abStatus.textContent, abCoach.textContent, [...abActions.querySelectorAll('button, select')].map(el => [el.textContent, el.value, el.disabled])]`);
     const before = await state();
     await click(tab('analysis')); await assertPage('analysis');
+    await click(tab('stats')); await assertPage('stats');
+    await waitFor(`abStatsStatus.textContent.includes('暂无')`);
     await click(tab('arena')); await assertPage('arena');
     assert.deepEqual(await state(), before);
   };
@@ -408,11 +418,13 @@ test('完整六人桌：逐轮发牌、真实下注线、跨街行动摘要、�
   const requestsBeforeReplay = historyRequests.length;
   await openReplay(app);
   await click('#abReplayNext');
+  assert.equal(await evaluate('abReplayFeedback.querySelector("p").checkVisibility()'), false);
+  await click('#abReplayFeedback summary');
   assert.match(await evaluate('abReplayFeedback.innerText'), /测试决策依据 #1/);
   await click('#abHistoryBack');
   await waitFor(`abHistoryList.querySelector('button')`);
   assert.deepEqual(await score(), refreshed);
-  assert.deepEqual(historyRequests.slice(requestsBeforeReplay).filter(p => p !== '/api/history/stats'), ['/api/history/list','/api/history/get','/api/history/list']);
+  assert.deepEqual(historyRequests.slice(requestsBeforeReplay), ['/api/history/list','/api/history/get','/api/history/list']);
   assert.equal(historyRequests.filter(p => p === '/api/history/save').length, 1, 'no second save on stop, reload or replay');
   assert.equal(saves.length, 1);
   assert.deepEqual([decisions.length, coaches.length], modelCalls, 'history navigation must not invoke AI');

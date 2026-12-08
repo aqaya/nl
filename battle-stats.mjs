@@ -1,52 +1,94 @@
-// Input: one completed battle capture per add(), exactly once. Capture money
-// (including hero's settled, signed net) is already in BB. Calls are amounts
-// paid; bets, raises and allins are street totals. Only replay preflop.
-// VPIP/PFR: per hand with a hero preflop decision (exclude a BB walk).
-// VPIP requires voluntary chips beyond forced blinds; PFR requires raising
-// the price, including a short all-in raise, but never an all-in call.
-// 3-bet: full re-raise of someone else's single full opening raise. Incomplete
-// shoves change the price, not the full-raise count or minimum increment.
-// Count at most one opportunity/hit per hand, not one per decision.
-export function preflopStats(hand) {
-  const { heroPos, blinds, initial, seats, actions } = hand;
+// Order is part of the v2 database format: two decimal digits per metric
+// (hits, opportunities). Each is at most one per hand, except checkRaise (3).
+const metrics = ['vpip', 'pfr', 'threeBet', 'foldToThreeBet', 'cBet', 'foldToCBet', 'steal', 'checkRaise', 'wtsd', 'wsd'];
+const counters = () => Object.fromEntries(metrics.map(key => [key, { hits: 0, opportunities: 0 }]));
+export function packStats(counts) {
+  return '2:' + metrics.map(key => {
+    const { hits, opportunities } = counts[key];
+    if (hits > opportunities || opportunities > (key === 'checkRaise' ? 3 : 1)) throw Error(`Invalid hand count: ${key}`);
+    return `${hits}${opportunities}`;
+  }).join('');
+}
+export function unpackStats(text) {
+  if (!/^2:[0-3]{20}$/.test(text)) throw Error('Invalid packed battle stats');
+  return Object.fromEntries(metrics.map((key, i) => [key, { hits: Number(text[2 + 2 * i]), opportunities: Number(text[3 + 2 * i]) }]));
+}
+
+// Calls are incremental; bets/raises/allins are street totals. cap is the
+// most this seat can put in on this street (chips behind plus current put).
+export function handStats({ heroPos, blinds, initial, seats, actions, board, reason, winners }) {
+  const counts = counters();
+  const observe = (key, hit) => { counts[key].opportunities++; if (hit) counts[key].hits++; };
   const players = new Map(seats.map(({ pos, startStack }) => {
     const put = pos === 'sb' || pos === 'bb' ? blinds[pos] : 0;
     return [pos, { put, cap: initial?.stacks?.[pos] != null ? put + initial.stacks[pos] : startStack,
       acted: false, folded: false }];
   }));
-  const eps = 1e-8; // BB; ignore floating-point noise at a minimum raise boundary
-  let price = blinds.bb, increment = blinds.bb, raises = 0, opener;
-  let decision = false, vpip = false, pfr = false, threeOpp = false, threeHit = false;
-  for (const { street, pos, action, amount } of actions) {
-    if (street !== 'preflop') break;
-    const p = players.get(pos);
+  const eps = 1e-8;
+  let street = 'preflop', price = blinds.bb, increment = blinds.bb;
+  let raises = 0, opener, preAggressor, facingThree = false, unopened = true, foldedPre = false;
+  let checked = false, facingCBet = false;
+  for (const a of actions) {
+    if (street !== a.street) {
+      for (const p of players.values()) { p.cap -= p.put; p.put = 0; p.acted = false; }
+      street = a.street; price = 0; increment = blinds.bb;
+      checked = facingCBet = false;
+    }
+    const { pos, action, amount } = a;
+    const p = players.get(pos), hero = pos === heroPos;
     const total = action === 'call' ? p.put + amount :
       ['raise', 'bet', 'allin'].includes(action) ? amount : p.put;
-    const increase = total - price;
-    const fullRaise = increase + eps >= increment && increase > eps;
-    if (pos === heroPos) {
-      decision = true;
-      if (total > p.put + eps) vpip = true;
-      if (increase > eps) pfr = true;
-      // Never infer opportunity from the eventual outcome. A live player
-      // behind can still contest a squeeze even if the opener is all-in.
-      if (raises === 1 && opener !== pos && p.cap + eps >= price + increment &&
-          (!p.acted || price - p.put + eps >= increment) &&
-          [...players.values()].some(q => q !== p && !q.folded && q.cap > price + eps)) {
-        threeOpp = true;
-        if (fullRaise) threeHit = true;
+    const increase = total - price, raised = increase > eps;
+    const fullRaise = raised && increase + eps >= increment;
+    const contestable = () => [...players.values()].some(q => q !== p && !q.folded && q.cap > price + eps);
+    if (street === 'preflop') {
+      if (hero) {
+        if (!p.acted) { observe('vpip', false); observe('pfr', false); }
+        if (total > p.put + eps) counts.vpip.hits = 1;
+        if (raised) counts.pfr.hits = 1;
+        if (raises === 1 && opener !== pos && p.cap + eps >= price + increment &&
+            (!p.acted || price - p.put + eps >= increment) && contestable()) {
+          counts.threeBet.opportunities = 1;
+          if (fullRaise) counts.threeBet.hits = 1;
+        }
+        if (unopened && ['co', 'btn', 'sb'].includes(pos) && p.cap > price + eps && contestable()) observe('steal', raised);
+        if (facingThree && opener === pos && p.put < price - eps) observe('foldToThreeBet', action === 'fold');
+        foldedPre = action === 'fold';
       }
+      if (raised) {
+        preAggressor = pos;
+        facingThree = fullRaise && raises === 1;
+        if (fullRaise) {
+          raises++;
+          if (raises === 1) opener = pos;
+        }
+      }
+      if (action !== 'fold') unopened = false;
+    } else {
+      // Only an unopened flop can be c-bet. Calls/folds in between leave the
+      // bet direct; any price increase makes subsequent actors face a raise.
+      const cBetTurn = street === 'flop' && price === 0 && pos === preAggressor && contestable();
+      if (hero) {
+        if (cBetTurn) observe('cBet', raised);
+        if (facingCBet && p.put < price - eps) observe('foldToCBet', action === 'fold');
+        if (checked && price > eps && p.cap > price + eps && price - p.put + eps >= increment && contestable()) {
+          observe('checkRaise', raised); // A legal short all-in raise also counts.
+        }
+        checked = action === 'check'; // Only the first response after that check.
+      }
+      if (raised) facingCBet = cBetTurn;
     }
-    if (fullRaise) {
-      if (++raises === 1) opener = pos;
-      increment = increase;
-    }
+    if (fullRaise) increment = increase;
     price = Math.max(price, total);
-    p.put = total;
-    p.acted = true;
-    p.folded = action === 'fold';
+    p.put = total; p.acted = true; p.folded = action === 'fold';
   }
-  return { decision, vpip, pfr, threeOpp, threeHit };
+  // An all-in runout can deal a complete board without a single flop action.
+  if (!foldedPre && board?.length >= 3) {
+    const showdown = reason === 'showdown' && !players.get(heroPos).folded;
+    observe('wtsd', showdown);
+    if (showdown) observe('wsd', winners.includes(heroPos)); // Includes splits/side pots, not uncalled refunds.
+  }
+  return counts;
 }
 
 function periodKey(period, formatter, instant) {
@@ -75,27 +117,28 @@ export function createStatsAccumulator(period, timeZone) {
   const formatter = new Intl.DateTimeFormat('en-CA', { timeZone, calendar: 'iso8601',
     year: 'numeric', month: '2-digit', day: '2-digit' });
   const buckets = new Map();
-  function addFlags(endedAt, net, flags) {
+  function addCounts(endedAt, net, counts) {
     if (!Number.isFinite(net)) throw new TypeError('Expected settled net in BB');
     const key = periodKey(period, formatter, new Date(endedAt));
-    const b = buckets.get(key) ?? { hands: 0, net: 0, decisions: 0, vpip: 0, pfr: 0, threeHit: 0, threeOpp: 0 };
+    const b = buckets.get(key) ?? { hands: 0, net: 0, profitable: 0, counts: counters() };
     b.hands++;
+    if (net > 0) b.profitable++;
     b.net += net;
-    b.decisions += flags.decision;
-    b.vpip += flags.vpip;
-    b.pfr += flags.pfr;
-    b.threeHit += flags.threeHit;
-    b.threeOpp += flags.threeOpp;
+    for (const k of metrics) {
+      b.counts[k].hits += counts[k].hits;
+      b.counts[k].opportunities += counts[k].opportunities;
+    }
     buckets.set(key, b);
   }
   return {
-    add(hand) { addFlags(hand.endedAt, hand.net, preflopStats(hand)); },
-    addFlags,
+    add(hand) { addCounts(hand.endedAt, hand.net, handStats(hand)); },
+    addCounts,
     result() {
       return { period, timeZone, rows: [...buckets.keys()].sort().reverse().map(key => {
         const b = buckets.get(key);
         return { period: key, hands: b.hands, net: b.net, bb100: 100 * b.net / b.hands,
-          vpip: rate(b.vpip, b.decisions), pfr: rate(b.pfr, b.decisions), threeBet: rate(b.threeHit, b.threeOpp) };
+          profitRate: rate(b.profitable, b.hands),
+          ...Object.fromEntries(metrics.map(k => [k, rate(b.counts[k].hits, b.counts[k].opportunities)])) };
       }) };
     },
   };

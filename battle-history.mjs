@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
-import { createStatsAccumulator, preflopStats } from './battle-stats.mjs';
+import { createStatsAccumulator, handStats, packStats, unpackStats } from './battle-stats.mjs';
 
 const require = createRequire(import.meta.url);
 const uuid = s => typeof s === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s);
@@ -129,7 +129,7 @@ export function createHistoryStore(env = process.env) {
       await ready();
       await run(conn => insert(conn, `INSERT INTO battle_history_hands
         (hand_id, started_at, ended_at, hero_pos, net, stats, snapshot) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [handId, start, end, heroPos, net, JSON.stringify(preflopStats(snapshot)), json]));
+        [handId, start, end, heroPos, net, packStats(handStats(snapshot)), json]));
     },
     async saveFeedback({ handId, seq, requestId, kind, rationale = '', comment = '', status }) {
       if (!uuid(handId) || !uuid(requestId) || !Number.isInteger(seq) || seq < 1 || seq > maxSeq ||
@@ -144,9 +144,10 @@ export function createHistoryStore(env = process.env) {
       if (!Number.isSafeInteger(page) || page < 1) throw RangeError('Expected a 1-based page');
       await ready();
       const [rows] = await run(conn => conn.execute(`SELECT hand_id AS handId, started_at AS startedAt,
-        ended_at AS endedAt, hero_pos AS heroPos, net FROM battle_history_hands
+        ended_at AS endedAt, hero_pos AS heroPos, net, JSON_EXTRACT(snapshot, '$.pot') AS pot,
+        JSON_EXTRACT(snapshot, '$.winners') AS winners, JSON_EXTRACT(snapshot, '$.seats') AS seats FROM battle_history_hands
         ORDER BY ended_at DESC, hand_id DESC LIMIT ${pageSize} OFFSET ?`, [String(BigInt(page - 1) * BigInt(pageSize))]));
-      return rows;
+      return rows.map(({ seats, ...row }) => ({ ...row, heroCards: seats.find(s => s.pos === row.heroPos).holeCards }));
     },
     async getStats(period, timeZone) {
       const stats = createStatsAccumulator(period, timeZone);
@@ -155,11 +156,16 @@ export function createHistoryStore(env = process.env) {
         await conn.query('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
         try {
           let cursor = '';
+          const batchSize = 64; // Legacy batches may contain full captures.
           for (;;) {
-            const [rows] = await conn.execute(`SELECT hand_id, ended_at, net, stats FROM battle_history_hands
-              WHERE hand_id > ? ORDER BY hand_id LIMIT 1024`, [cursor]);
-            for (const row of rows) stats.addFlags(row.ended_at, row.net, JSON.parse(row.stats));
-            if (rows.length < 1024) break;
+            const [rows] = await conn.execute(`SELECT hand_id, ended_at, net, stats,
+              CASE WHEN LEFT(stats, 1) = '{' THEN snapshot END AS legacy_snapshot FROM battle_history_hands
+              WHERE hand_id > ? ORDER BY hand_id LIMIT ${batchSize}`, [cursor]);
+            for (const row of rows) {
+              const counts = row.legacy_snapshot == null ? unpackStats(row.stats) : handStats(JSON.parse(row.legacy_snapshot));
+              stats.addCounts(row.ended_at, row.net, counts);
+            }
+            if (rows.length < batchSize) break;
             cursor = rows.at(-1).hand_id;
           }
           await conn.commit();

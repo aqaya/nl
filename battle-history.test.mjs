@@ -12,7 +12,7 @@ import { createHistoryStore } from './battle-history.mjs';
 
 const config = { BATTLE_MYSQL_DATABASE: 'battle_history_test', BATTLE_MYSQL_USER: 'root' };
 const snapshot = () => ({ handId: randomUUID(), heroPos: 'bb', startedAt: '2026-12-08T12:00:00.000Z',
-  endedAt: '2026-12-08T12:01:00.000Z', net: -1.5, blinds: { sb: 0.5, bb: 1 }, seats: [{ pos: 'bb', startStack: 100 }], actions: [{ seq: 1, street: 'preflop', pos: 'bb', amount: 0, action: 'fold' }] });
+  endedAt: '2026-12-08T12:01:00.000Z', net: -1.5, blinds: { sb: 0.5, bb: 1 }, seats: [{ pos: 'bb', startStack: 100, holeCards: ['7s','2c'] }, { pos: 'sb', startStack: 100, holeCards: ['Ah','Qh'] }], pot: 3, winners: ['sb'], actions: [{ seq: 1, street: 'preflop', pos: 'bb', amount: 0, action: 'fold' }] });
 
 test('disabled without explicit database; rejects unsafe addresses and malformed inputs before connecting', async () => {
   assert.equal(createHistoryStore({ BATTLE_MYSQL_USER: 'root' }), null);
@@ -102,6 +102,7 @@ test('socket-only disposable MySQL: replay, retries, pagination, orphan cleanup 
     }
     assert.deepEqual((await store.listHands(1)).map(row => row.handId), other);
     const { actions, seats, blinds, ...summary } = h;
+    summary.heroCards = ['7s', '2c'];
     for (const period of ['day', 'week', 'month', 'year']) {
       const { rows } = await store.getStats(period, 'Asia/Shanghai');
       assert.equal(rows.length, 1);
@@ -128,4 +129,38 @@ test('socket-only disposable MySQL: replay, retries, pagination, orphan cleanup 
     try { await assert.rejects(store.listHands(1), err => err.code === 'ER_LOCK_WAIT_TIMEOUT' || /timed out/.test(err.message)); }
     finally { await db.query('UNLOCK TABLES'); }
     assert.deepEqual(await store.listHands(2), [summary]);
+
+    // Two copies of a blind-vs-blind split, one persisted by each writer.
+    const board = ['Ac', 'Kc', 'Qc', 'Jc', 'Tc'];
+    const hudHand = { ...snapshot(), heroPos: 'sb', net: 0, board, reason: 'showdown',
+      startedAt: '2026-12-09T12:00:00.000Z', endedAt: '2026-12-09T12:01:00.000Z',
+      winners: ['sb', 'bb'], pot: 62, payouts: { sb: 31, bb: 31 }, actions: [
+        ['preflop', 'sb', 'raise', 3], ['preflop', 'bb', 'call', 2],
+        ['flop', 'sb', 'bet', 3], ['flop', 'bb', 'call', 3],
+        ['turn', 'sb', 'check'], ['turn', 'bb', 'bet', 5], ['turn', 'sb', 'raise', 15], ['turn', 'bb', 'call', 10],
+        ['river', 'sb', 'check'], ['river', 'bb', 'bet', 10], ['river', 'sb', 'call', 10],
+      ].map(([street, pos, action, amount = 0], i) => ({ seq: i + 1, street, pos, action, amount })) };
+    const oldId = randomUUID();
+    await store.saveHand(hudHand);
+    await store.saveHand({ ...hudHand, handId: oldId });
+    const [[packed]] = await db.execute('SELECT stats FROM battle_history_hands WHERE hand_id = ?', [hudHand.handId]);
+    assert.match(packed.stats, /^2:/);
+    assert.ok(packed.stats.length <= 128);
+    const legacy = JSON.stringify({ decision: true, vpip: true, pfr: true, threeOpp: false, threeHit: false });
+    await db.execute('UPDATE battle_history_hands SET stats = ? WHERE hand_id = ?', [legacy, oldId]);
+    // The compact row must not need its snapshot at all for statistics.
+    await db.execute("UPDATE battle_history_hands SET snapshot = '{}' WHERE hand_id = ?", [hudHand.handId]);
+    const [r] = (await store.getStats('day', 'UTC')).rows;
+    assert.equal(r.period, '2026-12-09');
+    assert.equal(r.hands, 2);
+    for (const key of ['vpip', 'pfr', 'steal', 'cBet', 'wtsd', 'wsd']) {
+      assert.deepEqual(r[key], { hits: 2, opportunities: 2, pct: 100 }, key);
+    }
+    for (const key of ['foldToThreeBet', 'threeBet', 'foldToCBet']) {
+      assert.deepEqual(r[key], { hits: 0, opportunities: 0, pct: null }, key);
+    }
+    assert.deepEqual(r.profitRate, { hits: 0, opportunities: 2, pct: 0 });
+    assert.deepEqual(r.checkRaise, { hits: 2, opportunities: 4, pct: 50 });
+    const [[old]] = await db.execute('SELECT stats FROM battle_history_hands WHERE hand_id = ?', [oldId]);
+    assert.equal(old.stats, legacy);
   });
