@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
-import { createStatsAccumulator, handStats, packStats, unpackStats } from './battle-stats.mjs';
+import { createStatsAccumulator, handOpportunities, handStats, metrics, packStats, periodKey, unpackStats } from './battle-stats.mjs';
 
 const require = createRequire(import.meta.url);
 const uuid = s => typeof s === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s);
@@ -67,6 +67,44 @@ function instant(s) {
   if (iso.length !== 24) throw TypeError('Timestamp out of range');
   return iso;
 }
+
+export const isHistoryId = v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
+const dateFormatter = timeZone => new Intl.DateTimeFormat('en-CA', { timeZone, calendar: 'iso8601',
+  year: 'numeric', month: '2-digit', day: '2-digit' });
+const utc = dateFormatter('UTC');
+const dayMs = 86400000;
+
+// Interpret a civil key on a UTC calendar, not in the server's local zone.
+// Round-tripping rejects normalized dates (Feb 30) and nonexistent ISO week 53.
+function periodStart(period, key) {
+  if (typeof key !== 'string' || !/^\d{4}(?:-(?:W?\d{2})(?:-\d{2})?)?$/.test(key)) return null;
+  const date = new Date((period === 'week' ? `${key.slice(0, 4)}-01-04` :
+    period === 'year' ? `${key}-01-01` : period === 'month' ? `${key}-01` : key) + 'T00:00:00Z');
+  if (period === 'week') date.setUTCDate(4 - ((date.getUTCDay() + 6) % 7) + 7 * (Number(key.slice(6)) - 1));
+  return Number.isFinite(+date) && periodKey(period, utc, date) === key ? date : null;
+}
+
+function opportunityWindow(input) {
+  if (!metrics.includes(input?.metric) || !['day', 'week', 'month', 'year'].includes(input.period) ||
+      typeof input.timeZone !== 'string' || !input.timeZone || input.timeZone.length > 100) return null;
+  const { period, timeZone, from, to, cursor } = input;
+  if (cursor !== null && !(isHistoryId(cursor?.handId) && Object.keys(cursor).length === 2 &&
+      typeof cursor.endedAt === 'string' && cursor.endedAt.length === 24 && Number.isFinite(Date.parse(cursor.endedAt)) &&
+      new Date(cursor.endedAt).toISOString() === cursor.endedAt)) return null;
+  let formatter;
+  try { formatter = dateFormatter(timeZone); } catch { return null; }
+  if (from === null && to === null) return { formatter };
+  const start = periodStart(period, from), end = periodStart(period, to);
+  if (!start || !end || start > end) return null;
+  if (period === 'year') end.setUTCFullYear(end.getUTCFullYear() + 1);
+  else if (period === 'month') end.setUTCMonth(end.getUTCMonth() + 1);
+  else end.setUTCDate(end.getUTCDate() + (period === 'week' ? 7 : 1));
+  // Conservative index bounds cover every zone/DST offset. The shared periodKey
+  // checks exact membership below, without requiring MySQL time-zone tables.
+  const lower = new Date(+start - dayMs).toISOString(), upper = new Date(+end + dayMs).toISOString();
+  return { formatter, lower: lower.length === 24 ? lower : null, upper: upper.length === 24 ? upper : null };
+}
+export const isOpportunityQuery = input => opportunityWindow(input) !== null;
 
 // The store has no dependency on dotenv, MySQL option files or provider credentials.
 // No driver load, DDL, network connection or timer until the first operation.
@@ -171,6 +209,50 @@ export function createHistoryStore(env = process.env) {
           await conn.commit();
         } catch (err) { await conn.rollback(); throw err; }
         return stats.result();
+      });
+    },
+    async getOpportunities(input) {
+      const window = opportunityWindow(input);
+      if (!window) throw TypeError('Invalid opportunity query');
+      const { metric, period, from, to, cursor } = input;
+      const filters = [], params = [];
+      if (window.lower) { filters.push('ended_at >= ?'); params.push(window.lower); }
+      if (window.upper) { filters.push('ended_at < ?'); params.push(window.upper); }
+      if (cursor) {
+        filters.push('(ended_at < ? OR (ended_at = ? AND hand_id < ?))');
+        params.push(cursor.endedAt, cursor.endedAt, cursor.handId);
+      }
+      await ready();
+      return run(async conn => {
+        // One extra metadata key detects EOF. Never load the lookahead snapshot,
+        // nor a snapshot outside the selected periods or with a known zero count.
+        const [page] = await conn.execute(`SELECT hand_id AS handId, ended_at AS endedAt, stats FROM battle_history_hands
+          ${filters.length ? 'WHERE ' + filters.join(' AND ') : ''}
+          ORDER BY ended_at DESC, hand_id DESC LIMIT ${pageSize + 1}`, params);
+        let nextCursor = null;
+        if (page.length > pageSize) {
+          page.pop();
+          const { endedAt, handId } = page.at(-1);
+          nextCursor = { endedAt, handId }; // Last examined hand, even if the entire page misses.
+        }
+        const ids = page.filter(({ endedAt, stats }) => {
+          if (from !== null) {
+            const key = periodKey(period, window.formatter, new Date(endedAt));
+            if (key < from || key > to) return false;
+          }
+          return stats.startsWith('{') || unpackStats(stats)[metric].opportunities > 0;
+        }).map(h => h.handId);
+        const rows = [];
+        if (ids.length) {
+          const [hands] = await conn.execute(`SELECT hand_id AS handId, ended_at AS endedAt, hero_pos AS heroPos, snapshot
+            FROM battle_history_hands WHERE hand_id IN (${ids.map(() => '?').join(',')}) ORDER BY ended_at DESC, hand_id DESC`, ids);
+          for (const { handId, endedAt, heroPos, snapshot } of hands) {
+            for (const { step, street, action, hit } of handOpportunities(JSON.parse(snapshot), metric)) {
+              rows.push({ handId, endedAt, heroPos, step, street, action, hit });
+            }
+          }
+        }
+        return { rows, nextCursor };
       });
     },
     async getHand(handId) {

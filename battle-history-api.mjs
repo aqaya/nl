@@ -1,10 +1,12 @@
+import { isHistoryId, isOpportunityQuery } from './battle-history.mjs';
+export { isHistoryId };
+
 const positions = ['utg', 'hj', 'co', 'btn', 'sb', 'bb'];
 const actions = ['fold', 'check', 'call', 'raise', 'bet', 'allin'];
 const streets = ['preflop', 'flop', 'turn', 'river'];
 const chips = n => Number.isFinite(n) && n >= 0;
 const cards = (v, max) => Array.isArray(v) && v.length <= max && v.every(c => typeof c === 'string' && /^[2-9TJQKA][shdc]$/.test(c));
 const stacks = v => v && positions.every(pos => chips(v[pos]));
-export const isHistoryId = v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
 export const isSequence = n => Number.isInteger(n) && n > 0 && n <= 2048;
 
 function validHand(h) {
@@ -27,7 +29,8 @@ function validStats(input) {
 }
 
 export async function handleHistory(route, input, store, json) {
-  if (route === 'stats' && !validStats(input) || route === 'save' && !validHand(input) || route === 'get' && !isHistoryId(input?.handId) ||
+  if (route === 'opportunities' && !isOpportunityQuery(input) ||
+      route === 'stats' && !validStats(input) || route === 'save' && !validHand(input) || route === 'get' && !isHistoryId(input?.handId) ||
       route === 'list' && !(Number.isInteger(input?.page) && input.page >= 1 && input.page <= 100000)) {
     return json(400, { error: '历史牌局请求格式无效' });
   }
@@ -37,6 +40,7 @@ export async function handleHistory(route, input, store, json) {
       await store.saveHand(input);
       return json(200, { saved: true });
     }
+    if (route === 'opportunities') return json(200, await store.getOpportunities(input));
     if (route === 'stats') return json(200, await store.getStats(input.period, input.timeZone));
     if (route === 'list') return json(200, { hands: await store.listHands(input.page) });
     const record = await store.getHand(input.handId);

@@ -229,7 +229,8 @@ const battle = (kind, reference) => ({ kind, prompt: 'test prompt', ...reference
 test('历史接口只接受同源 JSON POST；不完整结算或无效行动编号不访问存储或模型', async t => {
   const store = fakeHistory(), hand = walk();
   const { send, origin, logs } = await start(t, {}, undefined, store);
-  const routes = { save: hand, list: { page: 1 }, get: { handId: hand.handId }, stats: { period: 'day', timeZone: 'UTC' } };
+  const routes = { save: hand, list: { page: 1 }, get: { handId: hand.handId }, stats: { period: 'day', timeZone: 'UTC' },
+    opportunities: { metric: 'vpip', period: 'day', timeZone: 'UTC', from: null, to: null, cursor: null } };
   for (const [route, body] of Object.entries(routes)) {
     const path = '/api/history/' + route;
     assert.equal((await send(path, body, { from: 'https://example.invalid' })).status, 403, route);
@@ -251,6 +252,44 @@ test('历史接口只接受同源 JSON POST；不完整结算或无效行动编�
   assert.deepEqual(store.calls, []);
   assert.deepEqual(await (await send('/api/history/stats', routes.stats)).json(), { period: 'day', timeZone: 'UTC', rows: [] });
   assert.deepEqual(store.calls, [['stats', 'day', 'UTC']]);
+});
+
+test('opportunities validates civil periods and cursor before storage, and forwards continuation pages', async t => {
+  const path = '/api/history/opportunities';
+  const base = { metric: 'vpip', period: 'day', timeZone: 'America/New_York', from: null, to: null, cursor: null };
+  const cursor = { handId: randomUUID(), endedAt: '2024-02-29T23:59:59.999Z' };
+  const row = { ...cursor, heroPos: 'btn', step: 3, street: 'preflop', action: 'call', hit: true };
+  const store = fakeHistory();
+  store.getOpportunities = async input => {
+    store.calls.push(input);
+    return input.cursor ? { rows: [row], nextCursor: null } : { rows: [], nextCursor: cursor };
+  };
+  const { send } = await start(t, {}, undefined, store);
+  for (const invalid of [
+    { metric: 'profitRate' }, { period: 'all' }, { timeZone: 'Not/A_Zone' }, { from: undefined }, { to: '2026-01-01' },
+    { from: '2026-12-09', to: '2026-12-08' }, { from: '2025-02-29', to: '2025-02-29' },
+    { from: '2024-02', to: '2024-03' }, { period: 'month', from: '2024-01', to: '2024-13' },
+    { period: 'week', from: '2025-W01', to: '2025-W53' }, { period: 'week', from: '2025-W00', to: '2025-W01' },
+    { period: 'year', from: '2024', to: '2025-01' }, { cursor: undefined }, { cursor: 'abc' },
+    { cursor: { endedAt: cursor.endedAt } }, { cursor: { ...cursor, handId: 'not-a-uuid' } },
+    { cursor: { ...cursor, endedAt: '2026-02-29T23:59:59.999Z' } }, { cursor: { ...cursor, endedAt: '2026-12-08' } },
+  ]) assert.equal((await send(path, { ...base, ...invalid })).status, 400, JSON.stringify(invalid));
+  assert.deepEqual(store.calls, []);
+  for (const [period, from, to] of [['day', null, null], ['day', '2024-02-29', '2024-02-29'],
+    ['week', '2020-W53', '2021-W01'], ['month', '2025-12', '2026-01'], ['year', '2024', '2026']]) {
+    const input = { ...base, period, from, to };
+    const first = await send(path, input);
+    assert.equal(first.status, 200);
+    const page = await first.json();
+    assert.deepEqual(page, { rows: [], nextCursor: cursor });
+    const next = { ...input, cursor: page.nextCursor };
+    assert.deepEqual(await (await send(path, next)).json(), { rows: [row], nextCursor: null });
+    assert.deepEqual(store.calls.slice(-2), [input, next]);
+  }
+  store.getOpportunities = async () => { throw Error('private database details'); };
+  const unavailable = await send(path, base);
+  assert.equal(unavailable.status, 503);
+  assert.doesNotMatch(await unavailable.text(), /private/);
 });
 
 test('只有结算快照可见；重送不重复，仅返回实际行动的请求，迟到的点评属于原手', { timeout: 8000 }, async t => {

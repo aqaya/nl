@@ -28,6 +28,7 @@ test('disabled without explicit database; rejects unsafe addresses and malformed
   const store = createHistoryStore(config);
   await assert.rejects(store.listHands(0), /page/);
   await assert.rejects(store.getHand('not an id'), /ID/);
+  await assert.rejects(store.getOpportunities({ metric: 'unknown' }), /opportunity query/);
   await assert.rejects(store.saveHand({ ...snapshot(), actions: [{ systemPrompt: 'not for replay' }] }), /inference/);
   await store.close(); // An unused store does not need the optional driver.
   await assert.rejects(store.listHands(1), /closed/);
@@ -140,7 +141,8 @@ test('socket-only disposable MySQL: replay, retries, pagination, orphan cleanup 
         ['turn', 'sb', 'check'], ['turn', 'bb', 'bet', 5], ['turn', 'sb', 'raise', 15], ['turn', 'bb', 'call', 10],
         ['river', 'sb', 'check'], ['river', 'bb', 'bet', 10], ['river', 'sb', 'call', 10],
       ].map(([street, pos, action, amount = 0], i) => ({ seq: i + 1, street, pos, action, amount })) };
-    const oldId = randomUUID();
+    const oldId = '00000000-0000-4000-8000-000000000001';
+    hudHand.handId = '00000000-0000-4000-8000-000000000002';
     await store.saveHand(hudHand);
     await store.saveHand({ ...hudHand, handId: oldId });
     const [[packed]] = await db.execute('SELECT stats FROM battle_history_hands WHERE hand_id = ?', [hudHand.handId]);
@@ -163,4 +165,44 @@ test('socket-only disposable MySQL: replay, retries, pagination, orphan cleanup 
     assert.deepEqual(r.checkRaise, { hits: 2, opportunities: 4, pct: 50 });
     const [[old]] = await db.execute('SELECT stats FROM battle_history_hands WHERE hand_id = ?', [oldId]);
     assert.equal(old.stats, legacy);
+
+    await db.execute('UPDATE battle_history_hands SET snapshot = ? WHERE hand_id = ?', [JSON.stringify(hudHand), hudHand.handId]);
+    const endedAt = hudHand.endedAt;
+    const zeroIds = [];
+    for (let i = 0; i < 20; i++) {
+      const handId = `ffffffff-0000-4000-8000-${String(i).padStart(12, '0')}`;
+      await store.saveHand({ ...snapshot(), endedAt, handId });
+      zeroIds.push(handId);
+    }
+    // Zero-opportunity snapshots must not be decoded. These tie with both the
+    // packed and legacy multi-opportunity hands across the keyset boundary.
+    await db.execute("UPDATE battle_history_hands SET snapshot = 'not JSON' WHERE hand_id LIKE 'ffffffff-0000-4000-8000-%'");
+    const q = { metric: 'checkRaise', period: 'day', timeZone: 'Pacific/Kiritimati', from: '2026-12-10', to: '2026-12-10', cursor: null };
+    const first = await store.getOpportunities(q);
+    assert.deepEqual(first, { rows: [], nextCursor: { endedAt, handId: zeroIds[0] } });
+    const next = await store.getOpportunities({ ...q, cursor: first.nextCursor });
+    assert.deepEqual(next, { nextCursor: null, rows: [hudHand.handId, oldId].flatMap(handId => [
+      { handId, endedAt, heroPos: 'sb', step: 7, street: 'turn', action: 'raise', hit: true },
+      { handId, endedAt, heroPos: 'sb', step: 11, street: 'river', action: 'call', hit: false },
+    ]) });
+    const showdowns = await store.getOpportunities({ ...q, metric: 'wsd', from: null, to: null, cursor: first.nextCursor });
+    assert.deepEqual(showdowns.rows, [hudHand.handId, oldId].map(handId => ({ handId, endedAt, heroPos: 'sb',
+      step: 12, street: 'settlement', action: 'settlement', hit: true })));
+    const outside = await store.getOpportunities({ ...q, timeZone: 'UTC', cursor: first.nextCursor });
+    assert.deepEqual(outside, { rows: [], nextCursor: null });
+
+    // Local midnight and the ISO week-year are different boundaries. Exercise
+    // the indexed UTC envelope and inclusive civil keys for all four periods.
+    const instants = ['2021-01-01T04:59:59.999Z', '2021-01-01T05:00:00.000Z',
+      '2021-01-04T04:59:59.999Z', '2021-01-04T05:00:00.000Z'];
+    for (const instant of instants) await store.saveHand({ ...hudHand, handId: randomUUID(), startedAt: instant, endedAt: instant });
+    for (const [period, from, to, expected] of [
+      ['day', '2021-01-01', '2021-01-03', [2, 1]], ['week', '2020-W53', '2020-W53', [2, 1, 0]],
+      ['month', '2020-12', '2021-01', [3, 2, 1, 0]], ['year', '2020', '2020', [0]],
+    ]) {
+      const page = await store.getOpportunities({ ...q, metric: 'wsd', period, from, to, timeZone: 'America/New_York' });
+      assert.deepEqual(page.rows.map(r => r.endedAt), expected.map(i => instants[i]), period);
+      assert.equal(page.nextCursor, null);
+    }
+    await assert.rejects(store.getOpportunities({ ...q, cursor: { endedAt, handId: 'invalid' } }), /opportunity query/);
   });

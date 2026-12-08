@@ -1779,6 +1779,14 @@
 #abStatsPanel .ab-stats-grid strong { display:block; font-size:clamp(22px,3.4vw,42px); line-height:1.2; }
 #abStatsPanel .ab-stats-showdown { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 24px; margin:18px 0; }
 #abStatsPanel .ab-stats-showdown strong { margin-right:8px; font-size:20px; }
+#abStatsPanel [data-stat] { position:relative; }
+#abStatsPanel [data-stat] button { font:inherit; color:inherit; border:0; background:none; padding:0; }
+#abStatsPanel [data-stat] button:not(:disabled) { cursor:pointer; text-decoration:underline dotted; text-underline-offset:3px; }
+#abStatsPanel [data-stat] button::after { content:''; position:absolute; inset:0; }
+#abStatsPanel [data-stat]:focus-within { outline:2px solid #ffa25e; outline-offset:-3px; }
+#abStatsChances { padding:12px; border:1px solid #55565c; border-radius:8px; }
+#abStatsChanceList { list-style:none; padding:0; max-height:22rem; overflow:auto; }
+#abStatsChanceList button { width:100%; margin:2px 0; text-align:left; white-space:normal; }
 #abStatsPanel .ab-stats-track { height:7px; margin-top:8px; border-radius:4px; overflow:hidden; background:#424349; }
 #abStatsPanel .ab-stats-track i { display:block; height:100%; background:#ffa25e; }
 #abStatsPanel [data-stat="wsd"] .ab-stats-track i { background:#78b7ff; }
@@ -3111,6 +3119,7 @@
     <p id="abSaveStatus" role="status" aria-live="polite" aria-atomic="true"></p>
     <details id="abSavedHistory" class="ab-history">
       <summary>已保存的牌局 · 历史复盘</summary>
+      <button type="button" class="battle-btn ghost" id="abReturnToStats" hidden>返回指标明细</button>
       <p id="abHistoryStatus" role="status"></p>
       <div class="ab-history-window">
       <section id="abHistoryBrowse" aria-label="历史牌局列表">
@@ -3163,11 +3172,17 @@
       <div id="abStatsHud" hidden>
         <dl class="ab-stats-grid" id="abStatsMetrics"></dl>
         <dl class="ab-stats-showdown" id="abStatsShowdown"></dl>
+        <section id="abStatsChances" aria-labelledby="abStatsChanceTitle" hidden>
+          <h4 id="abStatsChanceTitle"></h4>
+          <p id="abStatsChanceStatus" role="status"></p>
+          <ul id="abStatsChanceList"></ul>
+          <button type="button" id="abStatsChanceMore" class="battle-btn ghost" hidden>加载更多</button>
+        </section>
         <figure><figcaption><strong>累计净盈亏趋势</strong><b id="abStatsTotal"></b></figcaption>
           <svg id="abStatsTrend" role="img" aria-labelledby="abStatsTrendDesc"></svg>
           <small id="abStatsTrendDesc"></small>
         </figure>
-        <p class="ab-stats-note">指标按命中次数 / 机会次数计算；没有机会或缺少记录时显示「—」。</p>
+        <p class="ab-stats-note">点击指标查看每一次机会，选择行动即可复盘。数值按命中次数 / 机会次数计算；没有机会或缺少记录时显示「—」。</p>
       </div>
     </section>
     <h3>分期战绩</h3>
@@ -9384,7 +9399,7 @@ function abConfirmStop() {
 
 /** 只切换工作区的可见性与焦点；牌局和分析工具各自保留状态。 */
 const pageTabs = Array.from(document.querySelectorAll('.page-tabs [role="tab"]'));
-function selectPageTab(selected) {
+function selectPageTab(selected, restoreStats = false) {
   for (const tab of pageTabs) {
     const active = tab === selected;
     tab.tabIndex = active ? 0 : -1;
@@ -9392,7 +9407,7 @@ function selectPageTab(selected) {
     document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
   }
   if (selected.id === 'arenaTab') abShowEngine();
-  updateStatsPage();
+  if (!restoreStats) updateStatsPage();
   selected.focus();
 }
 pageTabs.forEach((tab, index) => {
@@ -10628,7 +10643,62 @@ const updateStatsPage = (() => {
   const metrics = [ ['vpip','VPIP','自愿入池'], ['pfr','PFR','翻前加注'], ['threeBet','3-BET','翻前再加注'],
     ['foldToThreeBet','Fold to 3-Bet','面对 3-bet 弃牌'], ['cBet','C-BET','持续下注'], ['foldToCBet','Fold to C-Bet','面对持续下注弃牌'],
     ['steal','Steal','偷盲'], ['checkRaise','Check/Raise','过牌加注'], ['wtsd','WTSD','摊牌率'], ['wsd','WSD','摊牌胜率'] ];
-  function renderMetrics(rows) {
+  const chances = el('abStatsChances'), chanceList = el('abStatsChanceList'), more = el('abStatsChanceMore');
+  const chanceStatus = el('abStatsChanceStatus'), backToStats = el('abReturnToStats');
+  let chanceVersion = 0;
+  function resetChances() {
+    ++chanceVersion; chances.hidden = true; chanceList.replaceChildren();
+    backToStats.hidden = true; backToStats.onclick = null;
+  }
+  function openChances(key, label, hits, ops, windowFilter) {
+    ++chanceVersion;
+    for (const button of hud.querySelectorAll('[aria-controls="abStatsChances"]')) {
+      button.setAttribute('aria-expanded', String(button.closest('[data-stat]').dataset.stat === key));
+    }
+    el('abStatsChanceTitle').textContent = `${label} 机会明细 · ${hits}/${ops}`;
+    chances.hidden = false; chanceList.replaceChildren();
+    let cursor = null, loadedHits = 0;
+    async function loadBatch() {
+      const request = ++chanceVersion;
+      chanceStatus.textContent = '正在读取机会明细…'; more.disabled = true;
+      try {
+        const response = await fetch('/api/history/opportunities', { method:'POST', mode:'same-origin', redirect:'error',
+          headers:{ 'Content-Type':'application/json' }, signal:AbortSignal.timeout(12000),
+          body:JSON.stringify({ metric:key, timeZone, ...windowFilter, cursor }) });
+        if (!response.ok) throw Error();
+        const {rows, nextCursor} = await response.json();
+        if (request !== chanceVersion) return;
+        for (const row of rows) {
+          const li = document.createElement('li'), button = document.createElement('button');
+          const street = { preflop:'翻牌前', flop:'翻牌', turn:'转牌', river:'河牌', settlement:'结算' }[row.street];
+          const action = { fold:'弃牌', check:'过牌', call:'跟注', bet:'下注', raise:'加注', allin:'全下', settlement:'查看结算' }[row.action];
+          button.type = 'button'; button.className = 'battle-btn ghost';
+          button.textContent = `${row.hit ? '命中' : '未命中'} · ${new Date(row.endedAt).toLocaleString('zh-CN')} · ${row.heroPos.toUpperCase()} · ${street} · ${action} →`;
+          button.onclick = () => {
+            selectPageTab(el('arenaTab'));
+            backToStats.hidden = false;
+            backToStats.onclick = () => { selectPageTab(el('statsTab'), true); button.focus(); backToStats.hidden = true; };
+            openOpportunityReplay(row.handId, row.step);
+          };
+          if (row.hit) loadedHits++;
+          li.append(button); chanceList.append(li);
+        }
+        cursor = nextCursor; more.hidden = !cursor; more.textContent = '加载更多';
+        const n = chanceList.children.length;
+        chanceStatus.textContent = n ? `已列出 ${n} 次机会：命中 ${loadedHits}，未命中 ${n-loadedHits}。${cursor ? '可继续加载。' : ''}`
+          : cursor ? '本批没有匹配机会，可继续加载。' : '此范围内没有匹配机会。';
+        if (!cursor && (n !== ops || loadedHits !== hits)) chanceStatus.textContent += ' 记录与当前面板不一致，请刷新数据后核对。';
+      } catch {
+        if (request !== chanceVersion) return;
+        chanceStatus.textContent = '未能读取机会明细，请检查本机服务或 MySQL 后重试。';
+        more.hidden = false; more.textContent = '重试';
+      } finally { if (request === chanceVersion) more.disabled = false; }
+    }
+    more.hidden = true; more.disabled = false; more.onclick = loadBatch;
+    if (ops) loadBatch(); else chanceStatus.textContent = '此范围内没有该指标的机会。';
+    chances.scrollIntoView({block:'nearest'});
+  }
+  function renderMetrics(rows, windowFilter) {
     const grid = el('abStatsMetrics'), showdown = el('abStatsShowdown');
     grid.replaceChildren(); showdown.replaceChildren();
     for (const [key, label, meaning] of metrics) {
@@ -10640,7 +10710,17 @@ const updateStatsPage = (() => {
         if (!validRate(row[key])) return false;
         hits += row[key].hits; ops += row[key].opportunities; return true;
       });
-      card.dataset.stat = key; term.textContent = bar ? `${label} · ${meaning}` : label;
+      card.dataset.stat = key;
+      const button = document.createElement('button'); button.type = 'button'; button.disabled = !known;
+      button.textContent = bar ? `${label} · ${meaning}` : label;
+      button.setAttribute('aria-label', `查看 ${label} 机会明细`);
+      button.setAttribute('aria-controls', 'abStatsChances'); button.setAttribute('aria-expanded', 'false');
+      button.onclick = () => {
+        if (button.getAttribute('aria-expanded') === 'true') {
+          resetChances(); button.setAttribute('aria-expanded', 'false');
+        } else openChances(key, label, hits, ops, windowFilter);
+      };
+      term.append(button);
       strong.textContent = known ? percent(hits, ops) : '—';
       sample.textContent = [bar ? '' : meaning, known ? `${hits}/${ops}` : '未记录'].filter(Boolean).join(' · ');
       value.append(strong, sample);
@@ -10684,12 +10764,13 @@ const updateStatsPage = (() => {
   const civilDay = date => [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
   async function renderHud() {
     const request = ++hudVersion, windowKey = range.value;
-    hud.hidden = true;
-    let rows = groups, dates;
+    resetChances(); hud.hidden = true;
+    let rows = groups, dates, windowFilter;
     if (windowKey === 'last30') {
       const today = new Date(), start = new Date(today);
       start.setDate(start.getDate() - 29);
       const from = civilDay(start), to = civilDay(today);
+      windowFilter = {period:'day', from, to};
       dates = `${from} 至 ${to}`;
       if (selector.value !== 'day') {
         coverage.textContent = `${dates} · 正在读取逐日数据…`;
@@ -10706,12 +10787,13 @@ const updateStatsPage = (() => {
     if (!rows.length) { coverage.textContent = `${dates || '所选周期'} · 暂无已结算并保存的牌局。`; return; }
     dates ??= rows.length === 1 ? rows[0].period : `${rows.at(-1).period} 至 ${rows[0].period}`;
     coverage.textContent = `${dates} · ${number.format(rows.reduce((sum, r) => sum + r.hands, 0))} 手已结算牌局`;
-    renderMetrics(rows); renderTrend(rows); hud.hidden = false;
+    const bucket = windowKey === 'all' ? null : rows[0].period;
+    renderMetrics(rows, windowFilter ?? { period:selector.value, from:bucket, to:bucket }); renderTrend(rows); hud.hidden = false;
   }
   async function load() {
     if (page.hidden) return;
     const request = ++version, period = selector.value;
-    ++hudVersion; dailyRequest = null; groups = []; coverage.textContent = '';
+    resetChances(); ++hudVersion; dailyRequest = null; groups = []; coverage.textContent = '';
     hud.hidden = true; range.disabled = true; results.hidden = true;
     body.replaceChildren();
     refresh.disabled = true;
@@ -10754,7 +10836,11 @@ const updateStatsPage = (() => {
   refresh.addEventListener('click', load);
   return () => {
     if (!page.hidden) return load();
-    ++version; ++hudVersion; dailyRequest = null;
+    ++version; ++hudVersion; ++chanceVersion; dailyRequest = null;
+    if (!chances.hidden && more.disabled) {
+      more.disabled = false; more.hidden = false; more.textContent = '继续加载';
+      chanceStatus.textContent = '读取已暂停，可以继续加载机会。';
+    }
   };
 })();
 
@@ -10767,7 +10853,7 @@ function _mevMaybeInit() {
 _wireRandButtons();
 
 // 已保存牌局的只读浏览器。只使用持久化快照，不读写实战桌的状态。
-(() => {
+const openOpportunityReplay = (() => {
   const el = id => document.getElementById(id);
   const panel = el('abSavedHistory'), placeholder = el('abReplayPlaceholder'), replay = el('abHistoryReplay');
   const play = el('abReplayPlay'), scrub = el('abReplaySeek'), timeline = el('abReplayStreets');
@@ -10936,7 +11022,7 @@ _wireRandButtons();
     const refunds = final && Array.isArray(hand.pots) ? hand.pots.filter(p => p.refund).map(p => `${pos(p.refund)} ${bb(p.amount)}`).join('、') : '';
     el('abReplaySummary').textContent = final ? `结算原因：${text(hand.reason)} · 获胜位置：${winners || '—'} · 到账（含退回）：${payouts || '—'}${refunds ? ' · 未跟注退回：' + refunds : ''} · 你的盈亏：${bb(hand.net)}` : '';
   }
-  async function loadHand(handId, refresh = false) {
+  async function loadHand(handId, refresh = false, targetStep = 0) {
     if (!local) return;
     const version = ++generation;
     stopPlaying();
@@ -10947,8 +11033,9 @@ _wireRandButtons();
       const data = await post('/api/history/get', { handId });
       if (version !== generation) return;
       if (data.hand?.handId !== handId || !Array.isArray(data.hand.actions) || !Array.isArray(data.hand.seats)) throw Error();
+      if (targetStep > data.hand.actions.length + 1) throw Error();
       hand = data.hand; feedback = Array.isArray(data.feedback) ? data.feedback : [];
-      step = Math.min(step, hand.actions.length + 1);
+      step = refresh ? Math.min(step, hand.actions.length + 1) : targetStep;
       el('abReplayId').textContent = `牌局 #${text(hand.handId)}`;
       renderStep(); placeholder.hidden = true; replay.hidden = false;
       status.textContent = `${date(hand.startedAt)} · ${pos(hand.heroPos)} · 只读复盘`;
@@ -10985,6 +11072,11 @@ _wireRandButtons();
     }, 1400);
   };
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopPlaying(); });
+  return (handId, targetStep) => {
+    panel.open = true;
+    panel.scrollIntoView({block:'start'});
+    loadHand(handId, false, targetStep);
+  };
 })();
 </script>
 

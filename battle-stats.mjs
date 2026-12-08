@@ -1,6 +1,6 @@
 // Order is part of the v2 database format: two decimal digits per metric
 // (hits, opportunities). Each is at most one per hand, except checkRaise (3).
-const metrics = ['vpip', 'pfr', 'threeBet', 'foldToThreeBet', 'cBet', 'foldToCBet', 'steal', 'checkRaise', 'wtsd', 'wsd'];
+export const metrics = Object.freeze(['vpip', 'pfr', 'threeBet', 'foldToThreeBet', 'cBet', 'foldToCBet', 'steal', 'checkRaise', 'wtsd', 'wsd']);
 const counters = () => Object.fromEntries(metrics.map(key => [key, { hits: 0, opportunities: 0 }]));
 export function packStats(counts) {
   return '2:' + metrics.map(key => {
@@ -16,9 +16,22 @@ export function unpackStats(text) {
 
 // Calls are incremental; bets/raises/allins are street totals. cap is the
 // most this seat can put in on this street (chips behind plus current put).
-export function handStats({ heroPos, blinds, initial, seats, actions, board, reason, winners }) {
+function analyzeHand({ heroPos, blinds, initial, seats, actions, board, reason, winners }, metric, trace) {
   const counts = counters();
-  const observe = (key, hit) => { counts[key].opportunities++; if (hit) counts[key].hits++; };
+  let step = 0;
+  function observe(key, hit) {
+    const count = counts[key];
+    const fresh = !count.opportunities || key === 'checkRaise';
+    // Keep the first decision unless a later action converts the same
+    // opportunity to a hit (e.g. limp/back-raise). Don't move a hit again.
+    if (!fresh && (!hit || count.hits)) return;
+    if (fresh) count.opportunities++;
+    if (hit) count.hits++;
+    if (key === metric) {
+      const { street, action } = actions[step - 1] ?? { street: 'settlement', action: 'settlement' };
+      trace[count.opportunities - 1] = { step, street, action, hit };
+    }
+  }
   const players = new Map(seats.map(({ pos, startStack }) => {
     const put = pos === 'sb' || pos === 'bb' ? blinds[pos] : 0;
     return [pos, { put, cap: initial?.stacks?.[pos] != null ? put + initial.stacks[pos] : startStack,
@@ -29,6 +42,7 @@ export function handStats({ heroPos, blinds, initial, seats, actions, board, rea
   let raises = 0, opener, preAggressor, facingThree = false, unopened = true, foldedPre = false;
   let checked = false, facingCBet = false;
   for (const a of actions) {
+    step++;
     if (street !== a.street) {
       for (const p of players.values()) { p.cap -= p.put; p.put = 0; p.acted = false; }
       street = a.street; price = 0; increment = blinds.bb;
@@ -43,13 +57,11 @@ export function handStats({ heroPos, blinds, initial, seats, actions, board, rea
     const contestable = () => [...players.values()].some(q => q !== p && !q.folded && q.cap > price + eps);
     if (street === 'preflop') {
       if (hero) {
-        if (!p.acted) { observe('vpip', false); observe('pfr', false); }
-        if (total > p.put + eps) counts.vpip.hits = 1;
-        if (raised) counts.pfr.hits = 1;
+        observe('vpip', total > p.put + eps);
+        observe('pfr', raised);
         if (raises === 1 && opener !== pos && p.cap + eps >= price + increment &&
             (!p.acted || price - p.put + eps >= increment) && contestable()) {
-          counts.threeBet.opportunities = 1;
-          if (fullRaise) counts.threeBet.hits = 1;
+          observe('threeBet', fullRaise);
         }
         if (unopened && ['co', 'btn', 'sb'].includes(pos) && p.cap > price + eps && contestable()) observe('steal', raised);
         if (facingThree && opener === pos && p.put < price - eps) observe('foldToThreeBet', action === 'fold');
@@ -84,6 +96,7 @@ export function handStats({ heroPos, blinds, initial, seats, actions, board, rea
   }
   // An all-in runout can deal a complete board without a single flop action.
   if (!foldedPre && board?.length >= 3) {
+    step++;
     const showdown = reason === 'showdown' && !players.get(heroPos).folded;
     observe('wtsd', showdown);
     if (showdown) observe('wsd', winners.includes(heroPos)); // Includes splits/side pots, not uncalled refunds.
@@ -91,7 +104,17 @@ export function handStats({ heroPos, blinds, initial, seats, actions, board, rea
   return counts;
 }
 
-function periodKey(period, formatter, instant) {
+export function handStats(hand) {
+  return analyzeHand(hand);
+}
+
+export function handOpportunities(hand, metric) {
+  const trace = [];
+  analyzeHand(hand, metric, trace);
+  return trace;
+}
+
+export function periodKey(period, formatter, instant) {
   const parts = Object.fromEntries(formatter.formatToParts(instant).map(p => [p.type, p.value]));
   const { year, month, day } = parts;
   if (period === 'year') return year;

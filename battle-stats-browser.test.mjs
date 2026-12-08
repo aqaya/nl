@@ -97,9 +97,120 @@ async function exercise() {
   check(byId('abStatsTotal').textContent === '+3 BB' && rows.rows[0].cells[0].textContent === '2026', 'rolling 30 local dates independent of yearly table');
 }
 
-test('我的数据：按需请求、周期切换、样本分母、空状态和重试', {
-  skip: !process.env.CHROME_BIN && '设置 CHROME_BIN 为本机 Chrome 可执行文件路径', timeout:30000,
-}, async t => {
+// Exercise the public drill-down controls with a real, parked live hand and deferred HTTP replies.
+async function exerciseOpportunities() {
+  const el = id => document.getElementById(id);
+  const check = (ok, message) => { if (!ok) throw Error(message); };
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+  const calls = window.mockRequests;
+  let consumed = 0;
+  function take(path, expected) {
+    const call = calls[consumed++];
+    check(call?.path === path && call.init.method === 'POST', `expected POST ${path}, got ${call?.path}`);
+    const body = JSON.parse(call.init.body);
+    check(Object.keys(body).length === Object.keys(expected).length && Object.keys(expected).every(k =>
+      JSON.stringify(body[k]) === JSON.stringify(expected[k])), `unexpected ${path} body: ${call.init.body}; expected ${JSON.stringify(expected)}`);
+    return async (data, status = 200) => {
+      call.resolve({ ok:status === 200, status, json:async () => data });
+      await tick();
+    };
+  }
+  const click = async button => {
+    check(button?.checkVisibility() && !button.disabled, `expected available ${button?.id || 'button'}`);
+    button.click(); await tick();
+  };
+  const select = async (id, value) => {
+    const input = el(id); input.value = value;
+    check(input.value === value, `missing option ${value}`);
+    input.dispatchEvent(new Event('change')); await tick();
+  };
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const dayAgo = days => {
+    const date = new Date(); date.setDate(date.getDate() - days);
+    return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+  };
+  const stat = { hits:1, opportunities:2, pct:50 };
+  const sample = period => ({ period, hands:2, net:1, bb100:50, profitRate:stat, vpip:stat, pfr:stat, threeBet:stat,
+    foldToThreeBet:stat, cBet:stat, foldToCBet:stat, steal:stat, checkRaise:stat, wtsd:stat, wsd:stat });
+  const open = metric => click(document.querySelector(`[data-stat="${metric}"] button`));
+  const chance = (metric, period, from, to, cursor = null) => take('/api/history/opportunities', { metric, period, timeZone, from, to, cursor });
+  const buttons = () => [...document.querySelectorAll('#abStatsChanceList button')];
+  const status = el('abStatsChanceStatus'), more = el('abStatsChanceMore');
+  const live = () => JSON.stringify([autoBattle.active, autoBattle.handOver, autoBattle.capture.handId, autoBattle.actorIdx,
+    autoBattle.seats, autoBattle.pot, autoBattle.deck, autoBattle.board, autoBattle.actionHistory, autoBattle.stats, el('abActions').textContent]);
+  await click(el('arenaTab'));
+  el('abUserPos').value = 'utg'; await click(el('abStartBtn'));
+  check(autoBattle.active && autoBattle.seats[autoBattle.actorIdx].isUser, 'parked at live hero turn');
+  const parked = live();
+  await click(el('statsTab'));
+  const today = dayAgo(0), first = dayAgo(29), year = today.slice(0, 4), years = [year, String(Number(year) - 1)];
+  const daily = { period:'day', timeZone, rows:[dayAgo(2), dayAgo(7)].map(sample) };
+  await take('/api/history/stats', { period:'day', timeZone })(daily);
+  await select('abStatsWindow', 'all');
+  await select('abStatsPeriod', 'year');
+  await take('/api/history/stats', { period:'year', timeZone })({ period:'year', timeZone, rows:years.map(sample) });
+  // Rolling queries must use local day bounds, even when the table groups by year and neither boundary has a hand.
+  await select('abStatsWindow', 'last30');
+  await take('/api/history/stats', { period:'day', timeZone })(daily);
+  await open('vpip');
+  check(status.checkVisibility() && /正在|加载|读取/.test(status.textContent), 'loading opportunities');
+  await chance('vpip', 'day', first, today)({ rows:[], nextCursor:null });
+  check(!buttons().length && !more.checkVisibility() && /无|没有/.test(status.textContent), 'terminal empty range');
+  for (const [value, bound] of [['latest', years[0]], [years[1], years[1]]]) {
+    await select('abStatsWindow', value); await open('vpip');
+    await chance('vpip', 'year', bound, bound)({ rows:[], nextCursor:null });
+  }
+  await select('abStatsWindow', 'all');
+  await open('vpip');
+  const stale = chance('vpip', 'year', null, null);
+  await open('pfr');
+  const miss = { handId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', endedAt:new Date().toISOString(), heroPos:'co', step:3, street:'preflop', action:'call', hit:false };
+  const hit = { ...miss, handId:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', action:'raise', hit:true };
+  const cursor = { endedAt:miss.endedAt, handId:'cccccccc-cccc-4ccc-8ccc-cccccccccccc' };
+  const next = { endedAt:hit.endedAt, handId:hit.handId }, last = { endedAt:miss.endedAt, handId:miss.handId };
+  await chance('pfr', 'year', null, null)({ rows:[], nextCursor:cursor });
+  await stale({ rows:[hit], nextCursor:null });
+  check(!buttons().length && more.checkVisibility() && !more.disabled && /继续|更多/.test(status.textContent),
+    'empty scan page is not exhausted; stale VPIP ignored');
+  await click(more);
+  await chance('pfr', 'year', null, null, cursor)({ rows:[hit], nextCursor:next });
+  await click(more);
+  await chance('pfr', 'year', null, null, next)({}, 503);
+  check(buttons().length === 1 && /重试|失败|不可用/.test(status.textContent), 'failed continuation keeps the first row and reports an error');
+  await click(more);
+  await chance('pfr', 'year', null, null, next)({ rows:[miss], nextCursor:last });
+  const labels = () => buttons().map(b => b.innerText);
+  const [hitLabel, missLabel] = labels();
+  check(buttons().length === 2 && /命中/.test(hitLabel) && !/未命中/.test(hitLabel) && /未命中/.test(missLabel), 'rows distinguish hit from miss: ' + labels());
+  const details = () => JSON.stringify([labels(), status.innerText, el('abStatsChanceTitle').innerText,
+    el('abStatsRows').innerText, el('abStatsCoverage').innerText, el('abStatsTotal').innerText]);
+  const before = details();
+  const target = buttons()[1];
+  target.scrollIntoView({ block:'center' });
+  const box = target.getBoundingClientRect(), middle = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+  check(innerWidth <= 520 && box.left >= 0 && box.right <= innerWidth && target.contains(middle), 'result is reachable at narrow viewport');
+  await click(target);
+  const hand = { ...miss, startedAt:miss.endedAt, seats:[{ pos:'co', holeCards:['Ac','Kd'] }], actions:
+    [['utg','raise'], ['hj','fold'], ['co','call'], ['btn','fold']].map(([pos, action], i) => ({ seq:i+1, pos, action, street:'preflop' })) };
+  // List loading on history open is optional and independent of the targeted hand read.
+  let reads = 0, lists = 0;
+  while (consumed < calls.length) {
+    if (calls[consumed].path === '/api/history/list') { lists++; await take('/api/history/list', { page:1 })({ hands:[] }); }
+    else { reads++; await take('/api/history/get', { handId:miss.handId })({ hand, feedback:[] }); }
+  }
+  check(reads === 1 && lists <= 1 && el('arenaPage').checkVisibility() && el('abHistoryReplay').checkVisibility(), 'targeted history replay opens in arena');
+  check(Number(el('abReplaySeek').value) === miss.step && /CO.*call/.test(el('abReplayAction').innerText), 'opened absolute action 3, not result index');
+  check(live() === parked, 'history jump altered live hand');
+  await click(el('abReturnToStats'));
+  check(calls.length === consumed && el('statsPage').checkVisibility() && el('abStatsWindow').value === 'all' && el('abStatsPeriod').value === 'year', 'return restores scope without refetch');
+  check(before === details() && document.activeElement === buttons()[1], 'return restores original rows, summary, status and focus');
+  await click(more);
+  await chance('pfr', 'year', null, null, last)({ rows:[], nextCursor:null });
+  check(buttons().length === 2 && !more.checkVisibility() && calls.length === consumed && live() === parked, 'restored cursor exhausts without changing live state');
+}
+
+const options = { skip: !process.env.CHROME_BIN && '设置 CHROME_BIN 为本机 Chrome 可执行文件路径', timeout:30000 };
+async function runExercise(t, scenario, browserArgs = []) {
   const html = await readFile(new URL('./poker-range-analyzer.html', import.meta.url), 'utf8');
   // Install before production scripts so an eager initialization request cannot escape the assertion.
   const page = html.replace('<head>', `<head><meta name="battle-chatgpt-status" content="offline"><script>
@@ -111,7 +222,7 @@ test('我的数据：按需请求、周期切换、样本分母、空状态和�
     if (req.url === '/') { res.setHeader('Content-Type', 'text/html; charset=utf-8'); return res.end(page); }
     if (req.url === '/test.js') {
       res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
-      return res.end(`(${exercise})().then(() => 'passed', e => e.stack).then(message => {
+      return res.end(`(${scenario})().then(() => 'passed', e => e.stack).then(message => {
         const report = document.createElement('output'); report.id = 'test-result'; report.textContent = message;
         document.body.replaceChildren(report);
       });`);
@@ -124,6 +235,10 @@ test('我的数据：按需请求、周期切换、样本分母、空状态和�
   const profile = await mkdtemp(join(tmpdir(), 'poker-stats-'));
   t.after(() => rm(profile, { recursive:true, force:true, maxRetries:3 }));
   const { stdout } = await promisify(execFile)(process.env.CHROME_BIN, ['--headless', '--disable-gpu', '--no-first-run',
-    `--user-data-dir=${profile}`, '--virtual-time-budget=5000', '--dump-dom', `http://127.0.0.1:${server.address().port}/`], { timeout:22000, maxBuffer:4 << 20 });
+    ...browserArgs, `--user-data-dir=${profile}`, '--virtual-time-budget=5000', '--dump-dom', `http://127.0.0.1:${server.address().port}/`], { timeout:22000, maxBuffer:4 << 20 });
   assert.equal(stdout.match(/<output id="test-result">([\s\S]*?)<\/output>/)?.[1], 'passed');
-});
+}
+
+test('我的数据：按需请求、周期切换、样本分母、空状态和重试', options, t => runExercise(t, exercise));
+test('指标机会：范围、游标续页与重试、只读复盘和返回明细', options, t =>
+  runExercise(t, exerciseOpportunities, ['--window-size=500,850']));

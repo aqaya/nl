@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createStatsAccumulator } from './battle-stats.mjs';
+import { createStatsAccumulator, handOpportunities, handStats, metrics, packStats, periodKey } from './battle-stats.mjs';
 
 // Same preflop capture format as the table, omitting cards and other fields
 // that the counters must not consult. Amounts on calls are incremental.
@@ -26,6 +26,20 @@ function finish(h, streets, winners, reason = 'showdown') {
 const walk = 'utg fold,hj fold,co fold,btn fold,sb fold';
 const ratio = (hits, opportunities) => ({ hits, opportunities, pct: opportunities ? hits * 100 / opportunities : null });
 function row(h) {
+  const counts = handStats(h);
+  for (const metric of metrics) {
+    const trace = handOpportunities(h, metric);
+    assert.deepEqual({ hits: trace.filter(x => x.hit).length, opportunities: trace.length }, counts[metric], metric);
+    for (const { step, street, action, hit } of trace) {
+      assert.equal(typeof hit, 'boolean');
+      if (metric === 'wtsd' || metric === 'wsd') {
+        assert.deepEqual([step, street, action], [h.actions.length + 1, 'settlement', 'settlement']);
+      } else {
+        const a = h.actions[step - 1];
+        assert.deepEqual([street, action, h.heroPos], [a.street, a.action, a.pos]);
+      }
+    }
+  }
   const a = createStatsAccumulator('day', 'UTC');
   a.add(h);
   return a.result().rows[0];
@@ -139,6 +153,10 @@ test('check-raise counts responding decisions across streets, not hands, checks 
     river: 'bb check,btn check',
   }, ['btn']);
   const r = row(played);
+  assert.deepEqual(handOpportunities(played, 'checkRaise'), [
+    { step: 9, street: 'flop', action: 'call', hit: false },
+    { step: 12, street: 'turn', action: 'raise', hit: true },
+  ]);
   assert.deepEqual(r.checkRaise, ratio(1, 2));
   assert.deepEqual(r.foldToCBet, ratio(0, 1));
   assert.deepEqual(r.wtsd, ratio(1, 1));
@@ -177,6 +195,27 @@ test('runouts count for live all-ins, never for preflop spectators; splits count
   const sideWinner = row({ ...sidePot, payouts: { utg: 60, sb: 10 } });
   assert.deepEqual(sideWinner.wsd, ratio(1, 1));
   assert.deepEqual(sideWinner.profitRate, ratio(0, 1));
+});
+
+test('one preflop opportunity points to its first decision or the later converting hit', () => {
+  const line = 'utg raise 4,hj call 4,co allin 5,btn allin 7,sb fold,bb fold,utg call 3,hj raise 10,utg raise 16,hj raise 24';
+  const h = hand('hj', line, 0, { co: 5, btn: 7 });
+  const firstCall = [{ step: 2, street: 'preflop', action: 'call', hit: true }];
+  const backRaise = [{ step: 8, street: 'preflop', action: 'raise', hit: true }];
+  assert.deepEqual(handOpportunities(h, 'vpip'), firstCall);
+  assert.deepEqual(handOpportunities(h, 'pfr'), backRaise);
+  assert.deepEqual(handOpportunities(h, 'threeBet'), backRaise);
+  const missed = { ...h, actions: [...h.actions.slice(0, 7), ...actions('preflop', 'hj call 3')] };
+  assert.deepEqual(handOpportunities(missed, 'threeBet'), [{ ...firstCall[0], hit: false }]);
+  assert.deepEqual(handOpportunities(hand('bb', walk), 'vpip'), []);
+});
+
+test('storage exports match packed v2 order and accept a reusable local date formatter', () => {
+  assert.deepEqual(metrics, ['vpip', 'pfr', 'threeBet', 'foldToThreeBet', 'cBet', 'foldToCBet', 'steal', 'checkRaise', 'wtsd', 'wsd']);
+  assert.equal(packStats(handStats(hand('sb', walk))), '2:' + ['01', '01', '00', '00', '00', '00', '01', '00', '00', '00'].join(''));
+  const formatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', calendar: 'iso8601',
+    year: 'numeric', month: '2-digit', day: '2-digit' });
+  assert.equal(periodKey('week', formatter, new Date('2021-01-04T07:59:59Z')), '2020-W53');
 });
 
 test('local endedAt drives every period; Sunday, ISO week-year, descending order', () => {
