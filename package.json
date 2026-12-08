@@ -1,0 +1,9 @@
+{
+  "name": "poker-battle-history",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": { "test": "node --test battle-*.test.mjs" },
+  "optionalDependencies": {
+    "mysql2": "^3.26.1"
+  }
+}

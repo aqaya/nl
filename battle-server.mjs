@@ -5,6 +5,8 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { createHistoryStore } from './battle-history.mjs';
+import { handleHistory, isHistoryId, isSequence } from './battle-history-api.mjs';
 
 const page = new URL('./poker-range-analyzer.html', import.meta.url);
 const rangeAssessment = 'rationale 是仅供后台复盘的一段中文策略摘要。用三到五句说明本局最影响选择的因素：结合自己和主要对手的位置、有效筹码、各街行动及尺度，估计双方合理范围，并说明自己的底牌在己方范围中的作用。' +
@@ -15,9 +17,7 @@ const instructions = {
   coach: '你是无限注德州扑克教练。只依据玩家行动当时的公开局面、行动史和玩家自己的底牌，公平点评玩家实际提交的动作和尺度，不要替玩家重新决策。合理打法应予肯定；有更好的选择时简述取舍。不得使用对手底牌、后续公共牌、摊牌结果等事后信息。只输出一个 JSON 对象：comment 是展示给玩家的两三句简明中文纯文本点评，另附 rationale 字符串。' + rangeAssessment,
 };
 
-function publicReply(kind, raw) {
-  let reply;
-  try { reply = JSON.parse(raw); } catch { return null; }
+function publicReply(kind, reply) {
   if (kind === 'coach') return typeof reply?.comment === 'string' && reply.comment.trim() ? reply.comment : null;
   if (!['fold', 'call', 'check', 'raise', 'bet', 'allin'].includes(reply?.action)) return null;
   const { action, amount } = reply;
@@ -69,7 +69,7 @@ function observe(res, route, logger) {
   };
 }
 
-export function battleServer({ client, logger = stdoutLogger } = {}) {
+export function battleServer({ client, logger = stdoutLogger, history = createHistoryStore() } = {}) {
   let model = '';
   async function connection() {
     model = '';
@@ -79,13 +79,21 @@ export function battleServer({ client, logger = stdoutLogger } = {}) {
     model = models.find(m => m.slug === 'gpt-6.2-astra')?.slug || models.find(m => /astra/i.test(m.slug))?.slug || models[0]?.slug || '';
     return model ? '' : '套餐未提供可用模型';
   }
-  return createServer(async (req, res) => {
+  const server = createServer(async (req, res) => {
     const port = req.socket.localPort;
     const host = req.headers.host;
     // Recognize rejected query-bearing requests without ever logging their URL.
     const path = req.url.split('?', 1)[0];
     const route = path === '/api/battle' ? 'battle' : path === '/api/battle/login' ? 'login' : null;
+    const historyRoute = /^\/api\/history\/(save|list|get|stats)$/.exec(path)?.[1];
     const trace = route && observe(res, route, logger);
+    let feedbackRef;
+    function recordFeedback(status, reply) {
+      if (!feedbackRef) return;
+      const row = { ...feedbackRef, status, rationale: typeof reply?.rationale === 'string' ? reply.rationale : '',
+        comment: feedbackRef.kind === 'coach' && typeof reply?.comment === 'string' ? reply.comment : '' };
+      void history.saveFeedback(row).catch(() => logger({ event: 'history_feedback_unavailable', handId: row.handId, seq: row.seq }));
+    }
     const json = (status, value, category = 'none') => {
       if (res.destroyed) return;
       trace?.setError(category);
@@ -100,7 +108,7 @@ export function battleServer({ client, logger = stdoutLogger } = {}) {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' });
         return res.end(html.replace('<head>', `<head><meta name="battle-chatgpt-model" content="${model}"><meta name="battle-chatgpt-status" content="${state}">`));
       }
-      if (!route || req.url !== path || req.method !== 'POST') return json(404, { error: '未找到接口' }, 'invalid_route_or_method');
+      if ((!route && !historyRoute) || req.url !== path || req.method !== 'POST') return json(404, { error: '未找到接口' }, 'invalid_route_or_method');
       if (req.headers.origin !== `http://${host}` || req.headers['content-type']?.split(';')[0] !== 'application/json') return json(403, { error: '仅接受牌桌页面的请求' }, 'invalid_origin_or_content_type');
       if (req.url === '/api/battle/login') {
         await client.signIn({ reconsent: true });
@@ -111,33 +119,53 @@ export function battleServer({ client, logger = stdoutLogger } = {}) {
       let length = 0;
       for await (const chunk of req) {
         length += chunk.length;
-        if (length > 65536) return json(413, { error: '请求过长' }, 'body_too_large');
+        if (length > (historyRoute === 'save' ? 1024 * 1024 : 65536)) return json(413, { error: '请求过长' }, 'body_too_large');
         chunks.push(chunk);
       }
       let input;
       try { input = JSON.parse(Buffer.concat(chunks).toString()); }
       catch { return json(400, { error: '请求不是有效 JSON' }, 'invalid_json'); }
+      if (historyRoute) return await handleHistory(historyRoute, input, history, json);
       if (!input || typeof input.kind !== 'string' || !Object.hasOwn(instructions, input.kind)) return json(400, { error: '对战请求无效' }, 'invalid_kind');
       trace.setKind(input.kind);
       if (typeof input.prompt !== 'string' || !input.prompt.trim()) return json(400, { error: '对战请求无效' }, 'invalid_prompt');
+      if ([input.handId, input.seq, input.requestId].some(v => v !== undefined)) {
+        if (!isHistoryId(input.handId) || !isSequence(input.seq) || !isHistoryId(input.requestId)) return json(400, { error: '行动编号无效' }, 'invalid_history_ref');
+        if (history) feedbackRef = { kind: input.kind, handId: input.handId, seq: input.seq, requestId: input.requestId };
+      }
       if (!model) {
         const status = await connection();
-        if (status) return json(403, { error: status }, 'connection_unavailable');
+        if (status) {
+          recordFeedback('unavailable');
+          return json(403, { error: status }, 'connection_unavailable');
+        }
       }
       if (res.destroyed) return;
       const options = { model, input: [{ role: 'user', content: input.prompt }], instructions: instructions[input.kind], signal: AbortSignal.timeout(60000) };
       trace.modelCall(options);
       const { text } = await client.streamResponse(options);
       if (typeof text === 'string') trace.modelOutput(text);
-      if (typeof text !== 'string' || !text.trim()) return json(502, { error: 'ChatGPT 未返回决策文本' }, 'empty_response');
-      const publicText = publicReply(input.kind, text);
-      if (!publicText) return json(502, { error: 'ChatGPT 回复格式无效' }, 'invalid_response');
+      if (typeof text !== 'string' || !text.trim()) {
+        recordFeedback('empty_response');
+        return json(502, { error: 'ChatGPT 未返回决策文本' }, 'empty_response');
+      }
+      let reply;
+      try { reply = JSON.parse(text); } catch { /* Invalid replies must not be returned to the table. */ }
+      const publicText = publicReply(input.kind, reply);
+      if (!publicText) {
+        recordFeedback('invalid_response');
+        return json(502, { error: 'ChatGPT 回复格式无效' }, 'invalid_response');
+      }
+      recordFeedback('ok', reply);
       return json(200, { text: publicText });
     } catch (err) {
       const [code, error, category] = problem(err);
+      recordFeedback(category);
       return json(code, { error }, category);
     }
   });
+  if (history) server.once('close', () => { void history.close().catch(() => {}); });
+  return server;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

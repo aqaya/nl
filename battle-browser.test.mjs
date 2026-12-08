@@ -104,13 +104,29 @@ async function browser(t, url, mobile) {
     await waitFor(`autoBattle.street === '${street}' && abStatus.textContent.includes('轮到你行动') && abActions.querySelector('[data-ab-action="${action}"]')`);
     return evaluate('abStatus.textContent');
   };
-  return { evaluate, waitFor, hitPoint, click, arrow, tab, assertPage, start, history, score, hero };
+  const reload = async () => {
+    const ready = new Promise(resolve => { loaded = resolve; });
+    await command('Page.reload', { ignoreCache: true });
+    await ready;
+  };
+  return { evaluate, waitFor, hitPoint, click, arrow, tab, assertPage, start, history, score, hero, reload };
 }
 
 async function arena(t, mode) {
   let sharing = mode === 'error';
   const decisions = [], coaches = [], queue = [], calls = [], gates = [];
-  const server = battleServer({ logger: r => { if (r.route === 'battle' && r.event === 'end') calls.push(r.kind); }, client: {
+  const saves = [], feedback = [], historyRequests = [];
+  const store = {
+    async saveHand(snapshot) { saves.push(snapshot); },
+    async saveFeedback(row) { feedback.push(row); },
+    async listHands(page) { return saves.slice((page - 1) * 20, page * 20).map(({ handId, startedAt, heroPos, net }) => ({ handId, startedAt, heroPos, net })); },
+    async getHand(id) {
+      const hand = saves.find(s => s.handId === id);
+      return hand ? { hand, feedback: feedback.filter(f => f.handId === id) } : null;
+    },
+    async getStats(period, timeZone) { return { period, timeZone, rows: [] }; }, async close() {},
+  };
+  const server = battleServer({ history: store, logger: r => { if (r.route === 'battle' && r.event === 'end') calls.push(r.kind); }, client: {
     getSession: async () => ({ status: sharing ? 'connected' : 'disconnected', sharing }),
     signIn: async () => { sharing = true; }, listModels: async () => [{ slug: 'test-model' }],
     streamResponse: async ({ instructions, input }) => {
@@ -129,9 +145,10 @@ async function arena(t, mode) {
       assert.ok(step, 'unexpected model turn');
       step.started.resolve();
       if (step.gate) await step.gate.promise;
-      return { text: JSON.stringify({ action: step.action, amount: step.amount, rationale: '测试决策依据' }) };
+      return { text: JSON.stringify({ action: step.action, amount: step.amount, rationale: `测试决策依据 #${decisions.length}` }) };
     },
   } });
+  server.on('request', req => { if (req.url.startsWith('/api/history/')) historyRequests.push(req.url); });
   const plan = (action, amount = 0, hold = false) => {
     const step = { action, amount, started: Promise.withResolvers(), gate: hold && Promise.withResolvers() };
     queue.push(step);
@@ -152,7 +169,7 @@ async function arena(t, mode) {
   assert.equal(await app.evaluate(`document.querySelector('#abMode, #abPracticePanel') === null`), true);
   await app.hitPoint(app.tab('analysis'), false);
   await app.hitPoint(app.tab('arena'), false);
-  return { ...app, decisions, coaches, calls, plan, submit };
+  return { ...app, decisions, coaches, calls, plan, submit, saves, historyRequests };
 }
 
 const action = name => `#abActions [data-ab-action="${name}"]`;
@@ -183,49 +200,74 @@ test('浏览器模型日志与每次实际请求及完整回复一致，不含�
   assert.doesNotMatch(JSON.stringify(logs), /private-test-key|x-api-key/);
 });
 
-test('训练发牌：各深度与位置按 80% 命中，自定义范围按组合及频率抽样', options, async t => {
+test('实战按同一副牌轮流发牌，保存的位置范围不影响底牌', options, async t => {
   const { evaluate, click, tab, start, hero } = await arena(t, 'offline');
-  const results = await evaluate(`(() => {
-    const random = Math.random;
-    let seed = 123456;
-    Math.random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2**32;
-    try {
-      const hits = [];
-      for (const game of ['6max-100bb','6max-50bb','6max-25bb','6max-200bb']) {
-        const rangeGame = game === '6max-200bb' ? '6max-100bb' : game;
-        for (const pos of AB_POSITIONS_6MAX) {
-          const entry = RANGE_DB[rangeGame][pos === 'hj' && rangeGame !== '6max-100bb' ? 'mp' : pos];
-          const range = parseRangeString(pos === 'bb' ? entry.defend : entry.open);
-          let count = 0;
-          for (let i = 0; i < 1000; i++) count += Number(range.get(abHoleCardsToKey(abPickHeroCards(game,pos))) > 0);
-          hits.push(count);
-        }
-      }
-      _savePresetToLS('utg', 'AA, AKo:25, AKs:0');
-      const counts = {AA:0, AKo:0};
-      for (let i = 0; i < 3000; i++) {
-        const key = abHoleCardsToKey(abPickHeroCards('6max-25bb','utg'));
-        if (key in counts) counts[key]++;
-      }
-      return {hits, counts};
-    } finally { Math.random = random; }
-  })()`);
-  assert.ok(results.hits.every(n => n > 750 && n < 850), String(results.hits));
-  assert.ok(Math.abs(results.counts.AA - 1600) < 100);
-  assert.ok(Math.abs(results.counts.AKo - 800) < 100);
   await click(tab('arena'));
-  await evaluate(`{ _savePresetToLS('utg', 'AA'); const random = Math.random; Math.random = () => { Math.random = random; return 0.79999; }; }`);
+  await evaluate(`_savePresetToLS('utg', 'AA')`);
   assert.equal(await evaluate('abGameType.value'), '6max-100bb');
   await evaluate(`abGameType.value = '6max-200bb'`);
   await start('utg'); await hero('preflop','call');
   assert.deepEqual(await evaluate('[autoBattle.pot, ...autoBattle.seats.map(s => s.stack)]'), [1.5,200,200,200,200,199.5,199]);
   assert.match(await evaluate('abStage.textContent'), /6人 200BB/);
   assert.equal(await evaluate(`abActions.querySelector('[data-ab-size]').lastElementChild.value`), '200');
-  assert.deepEqual(await evaluate(`[abHoleCardsToKey(autoBattle.seats.find(s => s.isUser).holeCards), new Set([...autoBattle.deck, ...autoBattle.seats.flatMap(s => s.holeCards)]).size]`), ['AA',52]);
+  assert.deepEqual(await evaluate(`[abHoleCardsToKey(autoBattle.seats.find(s => s.isUser).holeCards), new Set([...autoBattle.deck, ...autoBattle.seats.flatMap(s => s.holeCards)]).size]`), ['KK',52]);
 });
 
-test('完整六人桌：逐轮发牌、真实下注线、跨街行动摘要及独立点评', options, async t => {
-  const { evaluate, waitFor, click, tab, arrow, assertPage, start, history, score, hero, decisions, coaches, calls, plan, submit } = await arena(t, 'model');
+async function openReplay({ click, evaluate, waitFor }) {
+  if (!await evaluate('abSavedHistory.open')) await click('#abSavedHistory > summary');
+  else await click('#abHistoryRefresh');
+  await waitFor(`abHistoryList.querySelector('button')`);
+  assert.deepEqual(await evaluate(`[...abHistoryList.querySelectorAll('button')].map(el => /BTN.*盈亏.*-11 BB/.test(el.innerText))`), [true]);
+  await click('#abHistoryList button');
+  await waitFor('abHistoryReplay.checkVisibility() && abReplayPrev.disabled');
+}
+
+// Compare the read-only replay to the hand actually played, not to a pre-seeded capture.
+async function walkReplay(app, actions, comments) {
+  const { evaluate, click } = app;
+  let pot = 1.5, decision = 0, coach = 0;
+  const stacks = { utg:100, hj:100, co:100, btn:100, sb:99.5, bb:99 }, contributed = { sb:0.5, bb:1 };
+  for (let step = 0; step <= actions.length; step++) {
+    const [street, pos, act, amount] = actions[step - 1] || ['preflop'];
+    if (step) {
+      await click('#abReplayNext');
+      if (step > 1 && actions[step - 2][0] !== street) for (const p in contributed) contributed[p] = 0;
+      const paid = act === 'call' ? amount : ['bet','raise','allin'].includes(act) ? amount - (contributed[pos] || 0) : 0;
+      contributed[pos] = (contributed[pos] || 0) + paid;
+      stacks[pos] -= paid; pot += paid;
+    }
+    const ui = await evaluate(`({ title:abReplayStep.innerText, all:abHistoryReplay.innerText, action:abReplayAction.innerText,
+      feedback:abReplayFeedback.innerText, board:abReplayBoard.innerText, pot:abReplayPot.innerText, summary:abReplaySummary.innerText,
+      seats:[...abReplaySeats.children].map(el => el.innerText) })`);
+    assert.ok(ui.title.startsWith(`${step} / ${actions.length + 1}`), ui.title);
+    assert.match(ui.pot, new RegExp(`：${pot} BB$`));
+    assert.equal(ui.summary, '');
+    assert.equal(ui.seats.length, 6);
+    for (const [p, stack] of Object.entries(stacks)) assert.ok(ui.seats.some(s => s.startsWith(p.toUpperCase()) && s.includes(`· ${stack} BB`)), `${p}: ${stack} at step ${step}`);
+    const count = { preflop:0, flop:3, turn:4, river:5 }[street];
+    for (const c of board.slice(0, count)) assert.match(ui.board, cardPattern(c));
+    for (const c of holes.btn) assert.match(ui.seats.join(' '), cardPattern(c));
+    for (const c of [...board.slice(count), ...Object.entries(holes).filter(([p]) => p !== 'btn').flatMap(([,cs]) => cs)]) assert.doesNotMatch(ui.all, cardPattern(c));
+    if (!step) { assert.match(ui.action, /盲注/); continue; }
+    assert.ok(ui.action.includes(pos.toUpperCase()) && ui.action.includes(act) && ui.action.includes(`${amount} BB`), ui.action);
+    if (pos === 'btn') {
+      const comment = comments[coach++];
+      if (comment) { assert.ok(ui.feedback.includes(comment), ui.feedback); assert.match(ui.feedback, /测试点评依据/); }
+      else assert.match(ui.feedback, /暂无/);
+    } else assert.ok(ui.feedback.endsWith(`测试决策依据 #${++decision}`), ui.feedback);
+  }
+  await click('#abReplayNext');
+  assert.equal(await evaluate('abReplayNext.disabled'), true);
+  assert.match(await evaluate('abReplaySummary.innerText'), /UTG.*28\.5 BB.*盈亏.*-11 BB/);
+  for (const c of board) assert.match(await evaluate('abReplayBoard.innerText'), cardPattern(c));
+  const seats = await evaluate('abReplaySeats.innerText');
+  for (const c of Object.values(holes).flat()) assert.match(seats, cardPattern(c));
+  assert.match(seats, /UTG · 117\.5 BB/);
+}
+
+test('完整六人桌：逐轮发牌、真实下注线、跨街行动摘要、独立点评及持久化复盘', options, async t => {
+  const app = await arena(t, 'model');
+  const { evaluate, waitFor, click, tab, arrow, assertPage, start, history, score, hero, decisions, coaches, calls, plan, submit, saves, historyRequests } = app;
   await click('.tools-tabs [data-tool="potodds"]');
   await click(tab('analysis'));
   await arrow('ArrowRight'); await assertPage('arena', true);
@@ -242,7 +284,6 @@ test('完整六人桌：逐轮发牌、真实下注线、跨街行动摘要及�
   plan('bet', 2); plan('call'); // UTG bets and HJ calls before BTN raises.
   plan('raise', 8); plan('fold'); // UTG reopens the betting and HJ folds.
   plan('check'); plan('check'); // UTG on the turn and river.
-  await evaluate(`abPickHeroCards = () => ${JSON.stringify(holes.btn)}`);
   await start('btn'); await utg.started.promise;
   assert.deepEqual(await history(), []);
   assert.equal(await evaluate('autoBattle.seats[autoBattle.actorIdx].pos'), 'utg');
@@ -312,6 +353,11 @@ test('完整六人桌：逐轮发牌、真实下注线、跨街行动摘要及�
   const colors = await evaluate(`Array.from(abStage.querySelectorAll('.hand-card'), c => [c.textContent.slice(-1), getComputedStyle(c).color])`);
   assert.equal(new Set(colors.map(([s]) => s)).size, 4);
   for (const [s,c] of colors) assert.equal(c, ['♠','♣'].includes(s) ? 'rgb(45, 52, 54)' : 'rgb(214, 48, 49)', s);
+  await click('#abSavedHistory > summary');
+  await waitFor(`abHistoryStatus.textContent.includes('暂无已保存')`);
+  assert.deepEqual(saves, []);
+  assert.equal(historyRequests.includes('/api/history/save'), false, 'no save before river settlement');
+  await click('#abSavedHistory > summary');
   // Await the actual async UI continuation, not a sleep, when delivering a stale reply below.
   await evaluate(`{ const coach = abCoachAction; abCoachAction = (...args) => window.lastCoach = coach(...args); }`);
   await submit(action('check'));
@@ -332,15 +378,44 @@ test('完整六人桌：逐轮发牌、真实下注线、跨街行动摘要及�
   assert.equal(Number(completed[2]), -11, 'BTN invested 3 preflop and 8 on the flop; KK wins');
   await click(tab('analysis')); await click(tab('arena'));
   assert.deepEqual(await score(), completed);
+  const played = await history();
+  await waitFor(`abSaveStatus.textContent.includes('已保存')`);
+  assert.equal(saves.length, 1);
+  assert.deepEqual(saves[0].actions.map(({street,pos,action,amount}) => [street,pos,action,amount]), played);
   await start('utg');
   assert.match(await hero('preflop','call'), first);
+  const modelCalls = [decisions.length, coaches.length];
+  const live = () => evaluate('[autoBattle.actorIdx, autoBattle.board, autoBattle.pot, autoBattle.actionHistory, autoBattle.stats, abActions.innerText]');
+  const parked = await live();
+  await openReplay(app);
+  await walkReplay(app, played, ['记录翻前跟注。', advice, null, '记录转牌过牌。', null]);
+  await click('#abReplayPrev'); // The river coach is still outstanding, in the next live hand.
+  assert.match(await evaluate('abReplayFeedback.innerText'), /暂无/);
   coaches[4].resolve({ text: '上手的河牌点评' });
   await evaluate('window.lastCoach');
+  await click('#abReplayRefresh');
+  await waitFor(`abReplayFeedback.innerText.includes('上手的河牌点评')`);
+  assert.match(await evaluate('abReplayStep.innerText'), /river/);
+  assert.deepEqual(await live(), parked, 'replay must leave the live turn and stats untouched');
   assert.equal(await evaluate(`document.querySelectorAll('#abCoach li').length`), 0);
   assert.doesNotMatch(await evaluate('abCoach.textContent'), /上手的河牌点评/);
   assert.deepEqual(await score(), completed);
   await click('#abStopBtn');
   assert.equal(await evaluate(`abStage.querySelectorAll('.battle-seat:not(.hero) .hand-card').length`), 0);
+  await app.reload();
+  await click(tab('arena'));
+  const refreshed = await score();
+  const requestsBeforeReplay = historyRequests.length;
+  await openReplay(app);
+  await click('#abReplayNext');
+  assert.match(await evaluate('abReplayFeedback.innerText'), /测试决策依据 #1/);
+  await click('#abHistoryBack');
+  await waitFor(`abHistoryList.querySelector('button')`);
+  assert.deepEqual(await score(), refreshed);
+  assert.deepEqual(historyRequests.slice(requestsBeforeReplay).filter(p => p !== '/api/history/stats'), ['/api/history/list','/api/history/get','/api/history/list']);
+  assert.equal(historyRequests.filter(p => p === '/api/history/save').length, 1, 'no second save on stop, reload or replay');
+  assert.equal(saves.length, 1);
+  assert.deepEqual([decisions.length, coaches.length], modelCalls, 'history navigation must not invoke AI');
   assert.deepEqual(calls.sort(), [...Array(decisions.length).fill('decision'), ...Array(5).fill('coach')].sort(), 'no preset requests');
 });
 
@@ -396,11 +471,11 @@ test('玩家弃牌后旁观：AI 继续到摊牌，或只剩一人时直接收�
 
 for (const [mode, source] of [['error','本地策略（ChatGPT 回退）'], ['offline','本地策略（离线）']]) {
   test(`决策来源与玩家点评：${source}`, options, async t => {
-    const { evaluate, waitFor, click, tab, hitPoint, start, hero, score, decisions, calls } = await arena(t, mode);
+    const { evaluate, waitFor, click, tab, hitPoint, start, hero, score, decisions, calls, saves, historyRequests } = await arena(t, mode);
     const width = async () => assert.ok(await evaluate('document.scrollingElement.scrollWidth <= 390'), 'mobile horizontal overflow');
     if (mode === 'offline') await width();
     await click(tab('arena'));
-    const fields = await evaluate(`Array.from(document.querySelectorAll('.arena-field :is(label, select)'), el => {
+    const fields = await evaluate(`Array.from(document.querySelectorAll('.arena-settings .arena-field :is(label, select)'), el => {
       const { left, right, top, height } = el.getBoundingClientRect();
       return { left, right, center: top + height / 2 };
     })`);
@@ -435,6 +510,10 @@ for (const [mode, source] of [['error','本地策略（ChatGPT 回退）'], ['of
     await click('#abStopBtn');
     assert.match(await evaluate('abStatus.textContent'), /不计入成绩/);
     assert.deepEqual(await score(), before);
+    await click('#abSavedHistory > summary');
+    await waitFor(`abHistoryStatus.textContent.includes('暂无已保存')`);
+    assert.deepEqual(saves, []);
+    assert.equal(historyRequests.includes('/api/history/save'), false, 'stop must not even attempt to save the partial hand');
     assert.deepEqual(calls, mode === 'error' ? ['decision'] : [], 'offline mode must not contact the model');
   });
 }

@@ -1,18 +1,22 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { request } from 'node:http';
 import test from 'node:test';
 import { battleServer } from './battle-server.mjs';
 
-async function start(t, client, onLog = () => {}) {
+async function start(t, client, onLog = () => {}, history = null) {
   const logs = [];
-  const server = battleServer({ client, logger: record => { logs.push(record); onLog(record); } });
+  const server = battleServer({ client, history, logger: record => { logs.push(record); onLog(record); } });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const post = (kind, from = origin, route = '/api/battle') => fetch(origin + route, { method: 'POST', headers: { Origin: from, 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, prompt: '测试牌局 JSON' }) });
-  return { origin, post, logs };
+  const send = (route, body, { from = origin, type = 'application/json', raw = false } = {}) => fetch(origin + route, {
+    method: 'POST', headers: { Origin: from, 'Content-Type': type }, body: raw ? body : JSON.stringify(body),
+  });
+  const post = (kind, from, route = '/api/battle') => send(route, { kind, prompt: '测试牌局 JSON' }, { from });
+  return { origin, send, post, logs };
 }
 
 // Every received request has one start, zero or one inference call, and one terminal record.
@@ -167,14 +171,15 @@ test('推理中断开后只记录一次终态，即使模型稍后失败', { tim
   const started = new Promise(resolve => { called = resolve; });
   const waiting = new Promise((_, reject) => { finishModel = reject; });
   const terminal = new Promise(resolve => { closed = resolve; });
-  const { origin, logs } = await start(t, {
+  const store = fakeHistory(), handId = randomUUID();
+  const { origin, logs, send } = await start(t, {
     getSession: async () => ({ status: 'connected', sharing: true }),
     listModels: async () => [{ slug: 'private-model' }],
     streamResponse: () => { called(); return waiting; },
-  }, record => { if (record.event === 'end') closed(); });
+  }, record => { if (record.event === 'end') closed(); }, store);
   const req = request(origin + '/api/battle', { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' } });
   req.on('error', () => {}); // Expected socket hang-up from destroy().
-  req.end(JSON.stringify({ kind: 'decision', prompt: 'private-prompt' }));
+  req.end(JSON.stringify({ kind: 'decision', prompt: 'private-prompt', handId, seq: 1, requestId: randomUUID() }));
   await started;
   req.destroy();
   await terminal;
@@ -183,4 +188,124 @@ test('推理中断开后只记录一次终态，即使模型稍后失败', { tim
   assert.deepEqual(checkTraces(logs), [['battle', 'decision', 'other', 'abort', 499, 'client_abort']]);
   assert.equal(logs.find(r => r.event === 'model_call').prompt, 'private-prompt');
   assert.doesNotMatch(JSON.stringify(logs), /private-error|private-model/);
+  assert.equal((await send('/api/history/get', { handId })).status, 404);
+  assert.deepEqual(await (await send('/api/history/list', { page: 1 })).json(), { hands: [] });
+});
+
+// Storage boundary only: the HTTP server must select feedback, not the test double.
+function fakeHistory() {
+  const hands = new Map(), rows = [], calls = [];
+  return {
+    calls, rows,
+    async saveHand(hand) { calls.push('save'); if (!hands.has(hand.handId)) hands.set(hand.handId, hand); },
+    async saveFeedback(row) { calls.push('feedback'); if (!rows.some(r => r.requestId === row.requestId)) rows.push(row); },
+    async listHands(page) {
+      calls.push(['list', page]);
+      return [...hands.values()].slice((page - 1) * 20, page * 20).map(({ handId, startedAt, endedAt, heroPos, net }) => ({ handId, startedAt, endedAt, heroPos, net }));
+    },
+    async getHand(id) { calls.push(['get', id]); return hands.has(id) ? { hand: hands.get(id), feedback: rows.filter(f => f.handId === id) } : null; },
+    async getStats(period, timeZone) { calls.push(['stats', period, timeZone]); return { period, timeZone, rows: [] }; },
+    async close() {},
+  };
+}
+
+function walk() {
+  const positions = ['utg', 'hj', 'co', 'btn', 'sb', 'bb'];
+  const stacks = { utg: 100, hj: 100, co: 100, btn: 100, sb: 99.5, bb: 99 };
+  const initial = { board: [], pot: 1.5, stacks };
+  return {
+    handId: randomUUID(), startedAt: '2026-12-08T12:00:00.000Z', endedAt: '2026-12-08T12:01:00.000Z',
+    heroPos: 'hj', net: 0, blinds: { sb: 0.5, bb: 1 }, initial,
+    seats: positions.map((pos, i) => ({ pos, startStack: 100, holeCards: [`${i + 2}s`, `${i + 2}c`] })),
+    actions: positions.slice(0, -1).map((pos, i) => ({ ...initial, seq: i + 1, street: 'preflop', pos, action: 'fold', amount: 0, source: i === 1 ? '玩家' : '模型', requestId: randomUUID() })),
+    board: [], pot: 1.5, winners: ['bb'], payouts: { bb: 1.5 }, reason: '其他人均已弃牌',
+  };
+}
+
+const model = streamResponse => ({ getSession: async () => ({ status: 'connected', sharing: true }), listModels: async () => [{ slug: 'test' }], streamResponse });
+const ref = (hand, seq) => ({ handId: hand.handId, seq, requestId: hand.actions[seq - 1].requestId });
+const battle = (kind, reference) => ({ kind, prompt: 'test prompt', ...reference });
+
+test('历史接口只接受同源 JSON POST；不完整结算或无效行动编号不访问存储或模型', async t => {
+  const store = fakeHistory(), hand = walk();
+  const { send, origin, logs } = await start(t, {}, undefined, store);
+  const routes = { save: hand, list: { page: 1 }, get: { handId: hand.handId }, stats: { period: 'day', timeZone: 'UTC' } };
+  for (const [route, body] of Object.entries(routes)) {
+    const path = '/api/history/' + route;
+    assert.equal((await send(path, body, { from: 'https://example.invalid' })).status, 403, route);
+    assert.equal((await send(path, body, { type: 'text/plain' })).status, 403, route);
+    assert.equal((await fetch(origin + path)).status, 404, route);
+    assert.equal((await send(path, '{', { raw: true })).status, 400, route);
+  }
+  for (const [route, body] of [
+    ['list', { page: 0 }], ['get', { handId: 'invalid' }], ['stats', { period: 'minute', timeZone: 'UTC' }],
+    ['stats', { period: 'day', timeZone: 'Not/A_Zone' }], ['save', { ...hand, endedAt: undefined }],
+    ['save', { ...hand, winners: [] }], ['save', { ...hand, actions: [{ ...hand.actions[0], seq: 2 }] }],
+  ]) assert.equal((await send('/api/history/' + route, body)).status, 400, route);
+  const valid = ref(hand, 1);
+  for (const invalid of [{ seq: 1 }, { ...valid, seq: 0 }, { ...valid, seq: 1.5 }, { ...valid, requestId: 'invalid' },
+    { ...valid, handId: '11111111-1111-1111-8111-111111111111' }]) {
+    assert.equal((await send('/api/battle', battle('decision', invalid))).status, 400);
+  }
+  assert.ok(!logs.some(r => r.event === 'model_call'));
+  assert.deepEqual(store.calls, []);
+  assert.deepEqual(await (await send('/api/history/stats', routes.stats)).json(), { period: 'day', timeZone: 'UTC', rows: [] });
+  assert.deepEqual(store.calls, [['stats', 'day', 'UTC']]);
+});
+
+test('只有结算快照可见；重送不重复，仅返回实际行动的请求，迟到的点评属于原手', { timeout: 8000 }, async t => {
+  const store = fakeHistory(), hand = walk(), next = walk();
+  const started = Promise.withResolvers(), coach = Promise.withResolvers();
+  const { send } = await start(t, model(async ({ input }) => {
+    const prompt = input[0].content;
+    if (prompt === 'late') { started.resolve(); await coach.promise; }
+    return { text: JSON.stringify(prompt === 'invalid' ? {} : { action: 'fold', comment: prompt, rationale: prompt + ' rationale' }) };
+  }), undefined, store);
+  t.after(() => coach.resolve());
+  const inference = (kind, reference, prompt) => send('/api/battle', { ...battle(kind, reference), prompt });
+  const list = async () => (await (await send('/api/history/list', { page: 1 })).json()).hands.map(h => h.handId);
+  const get = h => send('/api/history/get', { handId: h.handId });
+  const decision = ref(hand, 1), hero = ref(hand, 2);
+  assert.equal((await inference('decision', { ...decision, requestId: randomUUID() }, 'invalid')).status, 502);
+  // A well-formed model response is still not necessarily the one applied by the client.
+  assert.equal((await inference('decision', { ...decision, requestId: randomUUID() }, 'unused')).status, 200);
+  for (let retry = 0; retry < 2; retry++) {
+    assert.deepEqual(await (await inference('decision', decision, 'selected')).json(), { text: '{"action":"fold"}' });
+  }
+  assert.equal((await inference('decision', { ...ref(hand, 3), seq: 4 }, 'wrong step')).status, 200);
+  assert.equal((await inference('coach', ref(hand, 4), 'wrong kind')).status, 200);
+  const late = inference('coach', hero, 'late');
+  await started.promise;
+  assert.equal((await get(hand)).status, 404);
+  assert.deepEqual(await list(), []);
+  assert.ok(store.rows.some(r => r.requestId === decision.requestId && r.rationale === 'selected rationale'));
+  for (let attempt = 0; attempt < 2; attempt++) assert.equal((await send('/api/history/save', hand)).status, 200);
+  assert.deepEqual(await list(), [hand.handId]);
+  const chosen = { ...decision, kind: 'decision', status: 'ok', comment: '', rationale: 'selected rationale' };
+  assert.deepEqual(await (await get(hand)).json(), { hand, feedback: [chosen] });
+  assert.equal((await inference('decision', ref(next, 1), 'next hand')).status, 200);
+  coach.resolve();
+  assert.deepEqual(await (await late).json(), { text: 'late' });
+  assert.equal((await get(next)).status, 404);
+  assert.deepEqual(await list(), [hand.handId]);
+  assert.deepEqual(await (await get(hand)).json(), { hand, feedback: [chosen, { ...hero, kind: 'coach', status: 'ok', comment: 'late', rationale: 'late rationale' }] });
+});
+
+test('缺少数据库或反馈写入阻塞、失败都不阻止正常决策和点评', { timeout: 5000 }, async t => {
+  const pending = Promise.withResolvers(), hand = walk();
+  const failing = fakeHistory();
+  let writes = 0;
+  failing.saveFeedback = async () => { if (++writes === 1) await pending.promise; throw Error('private database details'); };
+  failing.saveHand = async () => { throw Error('private database details'); };
+  try {
+    for (const store of [null, failing]) {
+      const { send } = await start(t, model(async () => ({ text: '{"action":"fold","comment":"OK","rationale":"private"}' })), undefined, store);
+      assert.deepEqual(await (await send('/api/battle', battle('decision', ref(hand, 1)))).json(), { text: '{"action":"fold"}' });
+      assert.deepEqual(await (await send('/api/battle', battle('coach', ref(hand, 2)))).json(), { text: 'OK' });
+      const r = await send('/api/history/save', hand);
+      assert.equal(r.status, 503);
+      assert.doesNotMatch(await r.text(), /private/);
+    }
+    assert.equal(writes, 2);
+  } finally { pending.resolve(); }
 });

@@ -1716,6 +1716,21 @@
 .arena-hand-controls button { min-height:40px; }
 #abStartBtn { background:#97e9c8; color:#123d33; }
 .arena-deal-hint { margin-top:10px; font-size:13px; }
+#abSaveStatus, #abHistoryStatus { color:#c1d1cf; font-size:13px; }
+#abSavedHistory { margin-top:14px; padding:10px 14px; border:1px solid #395057; border-radius:8px; background:#203238; overflow-wrap:anywhere; }
+#abSavedHistory summary { font-weight:650; }
+.ab-replay-controls { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:8px 0; }
+#abHistoryList, #abReplaySeats { padding-inline-start:1.5em; }
+#abHistoryList button { text-align:start; margin:2px 0; }
+#abReplayFeedback { white-space:pre-line; }
+#abStatsPanel { margin-top:14px; padding:10px 14px; border:1px solid #395057; border-radius:8px; background:#203238; }
+#abStatsPanel summary { cursor:pointer; font-weight:650; }
+#abStatsPanel .ab-stats-controls { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:10px 0; }
+#abStatsPanel .ab-stats-note, #abStatsZone, #abStatsStatus { color:#c1d1cf; font-size:13px; }
+#abStatsPanel .ab-stats-scroll { overflow-x:auto; margin:8px 0; }
+#abStatsPanel table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+#abStatsPanel th, #abStatsPanel td { padding:6px 10px; border-bottom:1px solid #395057; white-space:nowrap; text-align:right; }
+#abStatsPanel th:first-child { text-align:left; }
 .arena-layout { display:grid; grid-template-columns:minmax(0,2fr) minmax(280px,1fr); gap:14px; margin-top:14px; align-items:start; }
 .arena-review { display:grid; gap:10px; min-width:0; overflow-wrap:anywhere; }
 .arena-review > .ab-history, .arena-review > #abCoach, .arena-review > #abResult { margin:0; }
@@ -3001,7 +3016,7 @@
           <button id="abAgainBtn" class="battle-btn ghost" disabled>再来一手</button>
         </div>
       </div>
-      <p class="arena-deal-hint">盲注 0.5/1 BB。你的起手牌每手有 80% 概率来自对应位置的开池范围（200 BB 沿用 100 BB 范围，大盲用防守范围，已保存的位置预设优先），其余 20% 从范围外抽取。对手和公共牌从剩余牌中随机发出。未连接 ChatGPT 时，对手使用本地策略。</p>
+      <p class="arena-deal-hint">盲注 0.5/1 BB。每手使用一副随机洗好的 52 张牌，从小盲起依次发牌；位置和范围预设不会改变发牌概率。未连接 ChatGPT 时，对手使用本地策略。</p>
     </section>
     <div class="arena-layout">
       <section class="arena-play" aria-label="当前牌局">
@@ -3030,6 +3045,49 @@
         </section>
       </aside>
     </div>
+    <p id="abSaveStatus" role="status" aria-live="polite" aria-atomic="true"></p>
+    <details id="abStatsPanel">
+      <summary>我的数据</summary>
+      <div class="ab-stats-controls">
+        <div class="arena-field"><label for="abStatsPeriod">统计周期</label>
+          <select id="abStatsPeriod"><option value="day">按日</option><option value="week">按周</option><option value="month">按月</option><option value="year">按年</option></select>
+        </div>
+        <button type="button" id="abStatsRefresh" class="battle-btn ghost">刷新数据</button>
+        <span id="abStatsZone"></span>
+      </div>
+      <p class="ab-stats-note">仅统计已结算并保存的牌局，按结算时间分组，最近的周期在前。周一为每周首日。</p>
+      <p id="abStatsStatus" role="status"></p>
+      <div class="ab-stats-scroll" id="abStatsResults" hidden>
+        <table aria-label="我的分期战绩"><thead><tr><th scope="col">周期</th><th scope="col">手数</th><th scope="col">净盈亏 (BB)</th><th scope="col">BB/100</th><th scope="col">VPIP</th><th scope="col">PFR</th><th scope="col">3-bet</th></tr></thead><tbody id="abStatsRows"></tbody></table>
+      </div>
+      <p class="ab-stats-note">BB/100 = 净盈亏 × 100 ÷ 总手数。括号内为命中手数 / 机会手数，每手最多计一次；没有机会显示「—」，有机会但未命中显示 0%。</p>
+      <p class="ab-stats-note">VPIP（翻牌前自愿投入，不含强制盲注）和 PFR（翻牌前加注）均以你在翻牌前有行动的手数为分母；大盲直接收池不计。3-bet 只统计面对对手首次完整加注且能合法再加注的手数，其中完成再加注算命中。</p>
+    </details>
+    <details id="abSavedHistory" class="ab-history">
+      <summary>已保存的牌局 · 历史复盘</summary>
+      <p id="abHistoryStatus" role="status"></p>
+      <section id="abHistoryBrowse" aria-label="历史牌局列表">
+        <div class="ab-replay-controls">
+          <button type="button" class="battle-btn ghost" id="abHistoryRefresh">刷新列表</button>
+          <button type="button" class="battle-btn ghost" id="abHistoryPrevPage" disabled>上一页</button>
+          <span id="abHistoryPage"></span>
+          <button type="button" class="battle-btn ghost" id="abHistoryNextPage" disabled>下一页</button>
+        </div>
+        <ol id="abHistoryList"></ol>
+      </section>
+      <section id="abHistoryReplay" aria-label="只读牌局复盘" hidden>
+        <div class="ab-replay-controls">
+          <button type="button" class="battle-btn ghost" id="abHistoryBack">返回列表</button>
+          <button type="button" class="battle-btn ghost" id="abReplayRefresh">刷新点评</button>
+          <button type="button" class="battle-btn ghost" id="abReplayPrev" disabled>上一步</button>
+          <button type="button" class="battle-btn ghost" id="abReplayNext" disabled>下一步</button>
+        </div>
+        <h3 id="abReplayStep" aria-live="polite"></h3>
+        <p id="abReplayBoard"></p><p id="abReplayPot"></p>
+        <ul id="abReplaySeats" aria-label="各位置筹码和手牌"></ul>
+        <p id="abReplayAction"></p><p id="abReplayFeedback"></p><p id="abReplaySummary"></p>
+      </section>
+    </details>
   </div>
 </section>
 
@@ -7832,21 +7890,29 @@ function abPickUserPos() {
   return sel;
 }
 
-function abPickHeroCards(gameType, pos) {
-  const table = RANGE_DB[gameType === '6max-200bb' ? '6max-100bb' : gameType];
-  const entry = table[pos] || table.mp;
-  const preset = _loadSavedPresets()[pos];
-  const range = parseRangeString(typeof preset === 'string' && preset || (pos === 'bb' ? entry.defend : entry.open));
-  const inside = [], outside = [];
-  for (let row = 0; row < RANKS.length; row++) {
-    for (let col = 0; col < RANKS.length; col++) {
-      const key = handKey(row, col), pct = range.get(key) || 0;
-      (pct > 0 ? inside : outside).push({ key, weight: comboCount(key) * (pct || 100) });
-    }
-  }
-  const pool = !outside.length || (inside.length && Math.random() < 0.8) ? inside : outside;
-  const combos = _handToCombos(_weightedPick(pool).key);
-  return combos[Math.floor(Math.random() * combos.length)];
+function abCaptureId() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  // randomUUID requires a secure context; standalone HTTP pages can still use Web Crypto.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
+}
+
+function abPublicState() {
+  return { pot: autoBattle.pot, board: [...autoBattle.board],
+    stacks: Object.fromEntries(autoBattle.seats.map(s => [s.pos, s.stack])) };
+}
+
+function abLocalBattleServer() {
+  return !!battleConnection && ['http:', 'https:'].includes(location.protocol) &&
+    ['127.0.0.1', 'localhost'].includes(location.hostname);
+}
+
+function abSetSaveStatus(handId, text) {
+  const status = document.getElementById('abSaveStatus');
+  if (status && autoBattle.capture?.handId === handId) status.textContent = text;
 }
 
 /**
@@ -7876,11 +7942,10 @@ function abStartHand() {
   }
 
   // 从小盲起顺时针各发一张，共两轮；后续烧牌与公共牌沿用同一副牌。
-  const heroCards = abPickHeroCards(autoBattle.gameType, autoBattle.userPos);
-  autoBattle.deck = abShuffle(abBuildDeck().filter(card => !heroCards.includes(card)));
+  autoBattle.deck = abShuffle(abBuildDeck());
   const dealOrder = AB_POSTFLOP_ORDER_6MAX.map(pos => autoBattle.seats.find(s => s.pos === pos));
   for (let round = 0; round < 2; round++) {
-    for (const seat of dealOrder) seat.holeCards.push(seat.isUser ? heroCards[round] : autoBattle.deck.pop());
+    for (const seat of dealOrder) seat.holeCards.push(autoBattle.deck.pop());
   }
 
   // Post blinds: SB 0.5BB, BB 1BB
@@ -7892,6 +7957,13 @@ function abStartHand() {
   autoBattle.highBet = 1;
   autoBattle.minRaise = 1;
 
+  autoBattle.capture = Object.freeze({
+    handId: abCaptureId(), startedAt: new Date().toISOString(), heroPos: autoBattle.userPos,
+    initial: abPublicState(), blinds: { sb: sbSeat.contributed, bb: bbSeat.contributed },
+    seats: autoBattle.seats.map(s => ({ pos: s.pos, startStack: stackBB, holeCards: [...s.holeCards] })),
+    actions: [],
+  });
+  abSetSaveStatus(autoBattle.capture.handId, '');
   autoBattle.actorIdx = autoBattle.seats.findIndex(s => s.pos === 'utg');
 
   autoBattle.active = true;
@@ -7934,10 +8006,11 @@ abLogin.onclick = async () => {
   }
 };
 
-async function abRequestChatGPT(prompt, kind = 'decision') {
+async function abRequestChatGPT(prompt, kind, { handId, seq, requestId }) {
+  if (!abLocalBattleServer()) throw new Error('请从本机服务打开牌桌');
   const response = await fetch('/api/battle', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ kind, prompt }), signal: AbortSignal.timeout(65000),
+    method: 'POST', mode: 'same-origin', redirect: 'error', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind, prompt, handId, seq, requestId }), signal: AbortSignal.timeout(65000),
   });
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
@@ -8358,6 +8431,12 @@ function abApplyAction(seat, request) {
   seat.hasActed = true;
   seat.lastAction = action;
   autoBattle.actionHistory.push({ street: autoBattle.street, pos: seat.pos, ...action });
+  // Keep replay state separate from actionHistory, which also carries private review notes.
+  autoBattle.capture.actions.push({
+    seq: autoBattle.actionHistory.length, street: autoBattle.street, pos: seat.pos, ...action,
+    source: seat.isUser ? '玩家' : request.source,
+    ...(request.requestId ? { requestId: request.requestId } : {}), ...abPublicState(),
+  });
 
   autoBattle.turnVersion++;
   abAdvanceActor();
@@ -8735,17 +8814,20 @@ ${postflopCtx}
 行动史: ${historyTxt || '(无)'}
 请只输出一个 JSON 对象:`;
 
+  const { handId } = autoBattle.capture;
+  const seq = autoBattle.actionHistory.length + 1;
   let raw = '';
   let err = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     if (turn !== autoBattle.turnVersion) throw new Error('该行动已结束');
     const prompt = attempt === 0 ? basePrompt : fallbackPrompt;
+    const requestId = abCaptureId();
     try {
-      raw = await abRequestChatGPT(prompt);
+      raw = await abRequestChatGPT(prompt, 'decision', { handId, seq, requestId });
       const obj = abParseAIDecision(raw);
       if (obj) {
         if (spot) seat.reviewContext = '模型决策 · ' + spot.note;
-        return { ...abNormalizeAction(obj, seat), source: 'ChatGPT 模型决策' };
+        return { ...abNormalizeAction(obj, seat), source: 'ChatGPT 模型决策', requestId };
       }
       err = new Error('解析失败 (尝试 ' + (attempt + 1) + ')');
     } catch (e) {
@@ -8846,7 +8928,10 @@ async function abCoachAction(snapshot, applied) {
   feedback.textContent = '点评中…';
   try {
     const prompt = `你是无限注德州扑克教练。只根据行动前的局面点评玩家的实际行动，不猜测对手的具体底牌或之后的发牌。用一到三句中文纯文本说明理由，必要时给出更合适的行动或尺度。金额单位是 BB，call 为追加额，bet/raise/allin 为本街总额。\n行动前：${JSON.stringify(snapshot)}\n玩家实际行动：${JSON.stringify({ action: applied.action, amount: applied.amount })}`;
-    const text = (await abRequestChatGPT(prompt, 'coach')).trim();
+    const { handId, actions } = autoBattle.capture;
+    const step = actions[snapshot.history.length]; // Coach is launched synchronously after the hero action.
+    step.requestId = abCaptureId();
+    const text = (await abRequestChatGPT(prompt, 'coach', { handId, seq: step.seq, requestId: step.requestId })).trim();
     if (!text) throw new Error('empty coach response');
     // 清空列表会移除本行；正常换街或结算则保留，迟到的点评仍可就位。
     if (row.isConnected) feedback.textContent = text;
@@ -9079,6 +9164,29 @@ function abAllHandsHtml(winnerPositions) {
   return hands + (review ? `<details><summary>翻后复盘：AI 行动时看到了什么</summary>${review}</details>` : '');
 }
 
+async function abSaveSettlement(snapshot) {
+  const status = text => abSetSaveStatus(snapshot.handId, text);
+  if (!abLocalBattleServer()) {
+    status('本手未保存：请从本机牌桌服务打开页面。');
+    return;
+  }
+  status('正在保存本手牌局…');
+  try {
+    const response = await fetch('/api/history/save', {
+      method: 'POST', mode: 'same-origin', redirect: 'error', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(snapshot), signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) {
+      const failure = await response.json();
+      status(`本手未保存：${failure.error || '历史服务暂不可用'}。`);
+      return;
+    }
+    status('本手牌局已保存。');
+  } catch {
+    status('本手牌局保存失败。');
+  }
+}
+
 /**
  * 一手结束：更新 stats、累计 net、写日志、显示结果卡、重新启用开始/再来按钮
  * @param {string} reason 结束原因：摊牌或其他人均已弃牌
@@ -9125,6 +9233,11 @@ function abEndHand(reason, scores) {
   abUpdateUI();
   document.getElementById('abAgainBtn').disabled = false;
   document.getElementById('abStartBtn').disabled = false;
+  void abSaveSettlement({
+    ...autoBattle.capture, endedAt: new Date().toISOString(), net, board: [...autoBattle.board],
+    payouts: Object.fromEntries(payouts), pot: autoBattle.pot, winners: winnerPositions, reason,
+    pots: _calcBattleSidePots(autoBattle.seats),
+  });
 }
 
 /**
@@ -10404,6 +10517,63 @@ document.getElementById('rpRun').addEventListener('click', runReplayer);
 document.getElementById('rpHand').addEventListener('keydown', (e) => { if (e.key === 'Enter') runReplayer(); });
 document.getElementById('rpVillRange').addEventListener('keydown', (e) => { if (e.key === 'Enter') runReplayer(); });
 
+// 我的数据只按需读取汇总，不依赖当前牌局或逐手历史。
+(() => {
+  const el = id => document.getElementById(id);
+  const panel = el('abStatsPanel'), selector = el('abStatsPeriod'), refresh = el('abStatsRefresh');
+  const status = el('abStatsStatus'), results = el('abStatsResults'), body = el('abStatsRows');
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  el('abStatsZone').textContent = `统计时区：${timeZone}`;
+  const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits:2 });
+  const signed = new Intl.NumberFormat('zh-CN', { maximumFractionDigits:2, signDisplay:'exceptZero' });
+  const rateText = ({ pct, hits, opportunities }) =>
+    `${pct == null ? '—' : number.format(pct) + '%'} (${hits}/${opportunities})`;
+  let version = 0;
+  async function load() {
+    if (!panel.open) return;
+    const request = ++version, period = selector.value;
+    results.hidden = true;
+    body.replaceChildren();
+    refresh.disabled = true;
+    if (!abLocalBattleServer()) {
+      status.textContent = '请从本机牌桌服务打开页面，以读取 MySQL 中保存的数据。';
+      return;
+    }
+    status.textContent = '正在读取统计数据…';
+    try {
+      const response = await fetch('/api/history/stats', { method:'POST', mode:'same-origin', redirect:'error',
+        headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ period, timeZone }), signal:AbortSignal.timeout(12000) });
+      if (!response.ok) {
+        if (request === version) status.textContent = response.status === 503 ? '本地 MySQL 未配置或暂不可用，可稍后刷新。' : '统计服务暂不可用，可稍后刷新。';
+        return;
+      }
+      const data = await response.json();
+      if (request !== version) return;
+      if (data.period !== period || data.timeZone !== timeZone || !Array.isArray(data.rows)) throw Error();
+      const fragment = document.createDocumentFragment();
+      for (const row of data.rows.sort((a, b) => b.period.localeCompare(a.period))) {
+        const tr = document.createElement('tr'), label = document.createElement('th');
+        label.scope = 'row'; label.textContent = row.period; tr.append(label);
+        for (const value of [number.format(row.hands), signed.format(row.net), signed.format(row.bb100),
+          rateText(row.vpip), rateText(row.pfr), rateText(row.threeBet)]) {
+          const td = document.createElement('td'); td.textContent = value; tr.append(td);
+        }
+        fragment.append(tr);
+      }
+      body.replaceChildren(fragment);
+      results.hidden = !data.rows.length;
+      status.textContent = data.rows.length ? `共 ${data.rows.length} 个周期。` : '暂无已结算并保存的牌局。';
+    } catch {
+      if (request === version) status.textContent = '未能读取统计数据，请检查本机服务后刷新。';
+    } finally {
+      if (request === version) refresh.disabled = false;
+    }
+  }
+  panel.addEventListener('toggle', () => { if (panel.open) load(); else ++version; });
+  selector.addEventListener('change', load);
+  refresh.addEventListener('click', load);
+})();
+
 /* Init multi-street streets on first tab visit */
 function _mevMaybeInit() {
   if (_mevStreets.length === 0) _mevInitStreets();
@@ -10411,6 +10581,122 @@ function _mevMaybeInit() {
 
 /* 绑定所有"随机生成"按钮（牌面 / 底牌 / 范围） */
 _wireRandButtons();
+
+// 已保存牌局的只读浏览器。只使用持久化快照，不读写实战桌的状态。
+(() => {
+  const el = id => document.getElementById(id);
+  const panel = el('abSavedHistory'), browse = el('abHistoryBrowse'), replay = el('abHistoryReplay');
+  const status = el('abHistoryStatus'), list = el('abHistoryList');
+  const local = abLocalBattleServer(), pageSize = 20;
+  let page = 1, step = 0, selected = null, hand = null, feedback = [], generation = 0;
+  const text = value => typeof value === 'string' && value.trim() ? value : '—';
+  const pos = value => text(value).toUpperCase();
+  const bb = value => Number.isFinite(value) ? `${value} BB` : '—';
+  const cards = values => values.map(text).join(' ');
+  const date = value => {
+    const d = new Date(value);
+    return !value || Number.isNaN(d.getTime()) ? '时间未记录' : d.toLocaleString('zh-CN');
+  };
+  async function post(path, body) {
+    const response = await fetch(path, { method:'POST', mode:'same-origin', redirect:'error',
+      headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(body), signal:AbortSignal.timeout(12000) });
+    if (!response.ok) throw Error();
+    return response.json();
+  }
+  async function loadList(target) {
+    const version = ++generation;
+    page = target; selected = null; hand = null; feedback = [];
+    browse.hidden = false; replay.hidden = true;
+    list.replaceChildren(); list.start = (page - 1) * pageSize + 1;
+    el('abHistoryPage').textContent = `第 ${page} 页`;
+    el('abHistoryPrevPage').disabled = page === 1;
+    el('abHistoryNextPage').disabled = true;
+    el('abHistoryRefresh').disabled = !local;
+    if (!local) { status.textContent = '请从本机牌桌服务打开页面以查看历史。'; return; }
+    status.textContent = '正在读取牌局列表…';
+    try {
+      const { hands } = await post('/api/history/list', { page });
+      if (version !== generation) return;
+      if (!Array.isArray(hands)) throw Error();
+      for (const item of hands.slice(0, pageSize)) {
+        const row = document.createElement('li'), button = document.createElement('button');
+        button.type = 'button'; button.className = 'battle-btn ghost';
+        button.textContent = `${date(item.startedAt)} · ${pos(item.heroPos)} · 盈亏 ${bb(item.net)}`;
+        button.addEventListener('click', () => loadHand(item.handId));
+        row.append(button); list.append(row);
+      }
+      el('abHistoryNextPage').disabled = hands.length < pageSize;
+      status.textContent = hands.length ? '选择牌局查看逐步复盘。' : (page === 1 ? '暂无已保存的牌局。' : '本页暂无牌局。');
+    } catch { if (version === generation) status.textContent = '牌局列表暂不可用，可稍后刷新。'; }
+  }
+  function stepNotes(action) {
+    const notes = [], kind = action.pos === hand.heroPos ? 'coach' : 'decision';
+    if (Number.isInteger(action.seq) && typeof action.requestId === 'string' && action.requestId.length) {
+      for (const f of feedback) {
+        if (f.handId !== hand.handId || f.seq !== action.seq || f.requestId !== action.requestId || f.kind !== kind) continue;
+        if (kind === 'coach' && f.comment) notes.push(`教练点评：${text(f.comment)}`);
+        if (f.rationale) notes.push(`${kind === 'coach' ? '点评依据' : '模型决策依据'}：${text(f.rationale)}`);
+      }
+    }
+    return notes.join('\n') || '暂无该步点评或决策依据。';
+  }
+  function renderStep() {
+    const end = hand.actions.length + 1, final = step === end;
+    const action = step && !final ? hand.actions[step - 1] : null;
+    const snapshot = action || (final && hand.actions.at(-1)) || hand.initial || {};
+    el('abReplayPrev').disabled = !step; el('abReplayNext').disabled = final;
+    el('abReplayStep').textContent = `${step} / ${end} · ${final ? '最终结算' : action ? `行动 ${action.seq} · ${text(action.street)}` : '开局（已下盲注）'}`;
+    // 即使旧快照意外多存了公共牌，也不提前展示后续街道。
+    const visibleCount = final ? 5 : ({preflop:0, flop:3, turn:4, river:5}[action?.street] ?? 0);
+    const board = final ? hand.board : snapshot.board;
+    el('abReplayBoard').textContent = '公共牌：' + (Array.isArray(board) ? cards(board.slice(0, visibleCount)) || '无' : '未记录');
+    el('abReplayPot').textContent = `底池：${bb(final ? hand.pot : snapshot.pot)}`;
+    const seats = el('abReplaySeats'); seats.replaceChildren();
+    for (const seat of hand.seats) {
+      let stack = snapshot.stacks?.[seat.pos];
+      if (final) stack = hand.payouts && Number.isFinite(stack) ? abBB(stack + (hand.payouts[seat.pos] ?? 0)) : null;
+      const hero = seat.pos === hand.heroPos, show = hero || final;
+      const hole = show ? (Array.isArray(seat.holeCards) && cards(seat.holeCards)) || '未记录' : '未公开';
+      const row = document.createElement('li');
+      row.textContent = `${pos(seat.pos)}${hero ? '（你）' : ''} · ${bb(stack)} · 手牌：${hole}`;
+      seats.append(row);
+    }
+    el('abReplayAction').textContent = action ? `${pos(action.pos)} · ${text(action.action)}${Number.isFinite(action.amount) ? ' · ' + bb(action.amount) : ''} · 来源：${text(action.source)}` :
+      final ? '' : `盲注：SB ${bb(hand.blinds?.sb)} / BB ${bb(hand.blinds?.bb)}`;
+    el('abReplayFeedback').textContent = action ? stepNotes(action) : '';
+    const winners = final && Array.isArray(hand.winners) ? hand.winners.map(pos).join('、') : '';
+    const payouts = final && Object.entries(hand.payouts || {}).map(([p, amount]) => `${pos(p)} ${bb(amount)}`).join('、');
+    el('abReplaySummary').textContent = final ? `结算原因：${text(hand.reason)} · 获胜位置：${winners || '—'} · 分池：${payouts || '—'} · 你的盈亏：${bb(hand.net)}` : '';
+  }
+  async function loadHand(handId, refresh = false) {
+    if (!local) return;
+    const version = ++generation;
+    if (!refresh) { step = 0; hand = null; feedback = []; }
+    selected = handId;
+    status.textContent = refresh ? '正在刷新点评…' : '正在读取牌局…';
+    try {
+      const data = await post('/api/history/get', { handId });
+      if (version !== generation) return;
+      if (data.hand?.handId !== handId || !Array.isArray(data.hand.actions) || !Array.isArray(data.hand.seats)) throw Error();
+      hand = data.hand; feedback = Array.isArray(data.feedback) ? data.feedback : [];
+      step = Math.min(step, hand.actions.length + 1);
+      renderStep(); browse.hidden = true; replay.hidden = false;
+      status.textContent = `${date(hand.startedAt)} · ${pos(hand.heroPos)} · 只读复盘`;
+      if (!refresh) el('abHistoryBack').focus();
+    } catch { if (version === generation) status.textContent = '该手牌局暂不可用，可稍后重试。'; }
+  }
+  panel.addEventListener('toggle', () => {
+    if (!panel.open) { ++generation; return; }
+    loadList(page);
+  });
+  el('abHistoryRefresh').onclick = () => loadList(page);
+  el('abHistoryPrevPage').onclick = () => loadList(Math.max(1, page - 1));
+  el('abHistoryNextPage').onclick = () => loadList(page + 1);
+  el('abHistoryBack').onclick = () => { loadList(page); el('abHistoryRefresh').focus(); };
+  el('abReplayRefresh').onclick = () => loadHand(selected, true);
+  el('abReplayPrev').onclick = () => { step--; renderStep(); };
+  el('abReplayNext').onclick = () => { step++; renderStep(); };
+})();
 </script>
 
 </body>

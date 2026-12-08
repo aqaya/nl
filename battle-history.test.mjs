@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict';
+import { execFile, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { promisify } from 'node:util';
+import { createHistoryStore } from './battle-history.mjs';
+
+const config = { BATTLE_MYSQL_DATABASE: 'battle_history_test', BATTLE_MYSQL_USER: 'root' };
+const snapshot = () => ({ handId: randomUUID(), heroPos: 'bb', startedAt: '2026-12-08T12:00:00.000Z',
+  endedAt: '2026-12-08T12:01:00.000Z', net: -1.5, blinds: { sb: 0.5, bb: 1 }, seats: [{ pos: 'bb', startStack: 100 }], actions: [{ seq: 1, street: 'preflop', pos: 'bb', amount: 0, action: 'fold' }] });
+
+test('disabled without explicit database; rejects unsafe addresses and malformed inputs before connecting', async () => {
+  assert.equal(createHistoryStore({ BATTLE_MYSQL_USER: 'root' }), null);
+  for (const host of ['db.internal', '192.168.1.1', '127.0.0.1.evil', '0.0.0.0', '[::]']) {
+    const store = createHistoryStore({ ...config, BATTLE_MYSQL_HOST: host });
+    await assert.rejects(store.listHands(1), /loopback/);
+    await store.close();
+  }
+  for (const path of ['relative/mysql.sock', '//server/mysql.sock']) {
+    const store = createHistoryStore({ ...config, BATTLE_MYSQL_SOCKET: path });
+    await assert.rejects(store.listHands(1), /socket/);
+  }
+  const store = createHistoryStore(config);
+  await assert.rejects(store.listHands(0), /page/);
+  await assert.rejects(store.getHand('not an id'), /ID/);
+  await assert.rejects(store.saveHand({ ...snapshot(), actions: [{ systemPrompt: 'not for replay' }] }), /inference/);
+  await store.close(); // An unused store does not need the optional driver.
+  await assert.rejects(store.listHands(1), /closed/);
+});
+
+// A test-owned TCP listener accepts but never sends a MySQL handshake. Never use
+// the user's port, socket, credentials, database, or ~/.my.cnf for any test.
+test('unavailable handshake returns in bounded time', { timeout: 5000 }, async t => {
+  const server = createServer(socket => socket.resume());
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const store = createHistoryStore({ ...config, BATTLE_MYSQL_PORT: String(server.address().port) });
+  t.after(() => store.close());
+  await assert.rejects(store.listHands(1), err => ['ETIMEDOUT', 'MODULE_NOT_FOUND'].includes(err.code));
+});
+
+test('socket-only disposable MySQL: replay, retries, pagination, orphan cleanup and timeout',
+  { skip: process.env.BATTLE_HISTORY_TEST_MYSQL !== '1', timeout: 90000 }, async t => {
+    const { createConnection } = await import('mysql2/promise');
+    const dir = await mkdtemp(join(tmpdir(), 'battle-db-'));
+    const socketPath = join(dir, 'mysql.sock');
+    const args = ['--no-defaults', `--datadir=${dir}/data`, `--tmpdir=${dir}`, '--skip-networking', '--mysqlx=OFF'];
+    let server, exited, db, store;
+    t.after(async () => {
+      try { await store?.close(); } finally {
+        db?.destroy();
+        if (server) { server.kill('SIGTERM'); await exited; }
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+    await promisify(execFile)('mysqld', [...args, '--initialize-insecure'], { timeout: 30000 });
+    server = spawn('mysqld', [...args, `--socket=${socketPath}`, `--pid-file=${dir}/mysql.pid`], { stdio: ['ignore', 'ignore', 'pipe'] });
+    exited = once(server, 'exit');
+    await new Promise((resolve, reject) => {
+      let logs = '';
+      const timer = setTimeout(() => reject(Error('Private test server did not start')), 15000);
+      server.stderr.on('data', chunk => {
+        logs = (logs + chunk).slice(-8192);
+        if (logs.includes('ready for connections')) { clearTimeout(timer); resolve(); }
+      });
+      exited.then(() => { clearTimeout(timer); reject(Error(logs)); }, reject);
+    });
+    db = await createConnection({ socketPath, user: 'root', connectTimeout: 1500 });
+    const env = { ...config, BATTLE_MYSQL_SOCKET: socketPath };
+    store = createHistoryStore(env);
+    await assert.rejects(store.listHands(1), { code: 'ER_BAD_DB_ERROR' }); // Never provision a database in the store.
+    await db.execute('CREATE DATABASE battle_history_test');
+    await db.query("CREATE USER 'battle_test'@'localhost' IDENTIFIED BY 'isolated-test-only'");
+    await db.query("GRANT CREATE, SELECT, INSERT, DELETE ON battle_history_test.* TO 'battle_test'@'localhost'");
+    await db.changeUser({ user: 'root', database: config.BATTLE_MYSQL_DATABASE });
+    await store.close();
+    Object.assign(env, { BATTLE_MYSQL_USER: 'battle_test', BATTLE_MYSQL_PASSWORD: 'isolated-test-only' });
+    store = createHistoryStore(env);
+    const h = snapshot();
+    const feedback = { handId: h.handId, seq: 1, requestId: randomUUID(), kind: 'coach',
+      rationale: "一个包含 ' 的理由", comment: '弃牌合理', status: 'ok' };
+    await store.saveFeedback(feedback);
+    assert.equal(await store.getHand(h.handId), null);
+    assert.deepEqual(await store.listHands(1), []);
+    await store.saveHand(h);
+    await store.saveHand({ ...h, net: 999 });
+    await store.saveFeedback({ ...feedback, rationale: 'duplicate' });
+    const late = { ...feedback, seq: 2, requestId: randomUUID(), kind: 'decision', comment: '' };
+    await store.saveFeedback(late);
+    assert.deepEqual(await store.getHand(h.handId), { hand: h, feedback: [feedback, late] });
+    const other = [];
+    for (let i = 0; i < 20; i++) {
+      const hand = { ...snapshot(), endedAt: `2026-12-08T12:02:${String(i).padStart(2, '0')}.000Z` };
+      await store.saveHand(hand);
+      other.unshift(hand.handId);
+    }
+    assert.deepEqual((await store.listHands(1)).map(row => row.handId), other);
+    const { actions, seats, blinds, ...summary } = h;
+    for (const period of ['day', 'week', 'month', 'year']) {
+      const { rows } = await store.getStats(period, 'Asia/Shanghai');
+      assert.equal(rows.length, 1);
+      assert.deepEqual([rows[0].hands, rows[0].net, rows[0].bb100], [21, -31.5, -150]);
+      assert.deepEqual(rows[0].vpip, { hits: 0, opportunities: 21, pct: 0 });
+    }
+    assert.deepEqual(await store.listHands(2), [summary]);
+    assert.deepEqual(await store.listHands(3), []);
+
+    const orphan = { ...feedback, handId: randomUUID(), requestId: randomUUID() };
+    const fresh = { ...orphan, requestId: randomUUID() };
+    await store.saveFeedback(orphan);
+    await store.saveFeedback(fresh);
+    await db.execute(`UPDATE battle_history_feedback SET created_at = CURRENT_TIMESTAMP - INTERVAL 2 DAY
+      WHERE request_id IN (?, ?)`, [feedback.requestId, orphan.requestId]);
+    await store.close();
+    store = createHistoryStore(env);
+    assert.deepEqual(await store.getHand(h.handId), { hand: h, feedback: [feedback, late] });
+    const [orphans] = await db.execute('SELECT request_id FROM battle_history_feedback WHERE hand_id = ?', [orphan.handId]);
+    assert.deepEqual(orphans, [{ request_id: fresh.requestId }]);
+
+    // Static test-only administrative commands do not support the prepared protocol.
+    await db.query('LOCK TABLES battle_history_hands WRITE');
+    try { await assert.rejects(store.listHands(1), err => err.code === 'ER_LOCK_WAIT_TIMEOUT' || /timed out/.test(err.message)); }
+    finally { await db.query('UNLOCK TABLES'); }
+    assert.deepEqual(await store.listHands(2), [summary]);
+  });
