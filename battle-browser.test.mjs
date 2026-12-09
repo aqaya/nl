@@ -529,22 +529,13 @@ async function settleEarly(app, { pot, payouts, net, clicks = 1 }) {
   assert.deepEqual(hand.pots.map(p => [p.amount, p.refund ?? null, [...p.eligible].sort()]), [[pot, null, eligible]]);
 }
 
-test('提前弃牌：玩家首动取消后仍可行动，确认后零动作底池也能保存和复盘', options, async t => {
+test('提前弃牌：首动前点击直接结算，不弹确认，零动作牌局也能保存和复盘', options, async t => {
   const app = await resignArena(t);
   const { evaluate, waitFor, click, start, hero, reload, calls, decisions, coaches } = app;
   await start('utg'); await hero('preflop','call');
-  const state = () => evaluate(`[autoBattle.actorIdx, autoBattle.turnVersion, autoBattle.stats, autoBattle.seats, autoBattle.board,
-    autoBattle.deck, autoBattle.pot, autoBattle.actionHistory, abStatus.innerText, abActions.innerText, abResult.checkVisibility()]`);
-  const before = await state();
-  await evaluate('window.confirmations = 0; window.confirm = () => ++window.confirmations > 1');
-  await click(resign);
-  assert.equal(await evaluate('window.confirmations'), 1);
-  assert.deepEqual(await state(), before);
-  await app.hitPoint(action('call'));
-  assert.deepEqual(app.saves, []);
-  // Hero's KK is excluded. CO's uninvested TT beats HJ's 99 and both unpaired blinds.
+  await evaluate('window.confirmations = 0; window.confirm = () => { window.confirmations++; return true; }');
   await settleEarly(app, { pot: 1.5, payouts: { co: 1.5 }, net: 0 });
-  assert.equal(await evaluate('window.confirmations'), 2);
+  assert.equal(await evaluate('window.confirmations'), 0);
   assert.deepEqual(app.saves[0].actions, []);
   await reload(); await click(app.tab('arena')); await openReplay(app, /UTG.*盈亏/);
   assert.match(await evaluate('abReplayStep.innerText'), /^0 \/ 1/);

@@ -9460,7 +9460,7 @@ function abStopAutoBattle() {
 function abResignHand() {
   if (!autoBattle.active || autoBattle.handOver) return;
   const opponents = autoBattle.seats.filter(s => !s.isUser && !s.folded);
-  if (!opponents.length || !window.confirm('提前弃牌并结束本手？不再发牌，整个当前底池判给未弃牌对手中当前牌力最强者，并列则平分。不分边池、不退未跟注额，本手计入盈亏。')) return;
+  if (!opponents.length) return;
   const scores = new Map(opponents.map(s => [s.pos, abBestHandFrom7(s.holeCards, autoBattle.board).score]));
   autoBattle.seats.find(s => s.isUser).folded = true;
   abEndHand(AB_RESIGN_REASON, scores, [{ amount:autoBattle.pot, eligible:[...scores.keys()] }]);
