@@ -7,6 +7,9 @@ const require = createRequire(import.meta.url);
 const uuid = s => typeof s === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s);
 const pageSize = 20;
 const maxSeq = 2048;
+// V2 recorded neither VPIP nor PFR when hero resigned before acting. Only
+// replay can distinguish that case from a genuine walk with the same counts.
+const v2NoPreflopDecision = '2:0000';
 const sweepInterval = 60 * 60 * 1000;
 const positions = ['utg', 'hj', 'co', 'btn', 'sb', 'bb'];
 const boardSize = { preflop: 0, flop: 3, turn: 4, river: 5 };
@@ -298,8 +301,8 @@ export function createHistoryStore(env = process.env) {
           const batchSize = 64; // Legacy batches may contain full captures.
           for (;;) {
             const [rows] = await conn.execute(`SELECT hand_id, ended_at, net, stats,
-              CASE WHEN LEFT(stats, 1) = '{' THEN snapshot END AS legacy_snapshot FROM battle_history_hands
-              WHERE hand_id > ? ORDER BY hand_id LIMIT ${batchSize}`, [cursor]);
+              CASE WHEN LEFT(stats, 1) = '{' OR stats LIKE ? THEN snapshot END AS legacy_snapshot FROM battle_history_hands
+              WHERE hand_id > ? ORDER BY hand_id LIMIT ${batchSize}`, [v2NoPreflopDecision + '%', cursor]);
             for (const row of rows) {
               const counts = row.legacy_snapshot == null ? unpackStats(row.stats) : handStats(JSON.parse(row.legacy_snapshot));
               stats.addCounts(row.ended_at, row.net, counts);
@@ -341,7 +344,9 @@ export function createHistoryStore(env = process.env) {
             const key = periodKey(period, window.formatter, new Date(endedAt));
             if (key < from || key > to) return false;
           }
-          return stats.startsWith('{') || unpackStats(stats)[metric].opportunities > 0;
+          return stats.startsWith('{') ||
+            ((metric === 'vpip' || metric === 'pfr') && stats.startsWith(v2NoPreflopDecision)) ||
+            unpackStats(stats)[metric].opportunities > 0;
         }).map(h => h.handId);
         const rows = [];
         if (ids.length) {

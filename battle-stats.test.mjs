@@ -66,7 +66,21 @@ test('walk counts for profit, not VPIP/PFR; BB option, SB completion and folds a
   assert.equal(saved.rows[0].hands, 1);
 });
 
-test('提前结算统计实际盈亏，不补记玩家的弃牌或摊牌', () => {
+test('翻前首次行动前提前弃牌，VPIP/PFR 各记录一次未命中并定位到结算', () => {
+  const base = hand('bb', 'utg raise 3,hj fold', -1);
+  for (const actions of [[], base.actions]) {
+    const h = { ...base, actions, board: [], reason: '提前弃牌，按当前牌力结算' };
+    const counts = handStats(h);
+    for (const k of metrics) {
+      const counted = ['vpip', 'pfr'].includes(k);
+      assert.deepEqual(counts[k], { hits: 0, opportunities: Number(counted) });
+      assert.deepEqual(handOpportunities(h, k), counted ? [{ step: actions.length + 1, street: 'preflop', action: 'resign', hit: false }] : []);
+    }
+    assert.deepEqual(handScenarios(h), {});
+  }
+});
+
+test('已有玩家行动时提前结算不重复统计，也不补记面对加注或摊牌', () => {
   const reason = '提前弃牌，按当前牌力结算';
   const preflop = row(finish(hand('utg', 'utg raise 3,hj raise 9', -3), {}, ['co'], reason));
   assert.equal(preflop.net, -3);
@@ -251,9 +265,9 @@ test('one preflop opportunity points to its first decision or the later converti
   assert.deepEqual(handOpportunities(hand('bb', walk), 'vpip'), []);
 });
 
-test('storage exports match packed v2 order and accept a reusable local date formatter', () => {
+test('storage exports match packed v3 order and accept a reusable local date formatter', () => {
   assert.deepEqual(metrics, ['vpip', 'pfr', 'threeBet', 'foldToThreeBet', 'cBet', 'foldToCBet', 'steal', 'checkRaise', 'wtsd', 'wsd']);
-  assert.equal(packStats(handStats(hand('sb', walk))), '2:' + ['01', '01', '00', '00', '00', '00', '01', '00', '00', '00'].join(''));
+  assert.equal(packStats(handStats(hand('sb', walk))), '3:' + ['01', '01', '00', '00', '00', '00', '01', '00', '00', '00'].join(''));
   const formatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', calendar: 'iso8601',
     year: 'numeric', month: '2-digit', day: '2-digit' });
   assert.equal(periodKey('week', formatter, new Date('2021-01-04T07:59:59Z')), '2020-W53');

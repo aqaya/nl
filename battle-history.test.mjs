@@ -155,7 +155,7 @@ test('socket-only disposable MySQL: replay, retries, pagination, orphan cleanup 
     await store.saveHand(hudHand);
     await store.saveHand({ ...hudHand, handId: oldId });
     const [[packed]] = await db.execute('SELECT stats FROM battle_history_hands WHERE hand_id = ?', [hudHand.handId]);
-    assert.match(packed.stats, /^2:/);
+    assert.match(packed.stats, /^3:/);
     assert.ok(packed.stats.length <= 128);
     const legacy = JSON.stringify({ decision: true, vpip: true, pfr: true, threeOpp: false, threeHit: false });
     await db.execute('UPDATE battle_history_hands SET stats = ? WHERE hand_id = ?', [legacy, oldId]);
@@ -301,5 +301,59 @@ test('socket-only disposable MySQL: replay, retries, pagination, orphan cleanup 
         } else if (heroPos === 'btn') scenarios.facingThreeBet.unshift({ handId, seq: 4 });
       }
       assert.deepEqual(await store.drillList(), { scenarios });
+    });
+
+    await t.test('JSON, v2 and v3 agree on preflop resignations without turning walks into decisions', async () => {
+      const day = '2027-01-15', reason = '提前弃牌，按当前牌力结算';
+      const hands = [], expectedTrace = [];
+      const zero = '00'.repeat(10);
+      const oldNoDecision = JSON.stringify({ decision: false, vpip: false, pfr: false, threeOpp: false, threeHit: false });
+      async function fixture(format, moves, resigned, net, trace) {
+        const endedAt = `${day}T00:00:0${hands.length}.000Z`;
+        const actions = moves.map(([pos, action, amount], i) => ({ seq: i + 1, street: 'preflop', pos, action, amount }));
+        const hand = { ...snapshot(), startedAt: endedAt, endedAt, actions, board: [], net,
+          reason: resigned ? reason : '其他人都弃牌', winners: [net > 0 ? 'bb' : 'sb'] };
+        await store.saveHand(hand);
+        const [[{ stats }]] = await db.execute('SELECT stats FROM battle_history_hands WHERE hand_id = ?', [hand.handId]);
+        if (format === 'v3') assert.equal(stats, resigned ? '3:0101' + '00'.repeat(8) : '3:' + zero);
+        let stored = stats;
+        if (format === 'json') stored = oldNoDecision;
+        if (format === 'v2') stored = '2:' + (trace?.hit ? stats.slice(2) : zero);
+        if (format !== 'v3') await db.execute('UPDATE battle_history_hands SET stats = ? WHERE hand_id = ?', [stored, hand.handId]);
+        hands.push({ hand, stored });
+        if (trace) expectedTrace.unshift({ handId: hand.handId, endedAt, heroPos: 'bb', street: 'preflop', ...trace });
+        return hand;
+      }
+      const miss = step => ({ step, action: 'resign', hit: false });
+      let v3Walk, v2Resign;
+      for (const format of ['json', 'v2', 'v3']) {
+        const resign = await fixture(format, [], true, -1, miss(1));
+        const walk = await fixture(format, [['sb', 'fold', 0]], false, 0.5);
+        if (format === 'v2') v2Resign = resign;
+        if (format === 'v3') v3Walk = walk;
+      }
+      await fixture('v2', [['sb', 'raise', 3]], true, -1, miss(2));
+      const v2Raise = await fixture('v2', [['sb', 'raise', 3], ['bb', 'raise', 9], ['sb', 'fold', 0]], false, 3,
+        { step: 2, action: 'raise', hit: true });
+
+      // Neither a current zero nor an unaffected v2 decision needs replay for aggregation.
+      const setSnapshot = (hand, text) => db.execute('UPDATE battle_history_hands SET snapshot = ? WHERE hand_id = ?', [text, hand.handId]);
+      await setSnapshot(v3Walk, 'not JSON');
+      await setSnapshot(v2Raise, 'not JSON');
+      const row = (await store.getStats('day', 'UTC')).rows.find(r => r.period === day);
+      assert.deepEqual([row.hands, row.net], [8, 0.5]);
+      await setSnapshot(v2Raise, JSON.stringify(v2Raise));
+      const query = { period: 'day', timeZone: 'UTC', from: day, to: day, cursor: null };
+      for (const metric of ['vpip', 'pfr']) {
+        const { rows, nextCursor } = await store.getOpportunities({ ...query, metric });
+        assert.equal(nextCursor, null);
+        assert.deepEqual(rows, expectedTrace);
+        assert.deepEqual(row[metric], { hits: rows.filter(r => r.hit).length, opportunities: rows.length, pct: 20 });
+      }
+      // V2 no-decision rows still have trustworthy zeros for every other metric.
+      await setSnapshot(v2Resign, 'not JSON');
+      assert.deepEqual(await store.getOpportunities({ ...query, metric: 'wtsd' }), { rows: [], nextCursor: null });
+      const [persisted] = await db.execute('SELECT hand_id, stats FROM battle_history_hands WHERE ended_at LIKE ? ORDER BY ended_at', [day + '%']);
+      assert.deepEqual(persisted, hands.map(({ hand, stored }) => ({ hand_id: hand.handId, stats: stored })));
     });
   });

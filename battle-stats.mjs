@@ -1,16 +1,16 @@
-// Order is part of the v2 database format: two decimal digits per metric
+// Order is shared by the v2 and v3 database formats: two decimal digits per metric
 // (hits, opportunities). Each is at most one per hand, except checkRaise (3).
 export const metrics = Object.freeze(['vpip', 'pfr', 'threeBet', 'foldToThreeBet', 'cBet', 'foldToCBet', 'steal', 'checkRaise', 'wtsd', 'wsd']);
 const counters = () => Object.fromEntries(metrics.map(key => [key, { hits: 0, opportunities: 0 }]));
 export function packStats(counts) {
-  return '2:' + metrics.map(key => {
+  return '3:' + metrics.map(key => {
     const { hits, opportunities } = counts[key];
     if (hits > opportunities || opportunities > (key === 'checkRaise' ? 3 : 1)) throw Error(`Invalid hand count: ${key}`);
     return `${hits}${opportunities}`;
   }).join('');
 }
 export function unpackStats(text) {
-  if (!/^2:[0-3]{20}$/.test(text)) throw Error('Invalid packed battle stats');
+  if (!/^[23]:[0-3]{20}$/.test(text)) throw Error('Invalid packed battle stats');
   return Object.fromEntries(metrics.map((key, i) => [key, { hits: Number(text[2 + 2 * i]), opportunities: Number(text[3 + 2 * i]) }]));
 }
 
@@ -19,7 +19,7 @@ export function unpackStats(text) {
 function analyzeHand({ heroPos, blinds, initial, seats, actions, board, reason, winners }, metric, trace, scenarios) {
   const counts = counters();
   let step = 0;
-  function observe(key, hit) {
+  function observe(key, hit, location) {
     const count = counts[key];
     const fresh = !count.opportunities || key === 'checkRaise';
     // Keep the first decision unless a later action converts the same
@@ -32,7 +32,7 @@ function analyzeHand({ heroPos, blinds, initial, seats, actions, board, reason, 
     }
     if (hit) count.hits++;
     if (key === metric) {
-      const { street, action } = actions[step - 1] ?? { street: 'settlement', action: 'settlement' };
+      const { street, action } = location ?? actions[step - 1] ?? { street: 'settlement', action: 'settlement' };
       trace[count.opportunities - 1] = { step, street, action, hit };
     }
   }
@@ -103,9 +103,14 @@ function analyzeHand({ heroPos, blinds, initial, seats, actions, board, reason, 
     price = Math.max(price, total);
     p.put = total; p.acted = true; p.folded = action === 'fold';
   }
+  step = actions.length + 1;
+  if (reason === '提前弃牌，按当前牌力结算' && street === 'preflop' && board?.length === 0 && !counts.vpip.opportunities) {
+    const location = { street: 'preflop', action: 'resign' };
+    observe('vpip', false, location);
+    observe('pfr', false, location);
+  }
   // An all-in runout can deal a complete board without a single flop action.
   if (!foldedPre && board?.length >= 3) {
-    step++;
     const showdown = reason === 'showdown' && !players.get(heroPos).folded;
     observe('wtsd', showdown);
     if (showdown) observe('wsd', winners.includes(heroPos)); // Includes splits/side pots, not uncalled refunds.

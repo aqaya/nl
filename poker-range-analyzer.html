@@ -3259,7 +3259,7 @@
       <table aria-label="我的分期战绩"><thead><tr><th scope="col">周期</th><th scope="col">手数</th><th scope="col">净盈亏 (BB)</th><th scope="col">BB/100</th><th scope="col">盈利手率</th><th scope="col">入池率 VPIP</th><th scope="col">加注入池率 PFR</th><th scope="col">3-bet 率</th></tr></thead><tbody id="abStatsRows"></tbody></table>
     </div>
     <p class="ab-stats-note">BB/100 是每百手净盈亏；盈利手率是净盈利手数占全部已结算手数的比例，打平不算盈利。</p>
-    <p class="ab-stats-note">VPIP 统计翻前自愿投入筹码，PFR 统计翻前主动加注，两者都不把大盲直接收池算作机会。3-bet 只统计面对对手首次完整加注且能合法再加注的手数。括号内为命中手数 / 机会手数；没有机会时显示「—」。</p>
+    <p class="ab-stats-note">VPIP 统计翻前自愿投入筹码，PFR 统计翻前主动加注，两者都不把大盲直接收池算作机会。翻前尚未行动就提前弃牌，计入两项的机会次数，不计为命中。3-bet 只统计面对对手首次完整加注且能合法再加注的手数。括号内为命中手数 / 机会手数；没有机会时显示「—」。</p>
   </div>
 </section>
 
@@ -11039,7 +11039,7 @@ const updateStatsPage = (() => {
         for (const row of rows) {
           const li = document.createElement('li'), button = document.createElement('button');
           const street = { preflop:'翻牌前', flop:'翻牌', turn:'转牌', river:'河牌', settlement:'结算' }[row.street];
-          const action = { fold:'弃牌', check:'过牌', call:'跟注', bet:'下注', raise:'加注', allin:'全下', settlement:'查看结算' }[row.action];
+          const action = { fold:'弃牌', check:'过牌', call:'跟注', bet:'下注', raise:'加注', allin:'全下', resign:'提前弃牌并结算', settlement:'查看结算' }[row.action];
           button.type = 'button'; button.className = 'battle-btn ghost';
           button.textContent = `${row.hit ? '命中' : '未命中'} · ${new Date(row.endedAt).toLocaleString('zh-CN')} · ${row.heroPos.toUpperCase()} · ${street} · ${action} →`;
           button.onclick = () => {

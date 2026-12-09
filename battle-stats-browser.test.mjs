@@ -207,6 +207,13 @@ async function exerciseOpportunities() {
   await click(more);
   await chance('pfr', 'year', null, null, last)({ rows:[], nextCursor:null });
   check(buttons().length === 2 && !more.checkVisibility() && calls.length === consumed && live() === parked, 'restored cursor exhausts without changing live state');
+  await open('vpip');
+  const resign = { ...miss, action:'resign', step:1 };
+  await chance('vpip', 'year', null, null)({ rows:[resign], nextCursor:null });
+  check(/未命中.*翻牌前.*提前弃牌并结算/.test(buttons()[0].innerText), 'early fold is a named VPIP miss');
+  await click(buttons()[0]);
+  await take('/api/history/get', { handId:resign.handId })({ hand:{ ...hand, actions:[], reason:'提前弃牌，按当前牌力结算' }, feedback:[] });
+  check(/最终结算/.test(el('abReplayStep').innerText) && live() === parked, 'no-action early fold links directly to settlement');
 }
 
 async function exerciseNotebook() {
