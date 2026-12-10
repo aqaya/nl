@@ -217,25 +217,30 @@ test('实战按同一副牌轮流发牌，保存的位置范围不影响底牌',
   assert.deepEqual(await evaluate(`[abHoleCardsToKey(autoBattle.seats.find(s => s.isUser).holeCards), new Set([...autoBattle.deck, ...autoBattle.seats.flatMap(s => s.holeCards)]).size]`), ['KK',52]);
 });
 
-test('行动计时只显示在当前座位，换人归零且不打断下注输入', options, async t => {
+test('窗口右侧的行动时钟随行动者归零且不打断下注输入', options, async t => {
   const { evaluate, waitFor, click, tab, start, hero, plan } = await arena(t, 'model');
   await click(tab('arena')); await click('#abLogin'); await waitFor('abLogin.hidden');
   await start('utg'); await hero('preflop','call');
-  const clock = `abStage.querySelector('.acting [role="timer"]')`;
-  assert.equal(await evaluate(`${clock}.closest('.hero') !== null && ${clock}.textContent === '0 秒'`), true);
+  const clock = `document.getElementById('abClockSeconds')`;
+  assert.match(await evaluate('abTurnClock.innerText'), /⏰\s*UTG（你）\s*·\s*0 秒/);
+  assert.ok(await evaluate(`abTurnClock.checkVisibility() && getComputedStyle(abTurnClock).position === 'fixed' && Math.abs(document.documentElement.clientWidth - abTurnClock.getBoundingClientRect().right) < 16`));
   await evaluate(`{ const s = abActions.querySelector('select'); s.selectedIndex = 1; s.dispatchEvent(new Event('change')); s.focus(); }`);
   await waitFor(`parseInt(${clock}.textContent) >= 1`);
   assert.equal(await evaluate(`document.activeElement === abActions.querySelector('select') && !abActions.querySelector('[data-ab-confirm]').disabled`), true);
   assert.ok(await evaluate(`abRenderScenarioInStage(); parseInt(${clock}.textContent) >= 1`));
   const hj = plan('fold', 0, true);
   await click(action('call'));
-  assert.equal(await evaluate(`${clock}.closest('.battle-seat').querySelector('.seat-name').textContent.toUpperCase()`), 'HJ');
+  assert.equal(await evaluate('abClockActor.textContent'), 'HJ');
   assert.equal(await evaluate(`${clock}.textContent`), '0 秒');
   await hj.started.promise;
   await waitFor(`parseInt(${clock}.textContent) >= 1`);
-  assert.equal(await evaluate(`abStage.querySelectorAll('[role="timer"]').length`), 1);
+  assert.equal(await evaluate(`arenaPage.querySelectorAll('[role="timer"]').length`), 1);
+  await click(tab('analysis'));
+  assert.equal(await evaluate('abTurnClock.checkVisibility()'), false);
+  await click(tab('arena'));
+  assert.ok(await evaluate(`abTurnClock.checkVisibility() && parseInt(${clock}.textContent) >= 1`));
   await click('#abStopBtn');
-  assert.equal(await evaluate(`abStage.querySelector('[role="timer"]')`), null);
+  assert.equal(await evaluate('abTurnClock.checkVisibility()'), false);
   hj.gate.resolve();
 });
 

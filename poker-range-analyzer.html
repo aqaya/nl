@@ -1929,8 +1929,7 @@
 .ab-size-row select { padding:7px; border-radius:4px; }
 #abActions button:disabled { opacity:0.55; cursor:default; }
 #abStage .battle-seat.acting { outline:3px solid #ffeaa7; }
-#abStage .seat-clock { display:inline-flex; align-items:center; gap:3px; margin-left:4px; padding:1px 4px; border-radius:4px; background:#382e13; color:#ffeaa7; font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; }
-#abStage .seat-clock svg { width:1em; height:1em; }
+#abTurnClock { position:fixed; top:50%; right:max(8px, env(safe-area-inset-right)); transform:translateY(-50%); z-index:5; padding:5px 8px; border:1px solid #8c7744; border-radius:6px; background:#382e13; color:#ffeaa7; font-size:13px; font-variant-numeric:tabular-nums; white-space:nowrap; pointer-events:none; }
 #abStage .battle-seat.acting .seat-name::before { content:'行动 · '; color:#ffeaa7; }
 @media (max-width:600px) {
   #abStage .battle-table { height:auto; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; }
@@ -3065,6 +3064,7 @@
 </div>
 
 <section id="arenaPage" role="tabpanel" aria-labelledby="arenaTab" hidden>
+  <div id="abTurnClock" role="timer" aria-label="当前行动用时" hidden><span aria-hidden="true">⏰</span> <span id="abClockActor"></span> · <span id="abClockSeconds">0 秒</span></div>
   <div class="auto-battle-wrap" id="autoBattleWrap">
     <header class="arena-header">
       <div>
@@ -7902,7 +7902,7 @@ function _renderBattleSeat(seat, actionByPos, heroPosKey, visibleHand, stackBB, 
   return `
     <div class="${classes.join(' ')}" style="left:${x.toFixed(1)}%; top:${y.toFixed(1)}%;">
       <div class="seat-name">${seat.label || POS_DISPLAY[k] || k.toUpperCase()}</div>
-      <div class="seat-stack">${stackBB} BB${acting ? `<span class="seat-clock" role="timer" aria-label="本次行动用时"><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6.5"/><path d="M8 4v4l3 2"/></svg><span>0 秒</span></span>` : ''}</div>
+      <div class="seat-stack">${stackBB} BB</div>
       ${actionHtml}
       ${cardsHtml}
     </div>`;
@@ -8219,9 +8219,12 @@ function abCardChipsHtml(cards) {
 }
 
 let abClockVersion, abClockStart, abClockTimeout;
-function abSyncTurnClock(label) {
+function abSyncTurnClock(actor) {
   clearTimeout(abClockTimeout);
-  if (!label) return;
+  document.getElementById('abTurnClock').hidden = !actor;
+  if (!actor) return;
+  const label = document.getElementById('abClockSeconds');
+  document.getElementById('abClockActor').textContent = `${actor.pos.toUpperCase()}${actor.isUser ? '（你）' : ''}`;
   if (abClockVersion !== autoBattle.turnVersion) {
     abClockVersion = autoBattle.turnVersion;
     abClockStart = performance.now();
@@ -8260,7 +8263,7 @@ function abRenderScenarioInStage() {
   stage.className = 'battle-stage';
   const street = {preflop:'翻牌前', flop:'翻牌', turn:'转牌', river:'河牌', showdown:'摊牌'}[autoBattle.street];
   stage.innerHTML = `${tableHtml}<div class="ab-hand-strip"><b>${street} · ${posLabel}</b>${handDisplay}<span>后手 ${userStack?.stack.toFixed(1)} BB</span><span>${escapeHtml(gameLabel)}</span></div>`;
-  abSyncTurnClock(stage.querySelector('.seat-clock span'));
+  abSyncTurnClock(stage.querySelector('.battle-seat.acting') ? autoBattle.seats[autoBattle.actorIdx] : null);
 }
 
 function abPreflopSummary() {
