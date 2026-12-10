@@ -3092,7 +3092,7 @@
         </div>
         <div class="arena-hand-controls">
           <button id="abStartBtn" class="battle-btn">开始</button>
-          <button id="abResignBtn" type="button" class="battle-btn ghost" disabled>提前弃牌并结算</button>
+          <button id="abResignBtn" type="button" class="battle-btn ghost" disabled>提前弃牌，进入下一手</button>
           <button id="abStopBtn" class="battle-btn ghost" disabled>停止</button>
           <button id="abAgainBtn" class="battle-btn ghost" disabled>再来一手</button>
         </div>
@@ -8083,11 +8083,6 @@ function abLocalBattleServer() {
     ['127.0.0.1', 'localhost'].includes(location.hostname);
 }
 
-function abSetSaveStatus(handId, text) {
-  const status = document.getElementById('abSaveStatus');
-  if (status && autoBattle.capture?.handId === handId) status.textContent = text;
-}
-
 /**
  * 起一手自动对战：重置状态 → 创建 seats → 发牌 → 下盲注 → 写日志 → 进入事件循环
  */
@@ -8136,7 +8131,6 @@ function abStartHand() {
     seats: autoBattle.seats.map(s => ({ pos: s.pos, startStack: stackBB, holeCards: [...s.holeCards] })),
     actions: [],
   });
-  abSetSaveStatus(autoBattle.capture.handId, '');
   autoBattle.actorIdx = autoBattle.seats.findIndex(s => s.pos === 'utg');
 
   autoBattle.active = true;
@@ -9340,12 +9334,14 @@ function abAllHandsHtml(winnerPositions) {
 }
 
 async function abSaveSettlement(snapshot) {
-  const status = text => abSetSaveStatus(snapshot.handId, text);
+  const message = document.getElementById('abSaveStatus');
+  message.dataset.handId = snapshot.handId;
+  const status = text => { if (message.dataset.handId === snapshot.handId) message.textContent = `最近结算的牌局：${text}`; };
   if (!abLocalBattleServer()) {
-    status('本手未保存：请从本机牌桌服务打开页面。');
+    status('未保存，请从本机牌桌服务打开页面。');
     return;
   }
-  status('正在保存本手牌局…');
+  status('正在保存…');
   try {
     const response = await fetch('/api/history/save', {
       method: 'POST', mode: 'same-origin', redirect: 'error', headers: { 'Content-Type': 'application/json' },
@@ -9353,12 +9349,12 @@ async function abSaveSettlement(snapshot) {
     });
     if (!response.ok) {
       const failure = await response.json();
-      status(`本手未保存：${failure.error || '历史服务暂不可用'}。`);
+      status(`未保存：${failure.error || '历史服务暂不可用'}。`);
       return;
     }
-    status('本手牌局已保存。');
+    status('已保存。');
   } catch {
-    status('本手牌局保存失败。');
+    status('保存失败。');
   }
 }
 
@@ -9457,13 +9453,14 @@ function abStopAutoBattle() {
   document.getElementById('abResignBtn').disabled = true;
 }
 
-function abResignHand() {
-  if (!autoBattle.active || autoBattle.handOver) return;
+function abResignHand(event) {
+  if (event.detail > 1 || !autoBattle.active || autoBattle.handOver) return;
   const opponents = autoBattle.seats.filter(s => !s.isUser && !s.folded);
   if (!opponents.length) return;
   const scores = new Map(opponents.map(s => [s.pos, abBestHandFrom7(s.holeCards, autoBattle.board).score]));
   autoBattle.seats.find(s => s.isUser).folded = true;
   abEndHand(AB_RESIGN_REASON, scores, [{ amount:autoBattle.pot, eligible:[...scores.keys()] }]);
+  abStartAutoBattle();
 }
 
 function abConfirmStop() {

@@ -173,7 +173,7 @@ async function arena(t, mode, orderedDeck) {
   assert.equal(await app.evaluate(`document.querySelector('#abMode, #abPracticePanel') === null`), true);
   await app.hitPoint(app.tab('analysis'), false);
   await app.hitPoint(app.tab('arena'), false);
-  return { ...app, decisions, coaches, calls, plan, submit, saves, historyRequests };
+  return { ...app, decisions, coaches, calls, plan, submit, saves, store, historyRequests };
 }
 
 const action = name => `#abActions [data-ab-action="${name}"]`;
@@ -487,7 +487,6 @@ test('玩家弃牌后旁观：AI 继续到摊牌，或只剩一人时直接收�
 
 const resign = '#abResignBtn';
 const resignReason = '提前弃牌，按当前牌力结算';
-const stacksByPos = 'Object.fromEntries(autoBattle.seats.map(s => [s.pos, s.stack]))';
 
 async function resignArena(t, orderedDeck) {
   const app = await arena(t, 'model', orderedDeck);
@@ -500,27 +499,46 @@ async function resignArena(t, orderedDeck) {
 
 // Drive settlement through the live control. Compare both the table and the server's
 // validated snapshot to the exact action boundary at which the player intervened.
-async function settleEarly(app, { pot, payouts, net, clicks = 1 }) {
+async function settleEarly(app, { pot, payouts, net, clicks = 1, heldTurn }) {
   const { evaluate, waitFor, click, history, score, saves, historyRequests } = app;
-  const cards = () => evaluate('[autoBattle.board, autoBattle.deck]');
-  const before = await cards(), played = await history(), stacks = await evaluate(stacksByPos);
+  const settings = () => evaluate('[abGameType.value, abUserPos.value, autoBattle.gameType, autoBattle.userPos]');
+  const originalSettings = await settings(), played = await history();
+  const original = await evaluate(`(() => {
+    const { capture, board, deck, seats } = autoBattle;
+    window.oldTable = { board, deck, seats };
+    return { handId: capture.handId, board, deck, stacks: Object.fromEntries(seats.map(s => [s.pos, s.stack])) };
+  })()`);
   const eligible = await evaluate('autoBattle.seats.filter(s => !s.isUser && !s.folded).map(s => s.pos).sort()');
   assert.equal(await evaluate('autoBattle.pot'), pot);
-  assert.equal(await evaluate('abResignBtn.innerText.trim()'), '提前弃牌并结算');
+  assert.equal(await evaluate('abResignBtn.innerText.trim()'), '提前弃牌，进入下一手');
+  if (heldTurn) await evaluate('window.heldTurn = window.runningTurn; void 0');
+  const nextTurn = heldTurn && app.plan('fold', 0, true);
   await click(resign, clicks);
-  await waitFor('autoBattle.handOver && !autoBattle.active && abResult.checkVisibility() && !abAgainBtn.disabled');
-  assert.ok((await evaluate('abResult.innerText')).includes(resignReason));
-  assert.deepEqual(await cards(), before, 'do not burn or deal any more cards');
-  assert.deepEqual(await history(), played, 'resignation is not a betting action');
+  await waitFor(`autoBattle.active && !autoBattle.handOver && autoBattle.capture.handId !== ${JSON.stringify(original.handId)}`);
+  if (nextTurn) await nextTurn.started.promise;
+  assert.deepEqual(await settings(), originalSettings);
+  assert.equal(await evaluate('abAgainBtn.disabled && abStartBtn.disabled && !abStopBtn.disabled && !abResult.checkVisibility()'), true);
+  assert.deepEqual(await evaluate('[autoBattle.street, autoBattle.seats[autoBattle.actorIdx].pos, autoBattle.pot, autoBattle.board, autoBattle.actionHistory]'), ['preflop', 'utg', 1.5, [], []]);
+  assert.deepEqual(await evaluate('[oldTable.board, oldTable.deck]'), [original.board, original.deck], 'do not burn or deal any more cards in the old hand');
+  const stacks = original.stacks;
   for (const [pos, amount] of Object.entries(payouts)) stacks[pos] = Math.round((stacks[pos] + amount) * 10) / 10;
-  assert.deepEqual(await evaluate(stacksByPos), stacks);
+  assert.deepEqual(await evaluate('Object.fromEntries(oldTable.seats.map(s => [s.pos, s.stack]))'), stacks);
   assert.deepEqual((await score()).slice(0,3).map(Number), [1, 0, net]);
-  await waitFor(`abSaveStatus.textContent.includes('已保存')`);
+  await waitFor(`abSaveStatus.checkVisibility() && abSaveStatus.textContent.includes('已保存')`);
+  if (heldTurn) {
+    const state = () => evaluate(`[autoBattle.capture.handId, autoBattle.active, autoBattle.handOver, autoBattle.pendingAI,
+      autoBattle.street, autoBattle.actorIdx, autoBattle.seats, autoBattle.actionHistory, autoBattle.pot, autoBattle.board,
+      autoBattle.deck, autoBattle.stats, abStatus.innerText, abActions.innerText, abSaveStatus.innerText]`);
+    const parked = await state();
+    heldTurn.gate.resolve(); await evaluate('window.heldTurn');
+    assert.deepEqual(await state(), parked, 'the old AI response must not affect the new UTG turn');
+  }
   assert.equal(historyRequests.filter(p => p === '/api/history/save').length, 1);
   assert.equal(saves.length, 1);
   const [hand] = saves;
+  assert.equal(hand.handId, original.handId);
   assert.deepEqual(hand.actions.map(({street,pos,action,amount}) => [street,pos,action,amount]), played);
-  assert.deepEqual(hand.board, before[0]);
+  assert.deepEqual(hand.board, original.board);
   assert.equal(hand.reason, resignReason);
   assert.equal(hand.net, net);
   assert.equal(hand.pot, pot);
@@ -532,38 +550,44 @@ async function settleEarly(app, { pot, payouts, net, clicks = 1 }) {
 test('提前弃牌：首动前点击直接结算，不弹确认，零动作牌局也能保存和复盘', options, async t => {
   const app = await resignArena(t);
   const { evaluate, waitFor, click, start, hero, reload, calls, decisions, coaches } = app;
+  await evaluate(`abGameType.value = '6max-200bb'`);
   await start('utg'); await hero('preflop','call');
-  await evaluate('window.confirmations = 0; window.confirm = () => { window.confirmations++; return true; }');
+  await evaluate('window.confirmations = 0; window.confirm = () => { window.confirmations++; return false; }');
   await settleEarly(app, { pot: 1.5, payouts: { co: 1.5 }, net: 0 });
-  assert.equal(await evaluate('window.confirmations'), 0);
   assert.deepEqual(app.saves[0].actions, []);
+  await hero('preflop','call');
+
+  // Delay the following settlement, then fail it. Neither status belongs to the live hand.
+  const secondId = await evaluate('autoBattle.capture.handId');
+  const gate = Promise.withResolvers();
+  app.store.saveHand = async () => { await gate.promise; throw Error('test storage failure'); };
+  await click(resign);
+  await waitFor(`autoBattle.active && autoBattle.capture.handId !== ${JSON.stringify(secondId)} && abSaveStatus.innerText.includes('正在保存')`);
+  const thirdId = await evaluate('autoBattle.capture.handId');
+  gate.resolve();
+  await waitFor(`/未保存|保存失败/.test(abSaveStatus.innerText)`);
+  assert.deepEqual(await evaluate('[autoBattle.capture.handId, autoBattle.active, window.confirmations]'), [thirdId, true, 0]);
+  assert.deepEqual((await app.score()).slice(0,3).map(Number), [2, 0, 0]);
+  assert.equal(app.saves.length, 1);
   await reload(); await click(app.tab('arena')); await openReplay(app, /UTG.*盈亏/);
   assert.match(await evaluate('abReplayStep.innerText'), /^0 \/ 1/);
   await click('#abReplayNext'); await waitFor('abReplayNext.disabled');
   const summaryText = await evaluate('abReplaySummary.innerText');
   assert.ok(summaryText.includes(resignReason)); assert.match(summaryText, /CO 1\.5 BB/);
-  assert.match(await evaluate('abReplaySeats.querySelector(".winner").innerText'), /CO · 101\.5 BB/);
+  assert.match(await evaluate('abReplaySeats.querySelector(".winner").innerText'), /CO · 201\.5 BB/);
   assert.deepEqual([decisions.length, coaches.length, calls.length], [0,0,0]);
 });
 
 test('提前弃牌：AI 行动中双击只结算一次，同点数不同花色平分含未跟注筹码的整池', options, async t => {
   // SB AsKs and HJ KdAh tie above BB AdQd. UTG folded a pair; BTN (hero) holds TT.
   const app = await resignArena(t, makeDeck(['As','Ad','9d','Kd','8s','Tc', 'Ks','Qd','9c','Ah','7s','Th']));
-  const { evaluate, start, hero, history, score, plan, decisions, coaches, historyRequests } = app;
+  const { start, history, plan, decisions, coaches } = app;
   plan('fold'); plan('raise', 6); const co = plan('call', 0, true);
   await start('btn'); await co.started.promise;
-  await evaluate('window.heldTurn = window.runningTurn; void 0');
   assert.deepEqual(await history(), [['preflop','utg','fold',0], ['preflop','hj','raise',6]]);
   // 75 tenths: the first tied seat left of BTN gets the odd chip, not the raiser.
-  await settleEarly(app, { pot: 7.5, payouts: { sb: 3.8, hj: 3.7 }, net: 0, clicks: 2 });
-  await start('utg'); await hero('preflop','call');
-  const state = () => evaluate('[autoBattle.actorIdx, autoBattle.seats, autoBattle.actionHistory, autoBattle.pot, autoBattle.board, autoBattle.deck, abStatus.innerText, abActions.innerText]');
-  const parked = await state();
-  co.gate.resolve(); await evaluate('window.heldTurn');
-  assert.deepEqual(await state(), parked);
-  assert.equal((await score())[0], '1');
-  assert.deepEqual([decisions.length, coaches.length], [3,0]);
-  assert.equal(historyRequests.filter(p => p === '/api/history/save').length, 1);
+  await settleEarly(app, { pot: 7.5, payouts: { sb: 3.8, hj: 3.7 }, net: 0, clicks: 2, heldTurn: co });
+  assert.deepEqual([decisions.length, coaches.length], [4,0]);
 });
 
 test('提前弃牌：已弃牌玩家旁观翻牌圈时也能结算，按现有公共牌排除已弃牌对手', options, async t => {
@@ -578,12 +602,8 @@ test('提前弃牌：已弃牌玩家旁观翻牌圈时也能结算，按现有�
   assert.deepEqual(await evaluate('autoBattle.board'), board.slice(0,3));
   assert.deepEqual((await history()).filter(([,pos]) => pos === 'sb'), [['preflop','sb','fold',0]]);
   // BB's KQ has paired the Q; CO's TT would win preflop, and folded UTG's KK would beat both.
-  await settleEarly(app, { pot: 21.5, payouts: { bb: 21.5 }, net: -0.5 });
-  const played = await history();
-  co.gate.resolve(); await evaluate('window.runningTurn');
-  assert.deepEqual(await history(), played);
-  assert.deepEqual(await evaluate('autoBattle.board'), board.slice(0,3));
-  assert.deepEqual([decisions.length, coaches.length], [8,1]);
+  await settleEarly(app, { pot: 21.5, payouts: { bb: 21.5 }, net: -0.5, heldTurn: co });
+  assert.deepEqual([decisions.length, coaches.length], [9,1]);
 });
 
 for (const [mode, source] of [['error','本地策略（ChatGPT 回退）'], ['offline','本地策略（离线）']]) {
