@@ -537,13 +537,117 @@ async function exerciseRiverReplay(hand) {
   check(consumed === window.mockRequests.length, 'analyzing a saved decision should not make requests');
 }
 
+async function exerciseOpenRanges() {
+  const el = id => document.getElementById(id);
+  const check = (ok, message) => { if (!ok) throw Error(message); };
+  const select = (id, value) => {
+    el(id).value = value;
+    check(el(id).value === value, `${id} missing ${value}`);
+    el(id).dispatchEvent(new Event('change', { bubbles:true }));
+  };
+  const optionsOf = id => Array.from(el(id).options, o => o.value);
+  const six = ['utg','hj','co','btn','sb','bb'], nine = ['utg','utg1','mp','lj', ...six.slice(1)], hu = ['btn','bb'];
+  const modes = { '6max-100bb':six, '6max-50bb':six, '6max-25bb':six, '9max-100bb':nine,
+    'mtt-25bb':six, 'mtt-15bb':six, 'hu-100bb':hu, 'hu-25bb':hu };
+  const snapshot = () => Object.keys(state.range).sort().join(',');
+  const pure = label => check(Object.values(state.range).every(action => action === 'raise'), `${label}: expected only pure raises`);
+  const modesInUI = optionsOf('gameTypeSel');
+  check(modesInUI.slice().sort().join() === Object.keys(modes).sort().join(), `game modes: ${modesInUI}`);
+  for (const mode of modesInUI) {
+    select('gameTypeSel', mode);
+    const seats = optionsOf('positionSel');
+    check(seats.join() === modes[mode].join(), `${mode}: unexpected position options ${seats}`);
+    select('situationSel', 'open');
+    const widths = {};
+    for (const [i, seat] of seats.entries()) {
+      const label = `${mode}/${seat}`;
+      select('positionSel', seat);
+      el('applySuggestedBtn').click();
+      pure(label);
+      const chart = OPEN_RANGES[mode];
+      check(chart && Object.hasOwn(chart, seat), `${label}: chart entry missing`);
+      const expected = parseRangeString(chart[seat]);
+      check([...expected.values()].every(p => p === 100) && snapshot() === [...expected.keys()].sort().join(','),
+        `${label}: matrix does not match the pure opening chart`);
+      if (seat === 'bb') {
+        const feedback = el('aiFeedback').innerText;
+        check(!snapshot() && /(?:无|没有|不能|不适用|不存在|no\b).*?(?:RFI|首加|首个加注|开池)|RFI.*?(?:不适用|不存在)/i.test(feedback),
+          `${label}: BB should clear the preceding range and explain no RFI: ${feedback}`);
+        continue;
+      }
+      check(['AA','KK','AKs'].every(h => state.range[h] === 'raise') && !('72o' in state.range), `${label}: premium/trash hands`);
+      const combos = Object.keys(state.range).reduce((n, h) => n + (h.length === 2 ? 6 : h.endsWith('s') ? 4 : 12), 0);
+      if (seat === 'utg' && ['6max-100bb','6max-25bb'].includes(mode)) {
+        for (const hand of ['55','76s']) check((hand in state.range) === (mode === '6max-100bb'), `${label}: ${hand}`);
+      }
+      widths[seat] = combos;
+      if (seat === 'sb') {
+        check(combos > widths.utg && combos < widths.btn, `${label}: expected wider than UTG but tighter than BTN, got ${combos}`);
+      } else if (i > 0) {
+        check(combos > widths[seats[i - 1]], `${label}: ${combos} combos, not wider than ${seats[i - 1]}`);
+      }
+      if (mode === '6max-100bb') {
+        const recommended = snapshot(), preset = document.querySelector(`button[data-preset="${seat}"]`);
+        const pct = preset.textContent.match(/(\d+(?:\.\d+)?)\s*%/);
+        check(pct && Number(pct[1]) === Number((100 * combos / 1326).toFixed(pct[1].split('.')[1]?.length || 0)),
+          `${label}: label ${preset.textContent} does not represent ${combos}/1326`);
+        el('clearBtn').click();
+        preset.click(); pure(`${label} preset`);
+        check(snapshot() === recommended, `${label}: factory preset differs from recommendation`);
+      }
+    }
+  }
+}
+
+async function exerciseNaturalLanguageRfi() {
+  const el = id => document.getElementById(id);
+  // HU has no UTG+1; NL must rebuild the position selector before choosing the seat.
+  el('gameTypeSel').value = 'hu-25bb'; el('gameTypeSel').dispatchEvent(new Event('change'));
+  el('situationSel').value = 'vs3bet';
+  for (const [text, mode, seat] of [['9人 UTG+1 RFI','9max-100bb','utg1'], ['MTT 15BB HJ 开池','mtt-15bb','hj'], ['HU 25BB 小盲开池','hu-25bb','btn']]) {
+    el('clearBtn').click(); el('nlInput').value = text; el('nlAnalyzeBtn').click();
+    const expected = [...parseRangeString(OPEN_RANGES[mode][seat]).keys()].sort();
+    if (el('gameTypeSel').value !== mode || el('positionSel').value !== seat || el('situationSel').value !== 'open' ||
+        !expected.length || Object.keys(state.range).sort().join() !== expected.join() || !Object.values(state.range).every(a => a === 'raise') || window.mockRequests.length) {
+      throw Error(`expected ${mode}/${seat} opening chart for ${text}`);
+    }
+  }
+}
+
+async function exerciseMixedPreset({key, raw}) {
+  const check = (ok, message) => { if (!ok) throw Error(message); };
+  const preset = document.querySelector('[data-preset="utg"]');
+  preset.click();
+  check(Object.keys(state.range).sort().join() === 'AA,KQs' && Object.values(state.range).every(action => action === 'raise'),
+    `legacy preset should project 50% up and 25% out: ${JSON.stringify(state.range)}`);
+  check(localStorage.getItem(key) === raw && !window.presetWrites, 'loading a legacy preset must not write it back');
+  const label = preset.textContent.match(/(\d+(?:\.\d+)?)\s*%/);
+  check(label && Number(label[1]) === Number((10 / 1326 * 100).toFixed(label[1].split('.')[1]?.length || 0)),
+    `legacy label must reflect 10 pure combos: ${preset.textContent}`);
+
+  // Save a genuinely mixed matrix, not the already-projected result of loading the preset.
+  setRangeFromString('KQs:50, AA, 72o:25', 'raise');
+  check(state.range.KQs === 'raise:50' && state.range.AA === 'raise' && state.range['72o'] === 'raise:25',
+    'general range input must retain its original weights');
+  document.querySelector('[data-save-preset="utg"]').click();
+  const saved = JSON.parse(localStorage.getItem(key)).utg;
+  const parsed = parseRangeString(saved);
+  check(!saved.includes(':') && [...parsed.keys()].sort().join() === 'AA,KQs' && [...parsed.values()].every(p => p === 100),
+    `explicit save must persist only pure opens: ${saved}`);
+  setRangeFromString('AA:49', 'raise');
+  document.querySelector('[data-save-preset="utg"]').click();
+  preset.click();
+  check(!Object.keys(state.range).length && /\s0(?:\.0)?%$/.test(preset.textContent), 'empty custom chart must not revert to the factory chart');
+}
+
 const options = { skip: !process.env.CHROME_BIN && '设置 CHROME_BIN 为本机 Chrome 可执行文件路径', timeout:30000 };
-async function runExercise(t, scenario, browserArgs = [], fixture = null) {
+async function runExercise(t, scenario, browserArgs = [], fixture = null, beforeApp = null) {
   const html = await readFile(new URL('./poker-range-analyzer.html', import.meta.url), 'utf8');
   // Install before production scripts so an eager initialization request cannot escape the assertion.
   const page = html.replace('<head>', `<head><meta name="battle-chatgpt-status" content="offline"><script>
     window.mockRequests = [];
     window.fetch = (path, init) => new Promise(resolve => window.mockRequests.push({ path, init, resolve }));
+    ${beforeApp ? `(${beforeApp})(${JSON.stringify(fixture)});` : ''}
   </script>`)
     .replace('</body>', '<script src="/test.js"></script></body>');
   const server = createServer((req, res) => {
@@ -566,6 +670,19 @@ async function runExercise(t, scenario, browserArgs = [], fixture = null) {
     ...browserArgs, `--user-data-dir=${profile}`, '--virtual-time-budget=5000', '--dump-dom', `http://127.0.0.1:${server.address().port}/`], { timeout:22000, maxBuffer:4 << 20 });
   assert.equal(stdout.match(/<output id="test-result">([\s\S]*?)<\/output>/)?.[1], 'passed');
 }
+
+test('RFI：各桌型的位置、纯开池范围和预设标签', options, t => runExercise(t, exerciseOpenRanges));
+test('RFI：离线自然语言跨桌型应用同一开池范围', options, t => runExercise(t, exerciseNaturalLanguageRfi));
+test('RFI：旧混合预设只读投影，显式保存纯范围，一般输入保留权重', options, t =>
+  runExercise(t, exerciseMixedPreset, [], { key:'poker_range_presets_v1', raw:JSON.stringify({utg:'KQs:50,AA,72o:25'}) }, ({key, raw}) => {
+    localStorage.setItem(key, raw);
+    window.presetWrites = 0;
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(k, v) {
+      if (this === localStorage && k === key) window.presetWrites++;
+      return set.call(this, k, v);
+    };
+  }));
 
 test('河牌跟注：从行动前快照定价，处理再加注、短码与非单挑决策', options, t => {
   const changedCards = riverHand(); changedCards.seats.find(s => s.pos === 'sb').holeCards = ['Ac','Ah'];

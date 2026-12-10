@@ -1981,14 +1981,7 @@
       </div>
       <div class="ai-row">
         <label>我的位置</label>
-        <select id="positionSel">
-          <option value="utg">UTG (枪口)</option>
-          <option value="hj">HJ (劫位)</option>
-          <option value="co">CO (关煞)</option>
-          <option value="btn" selected>BTN (按钮)</option>
-          <option value="sb">SB (小盲)</option>
-          <option value="bb">BB (大盲)</option>
-        </select>
+        <select id="positionSel"></select>
       </div>
       <div class="ai-row">
         <label>行动场景</label>
@@ -2005,6 +1998,7 @@
           <option value="push">短码全下</option>
         </select>
       </div>
+      <div id="rfiHint" class="palette-hint">开池训练：前面玩家全部弃牌，只加注或弃牌，不跛入。此表不考虑特殊 ICM，不是求解器结果。</div>
       <div class="ai-row ai-buttons">
         <button id="applySuggestedBtn" class="ai-btn primary">🎯 应用建议范围</button>
         <button id="showApiPanelBtn" class="ai-btn ghost">⚙ AI 设置</button>
@@ -2063,8 +2057,9 @@
       <button id="quickAddBtn">添加</button>
     </div>
 
+    <div class="palette-hint">6 人桌 100BB 快捷开池表｜百分比是开池组合数 / 1326，不是单手牌的开池频率。保存时仅保留加注比例 ≥50% 的牌。</div>
     <div class="preset-row">
-      <button data-preset="utg">UTG 21%</button>
+      <button data-preset="utg">UTG</button>
       <button class="preset-save" data-save-preset="utg" title="保存当前范围为 UTG 预设">💾</button>
       <button data-preset="hj">HJ 21%</button>
       <button class="preset-save" data-save-preset="hj" title="保存当前范围为 HJ 预设">💾</button>
@@ -3975,18 +3970,71 @@ function quickAdd() {
   refresh();
 }
 
-/* ----- Presets ----- (与 RANGE_DB 6-max 100BB 对齐，含混合策略百分比) */
-const PRESETS = {
-  utg: '88+, 77, 66:50, 55:75, 44:25, 33:25, A5s+, A4s:50, A3s:25, A2s:25, KTs+, K9s:25, QTs+, Q9s:25, JTs, J9s:25, T9s, T8s:25, 98s:50, 87s:50, 76s:25, 65s:25, ATo+, A9o:50, KQo, KJo, KTo:25, QJo:25',
-  hj:  '22:30, 33+, A2s+, K5s:25, K6s:50, K7s:75, K8s+, Q7s:25, Q8s:50, Q9s+, J8s:30, J9s:75, JTs, T8s:50, T9s, 98s:75, 87s:75, 76s:75, 65s:65, 54s:50, ATo+, KTo:75, KJo+, QJo, QTo:50, JTo:50',
-  co:  '22+, A2s+, K5s:25, K6s:50, K7s:75, K8s:90, K9s+, Q6s:25, Q7s:50, Q8s:75, Q9s+, J7s:30, J8s:75, J9s+, T6s:25, T7s:60, T8s:85, T9s+, 95s:25, 96s:60, 97s:85, 98s+, 85s:50, 86s:85, 87s+, 75s:75, 76s:85, 65s:85, 64s:50, 54s:85, 53s:50, 43s:25, ATo+, A9o:15, KTo:90, KJo+, KQo, QJo, QTo:85, JTo:85, J9o:25',
-  btn: '22+, A2s+, K2s+, Q2s+, J7s+, T7s+, 96s+, 86s+, 75s+, 64s+, 54s, 43s, 32s, A5o+, K8o+, KTo, Q8o+, QTo, J9o+, JTo, T8o+, T9o, Q4s:75, Q5s:90, Q6s:90, 86s:90, 75s:90, 64s:85, A8o:85, K7o:50, Q8o:85, J8o:75, T8o:75, 98o:50',
-  sb:  '22+, A2s+, K2s+, Q2s+, J8s+, T8s+, 97s+, 87s, 76s, 65s, 54s, 43s, A8o+, KTo+, K9o, QJo, QTo, Q9o, JTo, J9o, T9o, Q5s:50, Q6s:75, Q7s:90, J7s:50, 86s:50, 75s:50, A7o:50',
+/* 首入池加注教学表：列出的牌一律加注，不代表求解器频率。BB 无 RFI 机会。 */
+const OPEN_RANGES = {
+  '6max-100bb': {
+    utg: '55+, A2s+, K9s+, QTs+, JTs, T9s, 98s, 87s, 76s, ATo+, KJo+',
+    hj: '33+, A2s+, K7s+, Q9s+, J9s+, T8s+, 98s, 87s, 76s, 65s, 54s, ATo+, KTo+, QJo',
+    co: '22+, A2s+, K5s+, Q8s+, J8s+, T8s+, 97s+, 86s+, 75s+, 65s, 54s, A8o+, KTo+, QTo+, JTo',
+    btn: '22+, A2s+, K2s+, Q4s+, J6s+, T6s+, 96s+, 85s+, 74s+, 64s+, 53s+, 43s, A2o+, K8o+, Q9o+, J8o+, T8o+, 98o',
+    sb: '22+, A2s+, K2s+, Q6s+, J7s+, T7s+, 96s+, 86s+, 75s+, 64s+, 54s, A2o+, K9o+, Q9o+, J9o+, T9o',
+    bb: '',
+  },
+  '6max-50bb': {
+    utg: '66+, A4s+, K9s+, QTs+, JTs, T9s, 98s, ATo+, KJo+',
+    hj: '44+, A2s+, K8s+, Q9s+, J9s+, T8s+, 98s, 87s, 76s, ATo+, KTo+, QJo',
+    co: '22+, A2s+, K6s+, Q8s+, J8s+, T8s+, 97s+, 86s+, 76s, 65s, A8o+, KTo+, QTo+, JTo',
+    btn: '22+, A2s+, K2s+, Q5s+, J7s+, T7s+, 96s+, 86s+, 75s+, 64s+, 54s, A2o+, K8o+, Q9o+, J8o+, T8o+, 98o',
+    sb: '22+, A2s+, K2s+, Q7s+, J8s+, T7s+, 97s+, 86s+, 76s, 65s, A2o+, K9o+, Q9o+, J9o+, T9o',
+    bb: '',
+  },
+  '6max-25bb': {
+    utg: '66+, A7s+, A5s, KTs+, QTs+, JTs, ATo+, KJo+',
+    hj: '55+, A2s+, K9s+, Q9s+, J9s+, T9s, 98s, A9o+, KJo+, QJo',
+    co: '33+, A2s+, K7s+, Q8s+, J8s+, T8s+, 97s+, 87s, 76s, A8o+, KTo+, QTo+, JTo',
+    btn: '22+, A2s+, K2s+, Q6s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, A2o+, K8o+, Q9o+, J9o+, T9o',
+    sb: '22+, A2s+, K3s+, Q7s+, J8s+, T8s+, 97s+, 87s, 76s, A2o+, K9o+, Q9o+, J9o+',
+    bb: '',
+  },
+  '9max-100bb': {
+    utg: '77+, ATs+, A5s, KTs+, QTs+, JTs, T9s, AJo+, KQo',
+    utg1: '66+, A9s+, A5s-A4s, KTs+, QTs+, JTs, T9s, 98s, AJo+, KQo',
+    mp: '55+, A8s+, A5s-A2s, K9s+, QTs+, JTs, T9s, 98s, 87s, AJo+, KJo+', // UTG+2
+    lj: '55+, A2s+, K9s+, QTs+, JTs, T9s, 98s, 87s, 76s, ATo+, KJo+',
+    hj: '33+, A2s+, K7s+, Q9s+, J9s+, T8s+, 98s, 87s, 76s, 65s, 54s, ATo+, KTo+, QJo',
+    co: '22+, A2s+, K5s+, Q8s+, J8s+, T8s+, 97s+, 86s+, 75s+, 65s, 54s, A8o+, KTo+, QTo+, JTo',
+    btn: '22+, A2s+, K2s+, Q4s+, J6s+, T6s+, 96s+, 85s+, 74s+, 64s+, 53s+, 43s, A2o+, K8o+, Q9o+, J8o+, T8o+, 98o',
+    sb: '22+, A2s+, K2s+, Q6s+, J7s+, T7s+, 96s+, 86s+, 75s+, 64s+, 54s, A2o+, K9o+, Q9o+, J9o+, T9o',
+    bb: '',
+  },
+  'mtt-25bb': {
+    utg: '55+, A7s+, A5s-A4s, K9s+, QTs+, JTs, T9s, ATo+, KJo+',
+    hj: '44+, A2s+, K8s+, Q9s+, J9s+, T8s+, 98s, 87s, A9o+, KTo+, QJo',
+    co: '22+, A2s+, K5s+, Q8s+, J8s+, T8s+, 97s+, 86s+, 76s, 65s, A7o+, KTo+, QTo+, JTo',
+    btn: '22+, A2s+, K2s+, Q5s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A2o+, K7o+, Q8o+, J8o+, T8o+, 98o',
+    sb: '22+, A2s+, K2s+, Q6s+, J8s+, T8s+, 97s+, 86s+, 76s, 65s, A2o+, K8o+, Q9o+, J9o+, T9o',
+    bb: '',
+  },
+  'mtt-15bb': {
+    utg: '66+, A8s+, A5s, KTs+, QTs+, JTs, ATo+, KJo+',
+    hj: '55+, A5s+, K9s+, Q9s+, J9s+, T9s, A9o+, KTo+, QJo',
+    co: '33+, A2s+, K7s+, Q8s+, J8s+, T8s+, 98s, 87s, A7o+, KTo+, QTo+, JTo',
+    btn: '22+, A2s+, K2s+, Q6s+, J7s+, T7s+, 97s+, 86s+, 76s, A2o+, K7o+, Q8o+, J9o+, T9o',
+    sb: '22+, A2s+, K3s+, Q7s+, J8s+, T8s+, 98s, 87s, A2o+, K8o+, Q9o+, J9o+',
+    bb: '',
+  },
+  // 单挑 BTN 兼任 SB；采用加注或弃牌的基线，不单列跛入范围。
+  'hu-100bb': {
+    btn: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, A2o+, K2o+, Q2o+, J4o+, T6o+, 96o+, 85o+, 75o+, 64o+, 54o',
+    bb: '',
+  },
+  'hu-25bb': {
+    btn: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 92s+, 83s+, 73s+, 63s+, 53s+, 43s, A2o+, K2o+, Q3o+, J5o+, T7o+, 97o+, 86o+, 76o, 65o',
+    bb: '',
+  },
 };
+const PRESETS = OPEN_RANGES['6max-100bb'];
 
-// 用户自定义预设的 localStorage 存储键。
-// 注意：当前 PRESETS 格式只表达 raise:XX% 动作，因此 localStorage 中保存的预设
-// 也只能保留 raise 系列动作；fold / call / allin 在序列化时会被丢弃（保留原内存状态）。
 const LS_PRESETS_KEY = 'poker_range_presets_v1';
 
 /**
@@ -4004,21 +4052,10 @@ function _loadSavedPresets() {
   }
 }
 
-/**
- * 把当前 state.range 序列化成与 PRESETS 同格式的字符串。
- * 只保留 raise 系列动作；call / allin / fold 会被跳过（保留原内存状态，刷新即丢）。
- * @returns {string} 例如 "JJ+, AKs, A5s:75, KQo:50"
- */
 function _serializeRangeToString(range) {
-  const entries = [];
-  for (const [hand, action] of Object.entries(range)) {
-    if (!action) continue;
-    // 仅保留 raise 系列（call / allin 不在 PRESETS 格式里）
-    if (typeof action !== 'string' || !action.startsWith('raise')) continue;
-    const pct = getActionPercent(action);
-    entries.push(pct === null || pct >= 100 ? hand : `${hand}:${pct}`);
-  }
-  return entries.join(', ');
+  return Object.entries(range)
+    .filter(([, action]) => action?.split(':')[0] === 'raise' && (getActionPercent(action) ?? 100) >= 50)
+    .map(([hand]) => hand).join(', ');
 }
 
 /**
@@ -4048,50 +4085,22 @@ function _clearAllSavedPresets() {
 
 /** 获取某个位置的有效预设（localStorage 覆盖优先，否则回退到出厂默认值） */
 function _effectivePreset(pos) {
-  const saved = _loadSavedPresets();
-  return saved[pos] || PRESETS[pos];
+  const saved = _loadSavedPresets()[pos];
+  const range = parseRangeString(typeof saved === 'string' ? saved : PRESETS[pos]);
+  return [...range].filter(([, pct]) => pct >= 50).map(([hand]) => hand);
 }
 
-/**
- * 把一个 range 字符串解析成"加权组合数"（混合百分比已折算），除以 1326 得出占理论池的比例
- * @param {string} rangeStr
- * @returns {number} 0-100
- */
-function _computeRangePercentage(rangeStr) {
-  if (!rangeStr) return 0;
-  const map = parseRangeString(rangeStr);
-  let total = 0;
-  for (const [h, pct] of map) {
-    total += comboCount(h) * pct / 100;
-  }
-  return total / 1326 * 100;
-}
-
-/**
- * 根据 PRESETS 实际解析结果更新 preset 按钮上的"XX%" 标签（之前是硬编码的过时数字）
- */
 function _updatePresetLabels() {
   document.querySelectorAll('.preset-row button[data-preset]').forEach(btn => {
     const pos = btn.dataset.preset;
-    const rangeStr = _effectivePreset(pos);
-    if (!rangeStr) return;
-    const pct = _computeRangePercentage(rangeStr);
-    const pctLabel = pct >= 10 ? pct.toFixed(0) + '%' : pct.toFixed(1) + '%';
-    // 保留原按钮名前缀（如 "UTG "），只替换末尾的百分比
-    btn.textContent = btn.textContent.replace(/\s*\d+(\.\d+)?%$/, '') + ' ' + pctLabel;
+    const combos = _effectivePreset(pos).reduce((sum, hand) => sum + comboCount(hand), 0);
+    btn.textContent = `${pos.toUpperCase()} ${(100 * combos / 1326).toFixed(1)}%`;
   });
 }
 
 document.querySelectorAll('.preset-row button[data-preset]').forEach(btn => {
   btn.addEventListener('click', () => {
-    state.range = {};
-    const rangeStr = _effectivePreset(btn.dataset.preset);
-    if (rangeStr) {
-      const map = parseRangeString(rangeStr);
-      for (const [h, pct] of map) {
-        state.range[h] = pct >= 100 ? 'raise' : `raise:${pct}`;
-      }
-    }
+    state.range = Object.fromEntries(_effectivePreset(btn.dataset.preset).map(hand => [hand, 'raise']));
     refresh();
   });
 });
@@ -4101,12 +4110,6 @@ document.querySelectorAll('.preset-row button[data-save-preset]').forEach(btn =>
   btn.addEventListener('click', () => {
     const pos = btn.dataset.savePreset;
     const rangeStr = _serializeRangeToString(state.range);
-    if (!rangeStr) {
-      btn.title = '当前没有 raise 动作，没东西可保存';
-      btn.textContent = '∅';
-      setTimeout(() => { btn.textContent = '💾'; btn.title = '保存当前范围为该位置预设'; }, 1200);
-      return;
-    }
     const ok = _savePresetToLS(pos, rangeStr);
     btn.textContent = ok ? '✓' : '✕';
     btn.title = ok ? `已保存到 localStorage（${pos}）` : '保存失败（localStorage 不可用）';
@@ -5783,31 +5786,14 @@ document.getElementById('clearBoardBtn').addEventListener('click', clearBoard);
    Game Type + AI Range Advisor
    ========================================================= */
 
-/* Range database - GTO WIZARD 标准答案 (RFI open 范围)
-   来源: PioSOLVER / GTO+ / GTO Wizard preflop charts (Preflop Wizard, Upswing Poker, GTO Gecko)
-   每个 open 字段为该位置 RFI（首个加注）范围，使用以下手牌表达:
-     - 对子: TT+, 99-77
-     - 同花: ATs+, K9s-K2s, 76s+, 65s, 54s
-     - 异花: AJo+, KQo, QJo
-     - + 表示 "及以上"；- 表示范围
-   位置越靠后，open 范围越宽（位置即力量）。
-   注: vsOpen/callOpen/vs3bet/call3bet/vs4bet/defend/push 等字段为面对各种场景的应对范围。 */
-
+/* open 引用上方教学表；其他字段保留各场景的独立范围。 */
 const RANGE_DB = {
   // ====================================================================
-  // ========== 6-max 100BB cash (根据用户提供的范围图 + GTO Wizard) ==========
-  // UTG ~21.4% / HJ ~21% / CO ~28% / BTN ~48% / SB ~40%
-  // Sources: Preflop Wizard, Upswing Poker, GTO Gecko preflop charts
+  // ========== 6-max 100BB cash ==========
   // ====================================================================
   '6max-100bb': {
     utg: {
-      // UTG RFI ~21% (LLM-derived, 6-max 100BB GTO mixed strategy)
-      // Small pairs mixed: 22:1%, 33:1%, 44:5.8%, 55:20%, 66:27%, 77:72%; 88+:100%
-      // A2s+:100%, K7s+:100%, K6s:85% mixed, QTs+:100%, Q9s:70% mixed
-      // Connectors & gappers: 98s:30, 87s:75, 86s:25, 76s:75, 75s:20, 65s:65, 64s:15, 54s:60
-      // Offsuit broadways: ATo+:100%, KTo+:100%, QJo:50% mixed
-      // Offsuit additions: A9o:10, A5o:5, A4o:35, A3o:30, A2o:25, K9o:25, QTo:40, JTo:25, T9o:20, Q9o:15, J9o:10, T8o:5
-      open: '88+, 22:1, 33:1, 77:72, 66:27, 55:20, 44:5.8, A2s+, K7s+, K6s:85, QTs+, Q9s:70, JTs, T9s, 98s:30, 87s:75, 86s:25, 76s:75, 75s:20, 65s:65, 64s:15, 54s:60, ATo+, A9o:10, A5o:5, A4o:35, A3o:30, A2o:25, KTo+, K9o:25, QTo:40, JTo:25, T9o:20, Q9o:15, J9o:10, T8o:5, QJo:50',
+      open: OPEN_RANGES['6max-100bb'].utg,
       // UTG vs 3bet: tight 4-bet (QQ+, AKs), call JJ, AQs
       vsOpen: 'TT+, AQs+, AKo',
       callOpen: '',
@@ -5820,10 +5806,7 @@ const RANGE_DB = {
       push: 'TT+, AQs+, AKo',
     },
     hj: {
-      // HJ RFI ~22% (LLM-derived mixed, 6-max 100BB GTO)
-      // 比 UTG 略宽: 多了 22:30%, A9s+ 全套, K8s+, Q8s:50%, J9s:75%, J8s:30%, T8s:50%, 98s:75%
-      // 增加了 QTo:50%, JTo:50% 的混合 broadway offsuit
-      open: '22:30, 33+, A2s+, K5s:25, K6s:50, K7s:75, K8s+, Q7s:25, Q8s:50, Q9s+, J8s:30, J9s:75, JTs, T8s:50, T9s, 98s:75, 87s:75, 76s:75, 65s:65, 54s:50, ATo+, KTo:75, KJo+, QJo, QTo:50, JTo:50',
+      open: OPEN_RANGES['6max-100bb'].hj,
       vsOpen: '99+, AJs+, AQo+',
       callOpen: 'TT, AQs, AQo',
       vs3bet: '99+, AJs+, AQo+',
@@ -5835,11 +5818,7 @@ const RANGE_DB = {
       push: '99+, AJs+, AQo+',
     },
     co: {
-      // CO RFI ~28% (LLM-derived mixed, 6-max 100BB GTO)
-      // 22+ 全, A2s+ 全, K9s+ 高比例, K8s:90%, K7s:75%, K6s:50%
-      // Q8s+, J8s+, T8s+, 97s+, 86s+, 75s+ (连牌基本全, 含 gappers)
-      // Offsuit: ATo+, KTo+, KJo+, QJo+ QTo, JTo, J9o:25%
-      open: '22+, A2s+, K5s:25, K6s:50, K7s:75, K8s:90, K9s+, Q6s:25, Q7s:50, Q8s:75, Q9s+, J7s:30, J8s:75, J9s+, T6s:25, T7s:60, T8s:85, T9s+, 95s:25, 96s:60, 97s:85, 98s+, 85s:50, 86s:85, 87s+, 75s:75, 76s:85, 65s:85, 64s:50, 54s:85, 53s:50, 43s:25, ATo+, A9o:15, KTo:90, KJo+, KQo, QJo, QTo:85, JTo:85, J9o:25',
+      open: OPEN_RANGES['6max-100bb'].co,
       vsOpen: '88+, ATs+, KJs+, AJo+, KQo',
       callOpen: '99, TT, AJs, AQo',
       vs3bet: '99+, ATs+, KJs+, AJo+',
@@ -5851,11 +5830,7 @@ const RANGE_DB = {
       push: '88+, ATs+, KJs+, AJo+',
     },
     btn: {
-      // BTN RFI ~48% (LLM-derived mixed, 6-max 100BB GTO)
-      // 全部 22+, 全 A2s+, 全 K2s+, 大部分 Q2s+ (混合), J7s+, T7s+, 96s+, 86s+, 75s+, 64s+, 54s, 43s, 32s
-      // Offsuit: A2o+(全 含 microm），K7o+ (含 mixed), Q8o+, J8o+, T8o+, 98o (混合 gappers)
-      // 全部 22+ 对子, K2s+: 大部分混合, A5o+: 100%, KTo, QTo, JTo, T9o
-      open: '22+, A2s+, K2s+, Q2s+, J7s+, T7s+, 96s+, 86s+, 75s+, 64s+, 54s, 43s, 32s, A5o+, K8o+, KTo, Q8o+, QTo, J9o+, JTo, T8o+, T9o, Q4s:75, Q5s:90, Q6s:90, 86s:90, 75s:90, 64s:85, A8o:85, K7o:50, Q8o:85, J8o:75, T8o:75, 98o:50',
+      open: OPEN_RANGES['6max-100bb'].btn,
       // vsOpen (BTN facing CO/HJ open): 3-bet polarized wider
       vsOpen: '66+, A2s+, K9s+, QJs, JTs, ATo+, KJo+, QJo',
       callOpen: '77-99, AJs-AKs, AQo-AKo, KQs',
@@ -5868,10 +5843,7 @@ const RANGE_DB = {
       push: '55+, A2s+, K9s+, Q9s+, J9s, T9s, A9o+, KTo+, QJo',
     },
     sb: {
-      // SB RFI ~40% (LLM-derived mixed, 6-max 100BB GTO)
-      // OOP 比 BTN 紧: 全 22+, 全 A2s+, 全 K2s+, Q8s+, T8s+, 97s+, 87s, 76s, 65s, 54s, 43s
-      // Offsuit: A8o+, KTo+, K9o, QJo, QTo, Q9o, JTo, J9o, T9o
-      open: '22+, A2s+, K2s+, Q2s+, J8s+, T8s+, 97s+, 87s, 76s, 65s, 54s, 43s, A8o+, KTo+, K9o, QJo, QTo, Q9o, JTo, J9o, T9o, Q5s:50, Q6s:75, Q7s:90, J7s:50, 86s:50, 75s:50, A7o:50',
+      open: OPEN_RANGES['6max-100bb'].sb,
       // vs open (SB facing late position open): 3-bet polarized
       vsOpen: '55+, A2s+, K9s+, QJs, JTs, ATo+, KJo+',
       callOpen: '66-TT, ATs-AKs, AJo-AKo, KQs',
@@ -5885,7 +5857,7 @@ const RANGE_DB = {
     },
     bb: {
       // BB has no RFI (already in)
-      open: '',
+      open: OPEN_RANGES['6max-100bb'].bb,
       // BB defense vs late position open (combined fallback when no specific position data)
       vsOpen: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 96s+, 86s+, 75s+, 64s+, 54s, 43s, 32s, A2o+, K8o+, Q8o+, J9o+, T8o+, T9o, KTo, QTo, JTo',
       // 3-bet (vs late position open, polarized)
@@ -6023,13 +5995,10 @@ const RANGE_DB = {
 
   // ====================================================================
   // ========== 9-max 100BB (tighter early positions) ==========
-  // UTG ~11%, UTG+1/MP1 ~14%, MP2 ~18%, LJ ~23%, HJ ~27%, CO ~30%, BTN ~46%
   // ====================================================================
   '9max-100bb': {
     utg: {
-      // 9-max UTG RFI ~12% (GTO Wizard 标准): 77+, ATs+, KTs+, QTs+, JTs, T9s, 98s, 87s, 76s, AJo+, KQo
-      // (去掉了 65s，更贴近 9-max UTG ~12% 标准)
-      open: '77+, ATs+, KTs+, QTs+, JTs, T9s, 98s, 87s, 76s, AJo+, KQo',
+      open: OPEN_RANGES['9max-100bb'].utg,
       vsOpen: 'TT+, AQs+, AKo',
       callOpen: '',
       vs3bet: 'JJ+, AKs, AKo',
@@ -6037,10 +6006,9 @@ const RANGE_DB = {
       vs4bet: 'KK+, AKs',
       steal: '', defend: '', bbDefend: '', push: 'TT+, AKs, AKo',
     },
+    utg1: { open: OPEN_RANGES['9max-100bb'].utg1 },
     mp: {
-      // 9-max UTG+1/MP1 RFI ~15% (GTO Wizard 标准): 66+, A8s+, KTs+, QTs+, JTs, T9s, 98s, 87s, 76s, AJo+, KQo
-      // (去掉了 65s，更贴近 ~15% 标准)
-      open: '66+, A8s+, KTs+, QTs+, JTs, T9s, 98s, 87s, 76s, AJo+, KQo',
+      open: OPEN_RANGES['9max-100bb'].mp,
       vsOpen: '99+, AJs+, AQo+',
       callOpen: 'TT, AJs, AQs',
       vs3bet: '99+, AJs+, AQo+',
@@ -6048,9 +6016,8 @@ const RANGE_DB = {
       vs4bet: 'KK+, AKs',
       steal: '', defend: '', bbDefend: '', push: '99+, AJs+, AQo+',
     },
-    // 9-max LJ RFI ~20% (GTO Wizard 标准): 55+, A5s+, KTs+, QTs+, JTs, T9s, 98s, 87s, 76s, 65s, 54s, AJo+, KQo
     lj: {
-      open: '55+, A5s+, KTs+, QTs+, JTs, T9s, 98s, 87s, 76s, 65s, 54s, AJo+, KQo',
+      open: OPEN_RANGES['9max-100bb'].lj,
       vsOpen: '88+, ATs+, KJs+, AJo+, KQo',
       callOpen: '99, TT, AJs, AQo',
       vs3bet: '99+, ATs+, KJs+, AJo+',
@@ -6058,9 +6025,8 @@ const RANGE_DB = {
       vs4bet: 'KK+, AKs',
       steal: '', defend: '', bbDefend: '', push: '88+, ATs+, KJs+, AJo+',
     },
-    // 9-max HJ RFI ~26% (GTO Wizard 标准): 55+, A2s+, K9s+, QTs+, JTs, T9s, 98s, 87s, 76s, 65s, 54s, ATo+, AJo+, KJo+, KQo
     hj: {
-      open: '55+, A2s+, K9s+, QTs+, JTs, T9s, 98s, 87s, 76s, 65s, 54s, ATo+, AJo+, KJo+, KQo',
+      open: OPEN_RANGES['9max-100bb'].hj,
       vsOpen: '88+, ATs+, KJs+, AJo+, KQo',
       callOpen: '99, TT, AJs, AQo',
       vs3bet: '99+, ATs+, KJs+, AJo+',
@@ -6069,9 +6035,7 @@ const RANGE_DB = {
       steal: '', defend: '', bbDefend: '', push: '88+, ATs+, KJs+, AJo+',
     },
     co: {
-      // 9-max CO RFI ~30% (GTO Wizard 标准): 55+, A2s+, K9s+, Q9s+, J8s+, T8s+, 97s+, 86s+, 75s+, 65s, 54s, ATo+, KJo+, QJo, QTo, JTo
-      // (去掉了过宽的 K8s/A8o/K9o/Q9o/J9o/T9o，对齐 GTO Wizard 标准 30%)
-      open: '55+, A2s+, K9s+, Q9s+, J8s+, T8s+, 97s+, 86s+, 75s+, 65s, 54s, ATo+, KJo+, QJo, QTo, JTo',
+      open: OPEN_RANGES['9max-100bb'].co,
       vsOpen: '88+, ATs+, KJs+, AJo+, KQo',
       callOpen: '99, TT, AJs, AQo',
       vs3bet: '99+, ATs+, KJs+, AJo+',
@@ -6083,8 +6047,7 @@ const RANGE_DB = {
       push: '88+, ATs+, KJs+, AJo+',
     },
     btn: {
-      // 9-max BTN RFI ~48% (GTO Wizard 标准): 同 6-max BTN
-      open: '22+, A2s+, K2s+, Q2s+, J7s+, T7s+, 96s+, 86s+, 75s+, 64s+, 54s, 43s, 32s, A5o+, K8o+, KTo, Q8o+, QTo, J9o+, JTo, T8o+, T9o',
+      open: OPEN_RANGES['9max-100bb'].btn,
       vsOpen: '66+, A2s+, K9s+, QJs, JTs, ATo+, KJo+, QJo',
       callOpen: '77-99, AJs-AKs, AQo-AKo, KQs',
       vs3bet: 'TT+, ATs+, KJs+, AJo+, A5s-A2s',
@@ -6096,8 +6059,7 @@ const RANGE_DB = {
       push: '55+, A2s+, K9s+, A9o+, KTo+, QJo',
     },
     sb: {
-      // 9-max SB RFI ~38% (GTO Wizard 标准): OOP 比 BTN 略紧
-      open: '22+, A2s+, K2s+, Q2s+, J8s+, T8s+, 97s+, 87s, 76s, 65s, 54s, A8o+, KTo+, K9o, QJo, QTo, Q9o, JTo, J9o, T9o',
+      open: OPEN_RANGES['9max-100bb'].sb,
       vsOpen: '55+, A9s+, KJs+, QJs, JTs, ATo+, KJo+',
       callOpen: '66-TT, ATs-AKs, AJo-AKo, KQs',
       vs3bet: 'TT+, ATs+, KQs+, AJo+',
@@ -6109,7 +6071,7 @@ const RANGE_DB = {
       push: '55+, A2s+, KTs+, A9o+, KJo+',
     },
     bb: {
-      open: '',
+      open: OPEN_RANGES['9max-100bb'].bb,
       vsOpen: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 96s+, 86s+, 75s+, 64s+, 54s, 43s, 32s, A2o+, K8o+, Q8o+, J9o+, T8o+, T9o, KTo, QTo, JTo',
       callOpen: '22-66, A2s-KQs, A2o-ATo',
       vs3bet: 'TT+, AQs+, AKo',
@@ -6127,8 +6089,7 @@ const RANGE_DB = {
   // ====================================================================
   '6max-50bb': {
     utg: {
-      // 6-max UTG RFI 50BB ~15% (GTO Wizard 标准): 与 100BB 基本相同
-      open: '77+, ATs+, KTs+, QTs+, JTs, T9s, 98s, 87s, 76s, AJo+, KQo',
+      open: OPEN_RANGES['6max-50bb'].utg,
       vsOpen: 'TT+, AQs+, AKo',
       callOpen: 'TT, AQs',
       vs3bet: 'JJ+, AQs+, AKo',
@@ -6136,9 +6097,9 @@ const RANGE_DB = {
       vs4bet: 'KK+, AKs',
       steal: '', defend: '', bbDefend: '', push: 'TT+, AQs+, AKo',
     },
+    hj: { open: OPEN_RANGES['6max-50bb'].hj },
     mp: {
-      // MP RFI 50BB ~21% (GTO Wizard 标准): 与 100BB 基本相同
-      open: '66+, A9s+, KTs+, QTs+, JTs, T9s, 98s, 87s, 76s, 65s, AJo+, KQo',
+      open: OPEN_RANGES['6max-50bb'].hj,
       vsOpen: '99+, AJs+, AQo+',
       callOpen: 'TT, AJs, AQs, AQo',
       vs3bet: 'TT+, AJs+, AQo+',
@@ -6147,8 +6108,7 @@ const RANGE_DB = {
       steal: '', defend: '', bbDefend: '', push: '99+, AJs+, AQo+',
     },
     co: {
-      // CO RFI 50BB ~28% (GTO Wizard 标准): 与 100BB 几乎一致
-      open: '55+, A2s+, K9s+, Q9s+, J8s+, T8s+, 97s+, 86s+, 75s+, 65s, 54s, ATo+, KJo+, QJo, QTo, JTo',
+      open: OPEN_RANGES['6max-50bb'].co,
       vsOpen: '88+, A2s+, KTs+, QJs, AJo+, KQo',
       callOpen: '99, TT, AJs, AQs, AQo',
       vs3bet: '88+, ATs+, AJo+',
@@ -6157,8 +6117,7 @@ const RANGE_DB = {
       steal: '', defend: '', bbDefend: '', push: '88+, ATs+, AJo+',
     },
     btn: {
-      // BTN RFI 50BB ~48% (GTO Wizard 标准): 同 100BB
-      open: '22+, A2s+, K2s+, Q2s+, J7s+, T7s+, 96s+, 86s+, 75s+, 64s+, 54s, 43s, 32s, A5o+, K8o+, KTo, Q8o+, QTo, J9o+, JTo, T8o+, T9o',
+      open: OPEN_RANGES['6max-50bb'].btn,
       vsOpen: '66+, A2s+, K9s+, QJs, JTs, ATo+, KJo+, QJo',
       callOpen: '77-99, AJs-AKs, AQo-AKo, KQs',
       vs3bet: '77+, ATs+, KJs+, AJo+, A5s-A2s',
@@ -6168,8 +6127,7 @@ const RANGE_DB = {
       defend: '', bbDefend: '', push: '44+, A2s+, K9s+, A8o+, KTo+, QJo',
     },
     sb: {
-      // SB RFI 50BB ~42% (GTO Wizard 标准): 比 100BB SB 更宽，因为 50BB 时 SB 偷盲频率更高
-      open: '22+, A2s+, K2s+, Q2s+, J8s+, T8s+, 97s+, 87s, 76s, 65s, 54s, 43s, A8o+, KTo+, K9o, QJo, QTo, Q9o, JTo, J9o',
+      open: OPEN_RANGES['6max-50bb'].sb,
       vsOpen: '55+, A2s+, K9s+, QJs, JTs, ATo+, KJo+',
       callOpen: '66-TT, ATs-AKs, AJo-AKo, KQs',
       vs3bet: 'TT+, ATs+, KQs+, AJo+',
@@ -6178,7 +6136,7 @@ const RANGE_DB = {
       steal: '', defend: '', bbDefend: '', push: '55+, A2s+, KTs+, A9o+, KJo+',
     },
     bb: {
-      open: '',
+      open: OPEN_RANGES['6max-50bb'].bb,
       vsOpen: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 96s+, 86s+, 75s+, 64s+, 54s, 43s, 32s, A2o+, K8o+, Q8o+, J9o+, T8o+, T9o, KTo, QTo, JTo',
       callOpen: '22-66, A2s-KQs, A2o-ATo',
       vs3bet: 'TT+, AQs+, AKo',
@@ -6194,48 +6152,50 @@ const RANGE_DB = {
   // ========== 6-max 25BB (still raise wide, push with marginal hands) ==========
   '6max-25bb': {
     // 25BB 短码：raise 仍然较宽，但更倾向 push/fold
-    utg: { /* UTG RFI 25BB ~14% (GTO Wizard 标准) */ open: '66+, A8s+, KTs+, QTs+, JTs, T9s, 98s, 87s, AJo+, KQo', vsOpen: '88+, AJs+, AQo+', callOpen: '', vs3bet: '99+, ATs+, AJo+', call3bet: 'TT, JJ, AJs', vs4bet: 'KK+, AKs', steal: '', defend: '', bbDefend: '', push: '88+, AJ+, KQs' },
-    mp: { /* MP RFI 25BB ~18% */ open: '55+, A5s+, K9s+, Q9s+, J9s+, T9s, 98s, 87s, 76s, ATo+, AJo+, KQo', vsOpen: '77+, ATs+, KJs+, AJo+', callOpen: '', vs3bet: '88+, ATs+, AJo+', call3bet: '99, TT, AJs, AQo', vs4bet: 'KK+, AKs', steal: '', defend: '', bbDefend: '', push: '77+, AT+, KJs+' },
-    co: { /* CO RFI 25BB ~28% */ open: '22+, A2s+, K9s+, Q9s+, J8s+, T8s+, 97s+, 86s+, 75s+, 65s, 54s, ATo+, KJo+, QJo, QTo, JTo', vsOpen: '77+, A9s+, KTs+, ATo+', callOpen: '', vs3bet: '88+, A9s+, ATo+', call3bet: '88, TT, AJs, AJo', vs4bet: 'KK+, AKs', steal: '', defend: '', bbDefend: '', push: '66+, A7s+, KTs+, A9o+, KJo+' },
-    btn: { /* BTN RFI 25BB ~48% */ open: '22+, A2s+, K5s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 64s+, 54s, 43s, A5o+, K9o+, Q9o+, J9o, T9o, QTo, JTo', vsOpen: '66+, A8s+, KTs+, QJs, ATo+', callOpen: '', vs3bet: '77+, ATs+, KJs+', call3bet: '77, 88, AJs, AJo', vs4bet: 'KK+, AKs', steal: '22+, A2s+, K5s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 64s+, 54s, 43s, A5o+, K9o+, Q9o+, J9o, T9o', defend: '', bbDefend: '', push: '55+, A2s+, K9s+, A9o+, KJo+' },
-    sb: { /* SB RFI 25BB ~42% */ open: '22+, A2s+, K6s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 64s+, 54s, A8o+, KTo+, K9o+, QJo, QTo, JTo', vsOpen: '55+, A9s+, KJs+, ATo+', callOpen: '', vs3bet: '88+, ATs+, KQs, AJo+', call3bet: '99, TT, AJs, AKo', vs4bet: 'KK+, AKs', steal: '', defend: '', bbDefend: '', push: '55+, A2s+, KTs+, A9o+, KJo+' },
-    bb: { open: '', vsOpen: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 96s+, 86s+, 75s+, 64s+, 54s, A8o+, K9o+, Q9o+, J9o, T9o', callOpen: '22-55, A2s-KQs, A2o-ATo', vs3bet: 'TT+, AJs+, AQo+', call3bet: '99, TT, AJs, AJo', vs4bet: 'KK+, AKs', steal: '', defend: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 96s+, 86s+, 75s+, 64s+, 54s, A8o+, K9o+, Q9o+, J9o, T9o', bbDefend: '22+, A2s+, K5s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 64s+, 54s, A8o+, KTo+, QJo', push: '' },
+    utg: { open: OPEN_RANGES['6max-25bb'].utg, vsOpen: '88+, AJs+, AQo+', callOpen: '', vs3bet: '99+, ATs+, AJo+', call3bet: 'TT, JJ, AJs', vs4bet: 'KK+, AKs', steal: '', defend: '', bbDefend: '', push: '88+, AJ+, KQs' },
+    hj: { open: OPEN_RANGES['6max-25bb'].hj },
+    mp: { open: OPEN_RANGES['6max-25bb'].hj, vsOpen: '77+, ATs+, KJs+, AJo+', callOpen: '', vs3bet: '88+, ATs+, AJo+', call3bet: '99, TT, AJs, AQo', vs4bet: 'KK+, AKs', steal: '', defend: '', bbDefend: '', push: '77+, AT+, KJs+' },
+    co: { open: OPEN_RANGES['6max-25bb'].co, vsOpen: '77+, A9s+, KTs+, ATo+', callOpen: '', vs3bet: '88+, A9s+, ATo+', call3bet: '88, TT, AJs, AJo', vs4bet: 'KK+, AKs', steal: '', defend: '', bbDefend: '', push: '66+, A7s+, KTs+, A9o+, KJo+' },
+    btn: { open: OPEN_RANGES['6max-25bb'].btn, vsOpen: '66+, A8s+, KTs+, QJs, ATo+', callOpen: '', vs3bet: '77+, ATs+, KJs+', call3bet: '77, 88, AJs, AJo', vs4bet: 'KK+, AKs', steal: '22+, A2s+, K5s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 64s+, 54s, 43s, A5o+, K9o+, Q9o+, J9o, T9o', defend: '', bbDefend: '', push: '55+, A2s+, K9s+, A9o+, KJo+' },
+    sb: { open: OPEN_RANGES['6max-25bb'].sb, vsOpen: '55+, A9s+, KJs+, ATo+', callOpen: '', vs3bet: '88+, ATs+, KQs, AJo+', call3bet: '99, TT, AJs, AKo', vs4bet: 'KK+, AKs', steal: '', defend: '', bbDefend: '', push: '55+, A2s+, KTs+, A9o+, KJo+' },
+    bb: { open: OPEN_RANGES['6max-25bb'].bb, vsOpen: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 96s+, 86s+, 75s+, 64s+, 54s, A8o+, K9o+, Q9o+, J9o, T9o', callOpen: '22-55, A2s-KQs, A2o-ATo', vs3bet: 'TT+, AJs+, AQo+', call3bet: '99, TT, AJs, AJo', vs4bet: 'KK+, AKs', steal: '', defend: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 96s+, 86s+, 75s+, 64s+, 54s, A8o+, K9o+, Q9o+, J9o, T9o', bbDefend: '22+, A2s+, K5s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 64s+, 54s, A8o+, KTo+, QJo', push: '' },
   },
 
-  // ========== MTT 25BB (shorter stack tournament, slightly tighter than cash) ==========
+  // ========== MTT 25BB ==========
   'mtt-25bb': {
-    // MTT 25BB 受 ICM 影响，比 cash 略紧
-    utg: { /* UTG RFI ~13% (GTO Wizard 标准) */ open: '77+, ATs+, KTs+, QTs+, JTs, T9s, 98s, AJo+, KQo', vsOpen: 'TT+, AQs+, AKo', callOpen: '', vs3bet: 'JJ+, AKs', call3bet: 'TT, AQs', vs4bet: 'KK+', steal: '', defend: '', bbDefend: '', push: 'TT+, AQs+, AKo' },
-    mp: { /* MP RFI ~16% */ open: '66+, A9s+, KTs+, QTs+, JTs, T9s, 98s, 87s, AJo+, KQo', vsOpen: '99+, AJs+, AQo+', callOpen: '', vs3bet: 'JJ+, AQs+, AKo', call3bet: 'TT, AQs', vs4bet: 'KK+', steal: '', defend: '', bbDefend: '', push: '99+, AJs+, AQo+' },
-    co: { /* CO RFI ~24% */ open: '55+, A5s+, K9s+, Q9s+, J9s+, T9s, 98s, 87s, ATo+, KJo+', vsOpen: '88+, ATs+, AJo+', callOpen: '', vs3bet: 'TT+, AJs+, AJo+', call3bet: '99, TT, AJs, AJo', vs4bet: 'KK+', steal: '', defend: '', bbDefend: '', push: '88+, ATs+, AJo+' },
-    btn: { /* BTN RFI ~40% (ICM 收紧) */ open: '22+, A2s+, K7s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A8o+, K9o+, QTo+', vsOpen: '77+, A9s+, KJs+, ATo+', callOpen: '', vs3bet: '88+, ATs+, KJs+', call3bet: '88, TT, AJs, AJo', vs4bet: 'KK+', steal: '22+, A2s+, K5s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A7o+, K9o+, QTo+', defend: '', bbDefend: '', push: '55+, A2s+, K9s+, ATo+, KJo+' },
-    sb: { /* SB RFI ~36% */ open: '22+, A2s+, K6s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, A8o+, KTo+', vsOpen: '66+, A9s+, KJs+, ATo+', callOpen: '', vs3bet: 'TT+, ATs+, KQs', call3bet: '99, TT, AJs, AKo', vs4bet: 'KK+', steal: '', defend: '', bbDefend: '', push: '55+, A2s+, KTs+, ATo+' },
-    bb: { open: '', vsOpen: '22+, A2s+, K6s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A8o+, K9o+, QTo+', callOpen: '22-55, A2s-KJs, A2o-ATo', vs3bet: 'TT+, AJs+, AKo', call3bet: '99, TT, AJs, AQo', vs4bet: 'KK+', steal: '', defend: '22+, A2s+, K6s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A8o+, K9o+, QTo+', bbDefend: '22+, A2s+, K5s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A8o+, KTo+', push: '' },
+    utg: { open: OPEN_RANGES['mtt-25bb'].utg, vsOpen: 'TT+, AQs+, AKo', callOpen: '', vs3bet: 'JJ+, AKs', call3bet: 'TT, AQs', vs4bet: 'KK+', steal: '', defend: '', bbDefend: '', push: 'TT+, AQs+, AKo' },
+    hj: { open: OPEN_RANGES['mtt-25bb'].hj },
+    mp: { open: OPEN_RANGES['mtt-25bb'].hj, vsOpen: '99+, AJs+, AQo+', callOpen: '', vs3bet: 'JJ+, AQs+, AKo', call3bet: 'TT, AQs', vs4bet: 'KK+', steal: '', defend: '', bbDefend: '', push: '99+, AJs+, AQo+' },
+    co: { open: OPEN_RANGES['mtt-25bb'].co, vsOpen: '88+, ATs+, AJo+', callOpen: '', vs3bet: 'TT+, AJs+, AJo+', call3bet: '99, TT, AJs, AJo', vs4bet: 'KK+', steal: '', defend: '', bbDefend: '', push: '88+, ATs+, AJo+' },
+    btn: { open: OPEN_RANGES['mtt-25bb'].btn, vsOpen: '77+, A9s+, KJs+, ATo+', callOpen: '', vs3bet: '88+, ATs+, KJs+', call3bet: '88, TT, AJs, AJo', vs4bet: 'KK+', steal: '22+, A2s+, K5s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A7o+, K9o+, QTo+', defend: '', bbDefend: '', push: '55+, A2s+, K9s+, ATo+, KJo+' },
+    sb: { open: OPEN_RANGES['mtt-25bb'].sb, vsOpen: '66+, A9s+, KJs+, ATo+', callOpen: '', vs3bet: 'TT+, ATs+, KQs', call3bet: '99, TT, AJs, AKo', vs4bet: 'KK+', steal: '', defend: '', bbDefend: '', push: '55+, A2s+, KTs+, ATo+' },
+    bb: { open: OPEN_RANGES['mtt-25bb'].bb, vsOpen: '22+, A2s+, K6s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A8o+, K9o+, QTo+', callOpen: '22-55, A2s-KJs, A2o-ATo', vs3bet: 'TT+, AJs+, AKo', call3bet: '99, TT, AJs, AQo', vs4bet: 'KK+', steal: '', defend: '22+, A2s+, K6s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A8o+, K9o+, QTo+', bbDefend: '22+, A2s+, K5s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A8o+, KTo+', push: '' },
   },
 
   // ========== MTT 15BB (push/fold heavy) ==========
   'mtt-15bb': {
     // MTT 15BB 极短码：push/fold 为主
-    utg: { /* UTG RFI ~13% */ open: '66+, A9s+, KJs+, QJs, JTs, AJo+', vsOpen: '88+, ATs+, AJo+', callOpen: '', vs3bet: 'TT+, AKs', call3bet: '', vs4bet: 'KK+', steal: '', defend: '', bbDefend: '', push: '99+, ATs+, KJs+, AJo+' },
-    mp: { /* MP RFI ~18% */ open: '55+, A8s+, K9s+, Q9s+, J9s+, T9s, ATo+', vsOpen: '77+, ATs+, KJs+', callOpen: '', vs3bet: 'TT+, AKs', call3bet: '', vs4bet: 'KK+', steal: '', defend: '', bbDefend: '', push: '88+, A9s+, KJs+, AJo+' },
-    co: { /* CO RFI ~26% */ open: '22+, A5s+, K8s+, Q9s+, J8s+, T8s+, 97s+, 86s+, A8o+, KJo+', vsOpen: '66+, ATs+, KTs+', callOpen: '', vs3bet: 'TT+, AKs', call3bet: '', vs4bet: 'KK+', steal: '', defend: '', bbDefend: '', push: '77+, A8s+, KTs+, ATo+' },
-    btn: { /* BTN RFI ~42% */ open: '22+, A2s+, K7s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A7o+, K9o+', vsOpen: '55+, A8s+, KTs+', callOpen: '', vs3bet: '99+, AKs', call3bet: '', vs4bet: 'KK+', steal: '22+, A2s+, K5s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A5o+, K9o+', defend: '', bbDefend: '', push: '55+, A2s+, K9s+, A9o+' },
-    sb: { /* SB RFI ~38% */ open: '22+, A2s+, K6s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, A7o+, KTo+', vsOpen: '55+, A8s+, KJs+', callOpen: '', vs3bet: 'TT+, AKs', call3bet: '', vs4bet: 'KK+', steal: '', defend: '', bbDefend: '', push: '44+, A2s+, KTs+, ATo+' },
-    bb: { open: '', vsOpen: '22+, A2s+, K6s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A7o+, K9o+', callOpen: '22-44, A2s-KTs, A2o-A9o', vs3bet: 'TT+, AKs', call3bet: '', vs4bet: 'KK+', steal: '', defend: '22+, A2s+, K6s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A7o+, K9o+', bbDefend: '22+, A2s+, K5s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A7o+, KTo+', push: '' },
+    utg: { open: OPEN_RANGES['mtt-15bb'].utg, vsOpen: '88+, ATs+, AJo+', callOpen: '', vs3bet: 'TT+, AKs', call3bet: '', vs4bet: 'KK+', steal: '', defend: '', bbDefend: '', push: '99+, ATs+, KJs+, AJo+' },
+    hj: { open: OPEN_RANGES['mtt-15bb'].hj },
+    mp: { open: OPEN_RANGES['mtt-15bb'].hj, vsOpen: '77+, ATs+, KJs+', callOpen: '', vs3bet: 'TT+, AKs', call3bet: '', vs4bet: 'KK+', steal: '', defend: '', bbDefend: '', push: '88+, A9s+, KJs+, AJo+' },
+    co: { open: OPEN_RANGES['mtt-15bb'].co, vsOpen: '66+, ATs+, KTs+', callOpen: '', vs3bet: 'TT+, AKs', call3bet: '', vs4bet: 'KK+', steal: '', defend: '', bbDefend: '', push: '77+, A8s+, KTs+, ATo+' },
+    btn: { open: OPEN_RANGES['mtt-15bb'].btn, vsOpen: '55+, A8s+, KTs+', callOpen: '', vs3bet: '99+, AKs', call3bet: '', vs4bet: 'KK+', steal: '22+, A2s+, K5s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A5o+, K9o+', defend: '', bbDefend: '', push: '55+, A2s+, K9s+, A9o+' },
+    sb: { open: OPEN_RANGES['mtt-15bb'].sb, vsOpen: '55+, A8s+, KJs+', callOpen: '', vs3bet: 'TT+, AKs', call3bet: '', vs4bet: 'KK+', steal: '', defend: '', bbDefend: '', push: '44+, A2s+, KTs+, ATo+' },
+    bb: { open: OPEN_RANGES['mtt-15bb'].bb, vsOpen: '22+, A2s+, K6s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A7o+, K9o+', callOpen: '22-44, A2s-KTs, A2o-A9o', vs3bet: 'TT+, AKs', call3bet: '', vs4bet: 'KK+', steal: '', defend: '22+, A2s+, K6s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A7o+, K9o+', bbDefend: '22+, A2s+, K5s+, Q8s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A7o+, KTo+', push: '' },
   },
 
   // ========== Heads-up 100BB (HU specialist — very wide) ==========
   'hu-100bb': {
-    // HU 单挑 100BB: BTN (SB 位) 开池 ~50%, BB 防守 ~50%
-    btn: { /* BTN (SB 位) RFI ~50% (GTO Wizard 标准) */ open: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, A2o+, K8o+, Q9o+, J9o+, T8o+, 98o, 87o, 76o', vsOpen: '', callOpen: '22-99, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', vs3bet: '22+, A2s+, K7s+, Q9s+, J9s+, T9s, A2o+, K9o+, Q9o+', call3bet: '22-TT, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', vs4bet: 'TT+, AQs+, AKo', threebet: 'TT+, AQs+, AKo, A5s-A2s', fourbet: 'QQ+, AK', steal: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, A2o+, K8o+, Q9o+, J9o+, T8o+, 98o, 87o, 76o', defend: '', bbDefend: '', push: '22+, A2s+, K7s+, Q9s+, J9s+, T9s, A8o+, KTo+, QJo' },
-    bb: { /* BB 防守 ~50% */ open: '', vsOpen: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, A2o+, K8o+, Q9o+, J9o+, T8o+, 98o', callOpen: '', vs3bet: '22+, A2s+, K7s+, Q9s+, J9s+, T9s, A2o+, K9o+', call3bet: '', vs4bet: 'TT+', threebet: 'TT+, AQs+, AKo, A5s-A2s', fourbet: 'QQ+, AK', steal: '', defend: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, A2o+, K8o+, Q9o+, J9o+, T8o+, 98o', bbDefend: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, A2o+, K8o+, Q9o+, J9o+, T8o+', push: '' },
+    // HU 单挑 100BB: BB 防守 ~50%
+    btn: { open: OPEN_RANGES['hu-100bb'].btn, vsOpen: '', callOpen: '22-99, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', vs3bet: '22+, A2s+, K7s+, Q9s+, J9s+, T9s, A2o+, K9o+, Q9o+', call3bet: '22-TT, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', vs4bet: 'TT+, AQs+, AKo', threebet: 'TT+, AQs+, AKo, A5s-A2s', fourbet: 'QQ+, AK', steal: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, A2o+, K8o+, Q9o+, J9o+, T8o+, 98o, 87o, 76o', defend: '', bbDefend: '', push: '22+, A2s+, K7s+, Q9s+, J9s+, T9s, A8o+, KTo+, QJo' },
+    bb: { /* BB 防守 ~50% */ open: OPEN_RANGES['hu-100bb'].bb, vsOpen: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, A2o+, K8o+, Q9o+, J9o+, T8o+, 98o', callOpen: '', vs3bet: '22+, A2s+, K7s+, Q9s+, J9s+, T9s, A2o+, K9o+', call3bet: '', vs4bet: 'TT+', threebet: 'TT+, AQs+, AKo, A5s-A2s', fourbet: 'QQ+, AK', steal: '', defend: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, A2o+, K8o+, Q9o+, J9o+, T8o+, 98o', bbDefend: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, A2o+, K8o+, Q9o+, J9o+, T8o+', push: '' },
   },
 
   // ========== Heads-up 25BB ==========
   'hu-25bb': {
     // HU 单挑 25BB 短码
-    btn: { /* BTN RFI 25BB ~52% */ open: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+, Q9o+, J9o+, T8o+', vsOpen: '', callOpen: '22-99, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', vs3bet: '22+, A2s+, K7s+, Q9s+, J9s+, A2o+, K9o+', call3bet: '22-TT, A2s+, K2s+, Q2s+, A2o+, K8o+', vs4bet: 'TT+, AKs', threebet: 'TT+, AQs+, AKo', fourbet: 'JJ+, AK', steal: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+, Q9o+, J9o+, T8o+', defend: '', bbDefend: '', push: '22+, A2s+, K7s+, Q9s+, JTs, A8o+, KTo+' },
-    bb: { open: '', vsOpen: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', callOpen: '', vs3bet: '22+, A2s+, K7s+, Q9s+, J9s+, A2o+, K9o+', call3bet: '', vs4bet: 'TT+', threebet: 'TT+, AQs+, AKo', fourbet: 'JJ+, AK', steal: '', defend: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', bbDefend: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', push: '' },
+    btn: { open: OPEN_RANGES['hu-25bb'].btn, vsOpen: '', callOpen: '22-99, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', vs3bet: '22+, A2s+, K7s+, Q9s+, J9s+, A2o+, K9o+', call3bet: '22-TT, A2s+, K2s+, Q2s+, A2o+, K8o+', vs4bet: 'TT+, AKs', threebet: 'TT+, AQs+, AKo', fourbet: 'JJ+, AK', steal: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+, Q9o+, J9o+, T8o+', defend: '', bbDefend: '', push: '22+, A2s+, K7s+, Q9s+, JTs, A8o+, KTo+' },
+    bb: { open: OPEN_RANGES['hu-25bb'].bb, vsOpen: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', callOpen: '', vs3bet: '22+, A2s+, K7s+, Q9s+, J9s+, A2o+, K9o+', call3bet: '', vs4bet: 'TT+', threebet: 'TT+, AQs+, AKo', fourbet: 'JJ+, AK', steal: '', defend: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', bbDefend: '22+, A2s+, K2s+, Q2s+, J2s+, T2s+, A2o+, K8o+', push: '' },
   },
 };
 
@@ -6344,10 +6304,42 @@ function showAiFeedback(msg, type) {
 }
 
 /* ----- Apply suggested range from selectors ----- */
+const gameTypeSel = document.getElementById('gameTypeSel');
+const positionSel = document.getElementById('positionSel');
+const situationSel = document.getElementById('situationSel');
+const seatLabels = { utg: 'UTG (枪口)', utg1: 'UTG+1', mp: 'MP (中位)', lj: 'LJ', hj: 'HJ (劫位)', co: 'CO (关煞)', btn: 'BTN (按钮)', sb: 'SB (小盲)', bb: 'BB (大盲)' };
+function updatePositionOptions() {
+  const last = positionSel.value;
+  const game = gameTypeSel.value;
+  const seats = Object.keys(OPEN_RANGES[game]);
+  positionSel.replaceChildren(...seats.map(id => new Option(game.startsWith('hu-') && id === 'btn' ? 'BTN / SB (按钮兼小盲)' : seatLabels[id], id)));
+  positionSel.value = seats.includes(last) ? last : 'btn';
+}
+function updateRfiHint() {
+  document.getElementById('rfiHint').hidden = situationSel.value !== 'open';
+}
+gameTypeSel.addEventListener('change', updatePositionOptions);
+situationSel.addEventListener('change', updateRfiHint);
+updatePositionOptions();
+updateRfiHint();
+
 document.getElementById('applySuggestedBtn').addEventListener('click', () => {
-  const gameType = document.getElementById('gameTypeSel').value;
-  const position = document.getElementById('positionSel').value;
-  const situation = document.getElementById('situationSel').value;
+  const gameType = gameTypeSel.value;
+  const position = positionSel.value;
+  const situation = situationSel.value;
+  if (situation === 'open') {
+    const chart = OPEN_RANGES[gameType]?.[position];
+    if (position === 'bb') {
+      setRangeFromString('', 'raise');
+      showAiFeedback('前面玩家全部弃牌，大盲直接赢得底池，没有首个加注（RFI）机会。', 'info');
+    } else if (chart) {
+      const count = setRangeFromString(chart, 'raise');
+      showAiFeedback(`${positionSel.selectedOptions[0].text} 开池：${count} 种手牌加注，其余弃牌。`, 'success');
+    } else {
+      showAiFeedback('该位置暂无开池训练范围', 'warn');
+    }
+    return;
+  }
 
   const db = RANGE_DB[gameType];
   if (!db) {
@@ -6355,10 +6347,8 @@ document.getElementById('applySuggestedBtn').addEventListener('click', () => {
     return;
   }
 
-  // For HU, the position is different - BTN is SB and BB is the other
-  const posKey = (gameType.startsWith('hu')) ?
-    (position === 'btn' ? 'btn' : 'bb') :
-    position;
+  // Some six-handed legacy tables use MP for the second seat (HJ).
+  const posKey = position === 'hj' && db.hj?.[situation] === undefined && /^(6max|mtt)-/.test(gameType) ? 'mp' : position;
 
   const posData = db[posKey];
   if (!posData) {
@@ -6387,28 +6377,14 @@ document.getElementById('showApiPanelBtn').addEventListener('click', () => {
 });
 
 /* ----- Natural language parser (rule-based) ----- */
-const NL_PATTERNS = {
-  // Game type
-  'cash': '6max-100bb', 'cash桌': '6max-100bb', '现金桌': '6max-100bb',
-  '6人': '6max-100bb', '六人': '6max-100bb', '6-max': '6max-100bb', '6max': '6max-100bb',
-  '9人': '9max-100bb', '九人': '9max-100bb', '满员': '9max-100bb', '9-max': '9max-100bb', '9max': '9max-100bb',
-  'mtt': 'mtt-25bb', '锦标赛': 'mtt-25bb', 'tournament': 'mtt-25bb',
-  'hu': 'hu-100bb', '单挑': 'hu-100bb', 'heads-up': 'hu-100bb', 'heads up': 'hu-100bb',
-  '50bb': '6max-50bb', '50bb': '6max-50bb', '中筹码': '6max-50bb',
-  '25bb': '6max-25bb', '短码': '6max-25bb',
-  '15bb': 'mtt-15bb', '极短码': 'mtt-15bb',
-  '100bb': '6max-100bb', '深码': '6max-100bb',
-
-  // Position
-  '枪口': 'utg', 'utg': 'utg',
-  '中位': 'hj', 'mp': 'hj', 'hj': 'hj',
-  '关煞': 'co', 'cutoff': 'co', 'co': 'co',
-  '按钮': 'btn', 'button': 'btn', 'btn': 'btn',
-  '小盲': 'sb', '小盲位': 'sb', 'sb': 'sb',
-  '大盲': 'bb', '大盲位': 'bb', 'bb': 'bb',
-  '后位': 'btn', '前位': 'utg',
-
-  // Situation
+const NL_FAMILIES = { mtt: /\bmtt\b|锦标赛|\btournament\b/, hu: /\bhu\b|单挑|\bheads[ -]up\b/,
+  '9max': /[9九]\s*人|满员|\b9[ -]?max\b/, '6max': /[6六]\s*人|现金桌|\b6[ -]?max\b|\bcash\b/ };
+const NL_SEATS = { utg1: /\butg\s*\+?\s*1\b|枪口\s*\+\s*1/, utg: /\butg\b|枪口|前位/,
+  mp: /\bmp\b|中位/, lj: /\blj\b|\blojack\b/, hj: /\bhj\b|\bhijack\b|劫位/,
+  co: /\bco\b|\bcutoff\b|关煞/, btn: /\bbtn\b(?:\s*\/\s*sb\b)?|\bbutton\b|按钮|后位/,
+  sb: /\bsb\b|小盲/, bb: /\bbb\b|大盲/ };
+const NL_SITUATIONS = {
+  '首入池加注': 'open', '首个加注': 'open', '开牌': 'open', 'open raise': 'open', 'open-raise': 'open', 'opening': 'open', 'raise first in': 'open',
   '加注': 'open', '首加': 'open', 'open': 'open', '开池': 'open', 'rfi': 'open',
   'vs open': 'vsOpen', '面对加注': 'vsOpen', '被加注': 'vsOpen', '防守加注': 'callOpen', '跟注加注': 'callOpen', 'call open': 'callOpen',
   '3bet': 'vs3bet', '3-bet': 'vs3bet', '面对3bet': 'vs3bet', '被3bet': 'vs3bet', '面对3-bet': 'vs3bet',
@@ -6420,66 +6396,48 @@ const NL_PATTERNS = {
   '全下': 'push', 'push': 'push', '全推进': 'push',
 };
 
-/**
- * 规则化"自然语言 → 牌局三元组"解析器
- * 顺序：先匹配 gameType → 再 position → 再 situation，全部按最长 key 优先
- * 短英文 key 用单词边界正则，避免 "MP3" 这种误匹配
- * 任何字段没识别到时返回 null（调用方应保留用户在 UI 上的选择，不要默认成 BTN/open）
- * @param {string} text 用户输入的描述
- * @returns {{gameType:(string|null), position:(string|null), situation:(string|null)}} 解析出的三元组
- */
+// Keep unmatched text: recognizing a seat is not enough to route a custom
+// request (sizing, multiple seats, ICM, frequencies, etc.) away from the model.
 function parseNaturalLanguage(text) {
-  const lower = text.toLowerCase().trim();
-  // 默认 null：表示"输入里没识别到"，调用方应保留用户在 UI 上的选择
-  let gameType = null;
-  let position = null;
+  const lower = text.normalize('NFKC').toLowerCase().trim();
+  let rest = lower;
+  const familyEntry = Object.entries(NL_FAMILIES).find(([, re]) => re.test(rest));
+  let family = familyEntry?.[0];
+  if (familyEntry) rest = rest.replace(familyEntry[1], ' ');
+  const depth = rest.match(/\b(\d+(?:\.\d+)?)\s*bb\b|极短码|短码|中筹码|深码/);
+  const stack = depth && (depth[1] || ({ 极短码:15, 短码:25, 中筹码:50, 深码:100 })[depth[0]]);
+  if (depth) rest = rest.replace(depth[0], ' '); // A stack like 25 BB is not the BB seat.
+
+  let position = null, seatMatch = null;
+  for (const [seat, re] of Object.entries(NL_SEATS)) {
+    const match = rest.match(re);
+    if (match && (!seatMatch || match.index < seatMatch.index)) { position = seat; seatMatch = match; }
+  }
+  if (seatMatch) rest = rest.replace(seatMatch[0], ' ');
+  if (!family && ['utg1', 'lj'].includes(position)) family = '9max';
+  if (!family && stack) {
+    const current = gameTypeSel.value.split('-')[0];
+    family = Array.from(gameTypeSel.options).some(o => o.value === `${current}-${stack}bb`) ? current : Number(stack) === 15 ? 'mtt' : '6max';
+  }
+  const gameType = family ? `${family}-${stack || (family === 'mtt' ? 25 : 100)}bb` : null;
+  const effectiveFamily = family || gameTypeSel.value.split('-')[0];
+  if (effectiveFamily === 'hu' && position === 'sb') position = 'btn';
+  if (['6max','mtt'].includes(effectiveFamily) && position === 'mp') position = 'hj';
+
   let situation = null;
-
-  // Detect game type (longest patterns first)
-  const gameKeys = Object.keys(NL_PATTERNS).filter(k =>
-    ['cash','cash桌','现金桌','6人','六人','6-max','6max','9人','九人','满员','9-max','9max','mtt','锦标赛','tournament','hu','单挑','heads-up','heads up','50bb','中筹码','25bb','短码','15bb','极短码','100bb','深码'].includes(k)
-  );
-  for (const k of gameKeys) {
-    if (lower.includes(k)) { gameType = NL_PATTERNS[k]; break; }
-  }
-
-  // Detect position - sort by length DESC and use word boundary for short English keys
-  const posKeys = Object.keys(NL_PATTERNS).filter(k =>
-    ['枪口','utg','中位','mp','hj','关煞','cutoff','co','按钮','button','btn','小盲','小盲位','sb','大盲','大盲位','bb','后位','前位'].includes(k)
-  );
-  posKeys.sort((a, b) => b.length - a.length);
-  const SHORT_POS = new Set(['co','mp','hj','sb','bb','utg','btn']);  // need word boundaries
-  for (const k of posKeys) {
-    const kw = k.toLowerCase();
-    let matched = false;
-    if (SHORT_POS.has(kw)) {
-      const re = new RegExp('(^|[^a-z0-9])' + kw + '($|[^a-z0-9])', 'i');
-      matched = re.test(lower);
-    } else {
-      matched = lower.includes(kw);
+  for (const keyword of Object.keys(NL_SITUATIONS).sort((a, b) => b.length - a.length)) {
+    const re = /^[a-z0-9 -]+$/.test(keyword) ? new RegExp(`\\b${keyword}\\b`) : new RegExp(keyword);
+    if (re.test(lower)) {
+      situation = NL_SITUATIONS[keyword];
+      rest = rest.replace(re, ' ');
+      break;
     }
-    if (matched) { position = NL_PATTERNS[k]; break; }
   }
-
-  // Detect situation - sort by length DESC, use word boundary for short keys
-  const sitKeys = Object.keys(NL_PATTERNS).filter(k =>
-    ['加注','首加','open','开池','rfi','vs open','面对加注','被加注','防守加注','跟注加注','call open','3bet','3-bet','面对3bet','被3bet','面对3-bet','跟注3bet','call 3bet','跟注3-bet','4bet','4-bet','面对4bet','偷盲','steal','防守','大盲防守','bb防守','bb vs 偷','全下','push','全推进'].includes(k)
-  );
-  sitKeys.sort((a, b) => b.length - a.length);
-  const SHORT_SIT = new Set(['open','rfi','steal','push','3bet','4bet']);  // need word boundaries
-  for (const k of sitKeys) {
-    const kw = k.toLowerCase();
-    let matched = false;
-    if (SHORT_SIT.has(kw)) {
-      const re = new RegExp('(^|[^a-z0-9])' + kw + '($|[^a-z0-9])', 'i');
-      matched = re.test(lower);
-    } else {
-      matched = lower.includes(kw);
-    }
-    if (matched) { situation = NL_PATTERNS[k]; break; }
-  }
-
-  return { gameType, position, situation };
+  rest = rest.replace(/\b(?:what|is|the|my|a|please|show|me|give|for|from|in|preflop|range|ranges|chart|strategy|position|rfi)\b/g, '')
+    .replace(/请问|请|给我|帮我|一个|推荐|显示|查看|生成|提供|标准|训练|翻前|起手牌|手牌|范围|表格|位置|策略|应该|哪些|什么|如何|怎么|多少|我|是|的|在|位|桌|表|牌/g, '')
+    .replace(/[\s.,?!，。？！、·:：()\-]/g, '');
+  const standardOpen = !rest && Boolean(position || gameType || situation === 'open') && (situation || situationSel.value) === 'open';
+  return { gameType, position, situation, standardOpen };
 }
 
 document.getElementById('nlAnalyzeBtn').addEventListener('click', async () => {
@@ -6491,40 +6449,36 @@ document.getElementById('nlAnalyzeBtn').addEventListener('click', async () => {
 
   const apiKey = getApiCreds().apiKey;
 
-  // Update selectors from parsed input — 仅当解析器识别到时才覆盖，保留用户原有选择
   const parsed = parseNaturalLanguage(input);
-  if (parsed.gameType)  document.getElementById('gameTypeSel').value  = parsed.gameType;
-  if (parsed.position)  document.getElementById('positionSel').value  = parsed.position;
-  if (parsed.situation) document.getElementById('situationSel').value = parsed.situation;
+  const hasOption = (sel, value) => !value || Array.from(sel.options).some(o => o.value === value);
+  const validGame = hasOption(gameTypeSel, parsed.gameType);
+  if (validGame && parsed.gameType) {
+    gameTypeSel.value = parsed.gameType;
+    updatePositionOptions();
+  }
+  const validSeat = hasOption(positionSel, parsed.position);
+  if (validGame && validSeat && parsed.position) positionSel.value = parsed.position;
+  if (parsed.situation) situationSel.value = parsed.situation;
+  updateRfiHint();
+  if (!apiKey || (parsed.standardOpen && validGame && validSeat)) {
+    if (validGame && validSeat) document.getElementById('applySuggestedBtn').click();
+    else showAiFeedback('该桌型、筹码深度或位置没有内置范围。', 'warn');
+    return;
+  }
 
-  if (apiKey) {
-    // Use real LLM API
-    showAiFeedback('🤖 正在调用 AI 模型分析...', 'thinking');
-    try {
-      const rangeStr = await callLLM(input, parsed);
-      if (rangeStr) {
-        const parsedMap = parseRangeString(rangeStr);
-        const mixed = Array.from(parsedMap.entries()).filter(([h, p]) => p > 0 && p < 100);
-        setRangeFromString(rangeStr, 'raise');
-        if (mixed.length > 0) {
-          showAiFeedback(`✓ AI 已生成范围: ${parsedMap.size} 种手牌 (含 ${mixed.length} 个混合百分比组合)`, 'success');
-        } else {
-          showAiFeedback(`✓ AI 已生成范围: ${parsedMap.size} 种手牌`, 'success');
-        }
-      } else {
-        throw new Error('AI 返回空结果');
-      }
-    } catch (err) {
-      showAiFeedback('⚠ AI 调用失败，已回退到内置规则引擎: ' + err.message, 'warn');
-      // Fallback to built-in DB
-      document.getElementById('applySuggestedBtn').click();
-    }
-  } else {
-    // Use built-in rule engine
-    showAiFeedback(`🧠 内置规则: ${parsed.position.toUpperCase()} · ${parsed.situation}`, 'thinking');
-    setTimeout(() => {
-      document.getElementById('applySuggestedBtn').click();
-    }, 200);
+  showAiFeedback('正在调用 AI 模型分析...', 'thinking');
+  try {
+    const rangeStr = await callLLM(input, { gameType: parsed.gameType || gameTypeSel.value,
+      position: parsed.position || positionSel.value, situation: parsed.situation || situationSel.value });
+    if (!rangeStr) throw new Error('AI 返回空结果');
+    const parsedMap = parseRangeString(rangeStr);
+    const mixed = Array.from(parsedMap.values()).filter(p => p > 0 && p < 100);
+    setRangeFromString(rangeStr, 'raise');
+    const mixNote = mixed.length ? ` (含 ${mixed.length} 个混合百分比组合)` : '';
+    showAiFeedback(`AI 已生成范围: ${parsedMap.size} 种手牌${mixNote}`, 'success');
+  } catch (err) {
+    if (validGame && validSeat) document.getElementById('applySuggestedBtn').click();
+    showAiFeedback(`AI 调用失败${validGame && validSeat ? '，已回退到内置建议' : ''}: ${err.message}`, 'warn');
   }
 });
 
