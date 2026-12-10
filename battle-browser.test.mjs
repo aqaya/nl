@@ -116,7 +116,7 @@ async function browser(t, url, mobile, orderedDeck = deck) {
   return { evaluate, waitFor, hitPoint, click, arrow, tab, assertPage, start, history, score, hero, reload };
 }
 
-async function arena(t, mode, orderedDeck) {
+async function arena(t, mode, orderedDeck, mobile = mode === 'offline') {
   let sharing = mode === 'error';
   const decisions = [], coaches = [], queue = [], calls = [], gates = [];
   const saves = [], feedback = [], historyRequests = [];
@@ -167,7 +167,7 @@ async function arena(t, mode, orderedDeck) {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
   });
-  const app = await browser(t, `http://127.0.0.1:${server.address().port}/`, mode === 'offline', orderedDeck);
+  const app = await browser(t, `http://127.0.0.1:${server.address().port}/`, mobile, orderedDeck);
   const submit = selector => Promise.all([once(server, 'coach', { signal: AbortSignal.timeout(5000) }), app.click(selector)]);
   await app.assertPage('analysis');
   assert.equal(await app.evaluate(`document.querySelector('#abMode, #abPracticePanel') === null`), true);
@@ -217,30 +217,36 @@ test('实战按同一副牌轮流发牌，保存的位置范围不影响底牌',
   assert.deepEqual(await evaluate(`[abHoleCardsToKey(autoBattle.seats.find(s => s.isUser).holeCards), new Set([...autoBattle.deck, ...autoBattle.seats.flatMap(s => s.holeCards)]).size]`), ['KK',52]);
 });
 
-test('窗口右侧的行动时钟随行动者归零且不打断下注输入', options, async t => {
-  const { evaluate, waitFor, click, tab, start, hero, plan } = await arena(t, 'model');
+for (const mobile of [false, true]) test(`${mobile ? '手机' : '桌面'}行动时钟紧贴行动座位右侧，换人归零且不打断下注输入`, options, async t => {
+  const { evaluate, waitFor, click, tab, start, hero, plan } = await arena(t, 'model', deck, mobile);
   await click(tab('arena')); await click('#abLogin'); await waitFor('abLogin.hidden');
   await start('utg'); await hero('preflop','call');
-  const clock = `document.getElementById('abClockSeconds')`;
-  assert.match(await evaluate('abTurnClock.innerText'), /⏰\s*UTG（你）\s*·\s*0 秒/);
-  assert.ok(await evaluate(`abTurnClock.checkVisibility() && getComputedStyle(abTurnClock).position === 'fixed' && Math.abs(document.documentElement.clientWidth - abTurnClock.getBoundingClientRect().right) < 16`));
+  const timer = `abStage.querySelector('.acting [role="timer"]')`, clock = `${timer}.querySelector('.clock-seconds')`;
+  const attachedTo = pos => evaluate(`(() => {
+    const badge = ${timer}, seat = badge.closest('.battle-seat');
+    const b = badge.getBoundingClientRect(), s = seat.getBoundingClientRect();
+    return seat.querySelector('.seat-name').textContent === '${pos}' && badge.checkVisibility() &&
+      b.left >= s.right && b.left - s.right <= 8 && Math.abs(b.top+b.bottom-s.top-s.bottom) <= 2 && b.right <= innerWidth;
+  })()`);
+  assert.match(await evaluate(`${timer}.textContent`), /⏰\s*0 秒/);
+  assert.ok(await attachedTo('UTG'));
   await evaluate(`{ const s = abActions.querySelector('select'); s.selectedIndex = 1; s.dispatchEvent(new Event('change')); s.focus(); }`);
   await waitFor(`parseInt(${clock}.textContent) >= 1`);
   assert.equal(await evaluate(`document.activeElement === abActions.querySelector('select') && !abActions.querySelector('[data-ab-confirm]').disabled`), true);
   assert.ok(await evaluate(`abRenderScenarioInStage(); parseInt(${clock}.textContent) >= 1`));
   const hj = plan('fold', 0, true);
   await click(action('call'));
-  assert.equal(await evaluate('abClockActor.textContent'), 'HJ');
+  assert.ok(await attachedTo('HJ'));
   assert.equal(await evaluate(`${clock}.textContent`), '0 秒');
   await hj.started.promise;
   await waitFor(`parseInt(${clock}.textContent) >= 1`);
   assert.equal(await evaluate(`arenaPage.querySelectorAll('[role="timer"]').length`), 1);
   await click(tab('analysis'));
-  assert.equal(await evaluate('abTurnClock.checkVisibility()'), false);
+  assert.equal(await evaluate(`${timer}.checkVisibility()`), false);
   await click(tab('arena'));
-  assert.ok(await evaluate(`abTurnClock.checkVisibility() && parseInt(${clock}.textContent) >= 1`));
+  assert.ok(await evaluate(`${timer}.checkVisibility() && parseInt(${clock}.textContent) >= 1`));
   await click('#abStopBtn');
-  assert.equal(await evaluate('abTurnClock.checkVisibility()'), false);
+  assert.equal(await evaluate(timer), null);
   hj.gate.resolve();
 });
 
