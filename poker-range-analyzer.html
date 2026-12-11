@@ -12159,10 +12159,11 @@ function abAppendReplayCards(container, values, empty = '') {
 const replayBB = n => Number.isFinite(n) ? `${n} BB` : '未记录';
 // Both archives use post-blind and post-action frames. Compare adjacent frames,
 // not action.amount (raises are street totals; calls are incremental).
-function replayDepthLine(hand,index) {
+function replayDepthLine(hand,index,{compact = false} = {}) {
   const action = hand.actions[index], before = index ? hand.actions[index-1] : hand.initial;
   const from = before?.stacks?.[action.pos], to = action.stacks?.[action.pos];
   if (!Number.isFinite(from) || !Number.isFinite(to)) return '本步后手深度未记录';
+  if (compact) return `后手 ${from} → ${replayBB(to)}`;
   const folded = new Set(hand.actions.slice(0,index).filter(a => a.action === 'fold').map(a => a.pos));
   const opponents = hand.seats.filter(s => s.pos !== action.pos && !folded.has(s.pos)).map(s => before.stacks[s.pos]);
   const effective = opponents.length ? Math.min(from,Math.max(...opponents)) : null;
@@ -12309,7 +12310,7 @@ const openOpportunityReplay = (() => {
       for (const a of actions) {
         const button = node('button'), badge = node('span', pos(a.pos), 'ab-pos-badge');
         button.type = 'button'; button.dataset.step = a.seq; badge.dataset.pos = a.pos;
-        button.append(badge, ' ' + abActionText(a));
+        button.append(badge, ' ' + abActionText(a), node('small',replayDepthLine(hand,a.seq-1,{compact:true})));
         if (a.seq === step) button.setAttribute('aria-current', 'step');
         column.append(button);
       }
@@ -12817,7 +12818,7 @@ function bmPaint(view) { bmPanel.paint(view); }
         h.actions.forEach((a,i) => {
           if (a.street !== key) return;
           const pick = button('',()=>seek(i+1)), badge = node('span',a.pos.toUpperCase(),'ab-pos-badge'); badge.dataset.pos = a.pos;
-          pick.append(badge,` #${i+1} ${abActionText(a)}`,node('small',decisionBy(a)?.model ?? '模型未记录'));
+          pick.append(badge,` #${i+1} ${abActionText(a)}`,node('small',replayDepthLine(h,i,{compact:true})),node('small',decisionBy(a)?.model ?? '模型未记录'));
           col.append(pick); steps[i] = pick; count++;
         });
         if (!count) col.append(node('small','无行动'));
