@@ -231,7 +231,7 @@ test('顺序模式从随机位置开始，逐手轮过六席，切换模式后�
 });
 
 test('模型评测：选择 MiniMax M3/M4 和 GPT-6.2 Sol/Terra 并完成四席轮换', options, async t => {
-  const { evaluate, click, waitFor, tab } = await arena(t, 'offline');
+  const { evaluate, click, waitFor, tab, reload } = await arena(t, 'offline');
   const models = ['MiniMax-M3', 'MiniMax-M4', 'gpt-6.2-sol', 'gpt-6.2-terra'];
   await click(tab('benchmark'));
   assert.deepEqual(await evaluate(`(() => {
@@ -258,11 +258,11 @@ test('模型评测：选择 MiniMax M3/M4 和 GPT-6.2 Sol/Terra 并完成四席�
     window.fetch = async (url, init) => {
       const reply = {action:'fold', amount:0};
       if (url === location.origin + '/api/benchmark/models') return Response.json({models:testCatalog});
-      const {model} = JSON.parse(init.body);
-      testRequests.push([model,url]);
+      const {model,options} = JSON.parse(init.body);
+      testRequests.push([model,url,options]);
       if (url === location.origin + '/api/benchmark/decision') return Response.json(reply);
       if (url === location.origin + '/api/benchmark/minimax') {
-        if (failMiniMax) { failMiniMax = false; return Response.json({error:'MiniMax 上游返回 HTTP 402',upstreamDetail:'billing_error · 账户额度不足'}, {status:502}); }
+        if (failMiniMax) { failMiniMax = false; return Response.json({error:'MiniMax 上游返回 HTTP 402',retryable:false,upstreamDetail:'billing_error · 账户额度不足'}, {status:502}); }
         return Response.json(reply);
       }
       throw Error('评测请求端点错误');
@@ -272,7 +272,12 @@ test('模型评测：选择 MiniMax M3/M4 和 GPT-6.2 Sol/Terra 并完成四席�
       provider.value = i < 2 ? 'minimax' : 'chatgpt'; provider.dispatchEvent(new Event('change'));
       const model = card.querySelector('[data-field="model"]');
       model.value = ids[i]; model.dispatchEvent(new Event('change'));
+      const setting = k => card.querySelector('[data-field="'+k+'"]');
+      if (setting('maxTokens').checkVisibility() !== (i<2) || setting('thinking').checkVisibility() !== (i===0) || setting('effort').checkVisibility() !== (i===1)) throw Error('模型选项可见性错误');
       if (i < 2) {
+        if (setting('maxTokens').value !== '131072') throw Error('输出预算未默认选中最高档');
+        if (i === 0) { setting('maxTokens').value='32768'; setting('thinking').value='disabled'; }
+        else setting('effort').value='xhigh';
         const source = card.querySelector('[data-field="source"]');
         if (source.value !== 'manual' || !source.querySelector('[value="server"]').disabled) throw Error('未配置的服务器密钥不应可选');
         const key = card.querySelector('[data-field="key"]');
@@ -304,8 +309,63 @@ test('模型评测：选择 MiniMax M3/M4 和 GPT-6.2 Sol/Terra 并完成四席�
   await click('#bmResumeBtn'); await waitFor(`bmPhase === 'finished'`);
   assert.equal(await evaluate('bmFailureShow.hidden && !bmFailureDialog.open'),true);
   assert.deepEqual(await evaluate('bmRun.scores.map(s => s.hands)'), [4,4,4,4]);
+  const selectedOptions = [{max_tokens:32768,thinking:'disabled'},{max_tokens:131072,effort:'xhigh'},null,null];
+  assert.deepEqual(await evaluate('bmReadCheckpoint().configs.map(c=>c.options ?? null)'),selectedOptions);
+  for (const [model,,options] of await evaluate('testRequests')) assert.deepEqual(options,selectedOptions[models.indexOf(model)]);
   assert.deepEqual(await evaluate(`Array.from(new Set(testRequests.map(([id,url]) => id + ' ' + url.replace(location.origin,'')))).sort()`),
     models.map((id,i) => id + ' ' + (i < 2 ? '/api/benchmark/minimax' : '/api/benchmark/decision')).sort());
+  await reload(); await click(tab('benchmark'));
+  assert.deepEqual(await evaluate(`(() => {
+    const f=(i,k)=>bmSeats.children[i].querySelector('[data-field="'+k+'"]');
+    const restored=[f(0,'thinking').value,f(0,'maxTokens').value,f(1,'effort').value];
+    f(0,'model').value='MiniMax-M3.1-Flash'; f(0,'model').dispatchEvent(new Event('change'));
+    return [...restored,f(0,'effort').value,f(0,'effort').checkVisibility(),f(0,'thinking').checkVisibility()];
+  })()`),['disabled','32768','xhigh','low',true,false]);
+});
+
+test('评测：MiniMax 格式 502 只重试当前行动，其他轮换继续，暂停可取消等待', options, async t => {
+  const {evaluate,click,tab,waitFor} = await arena(t,'offline');
+  await click(tab('benchmark'));
+  await evaluate(`{
+    window.seatsForRetry=[0,1].map(i=>({name:'选手'+i,provider:'minimax',model:'MiniMax-M4',endpoint:LLM_PROVIDERS.minimax.defaultBase,key:'mock'}));
+    const real=window.fetch; window.payloads=[]; window.failNext=true;
+    window.fetch=async (url,init)=>{
+      if (!String(url).endsWith('/api/benchmark/minimax')) return real(url,init);
+      payloads.push(init.body);
+      if(failNext){failNext=false;return Response.json({error:'MiniMax 决策格式无效：缺少必填字段 amount'},{status:502});}
+      return Response.json({action:'fold',amount:0});
+    };
+    void bmStart(seatsForRetry,1,2);
+  }`);
+  await waitFor(`bmProgress.textContent.includes('秒后自动重试 1/3') && bmLiveScores(bmRun)[0].hands===1`);
+  assert.equal(await evaluate('bmFailureDialog.open'),false);
+  await waitFor(`bmPhase==='finished'`);
+  assert.deepEqual(await evaluate('[bmRun.requests,bmRun.scores.map(s=>s.hands),payloads[0]===payloads[2]]'),[3,[2,2],true]);
+  await evaluate(`failNext=true;void bmStart(seatsForRetry,1,1);`);
+  await waitFor(`bmProgress.textContent.includes('秒后自动重试')`);
+  await click('#bmPauseBtn'); await waitFor(`bmPhase==='paused' && !bmController`);
+  await evaluate('new Promise(r=>setTimeout(r,1100))');
+  assert.deepEqual(await evaluate('[payloads.length,bmRun.requests,bmFailureDialog.open]'),[4,1,false]);
+});
+
+test('数据库复盘：按街揭示公共牌，查看未结算快照不会触发评测请求', options, async t => {
+  const {evaluate,click,tab,waitFor,store,reload} = await arena(t,'offline');
+  const runId = '00000000-0000-4000-8000-000000000001';
+  const h = {block:1,rotation:1,board:['Ah','5c','6s','Kd'],seats:[{participant:0,pos:'sb',holeCards:['9s','8s'],contributed:2,net:null},
+    {participant:1,pos:'bb',holeCards:['Qd','Qc'],contributed:2,net:null}],actions:[{street:'preflop',pos:'sb',action:'call',amount:0.5,requestedAmount:0},
+    {street:'flop',pos:'bb',action:'check',amount:0,requestedAmount:0,rationale:'观察对手行动。'}]};
+  Object.assign(store,{saveBenchmarkRecord:assert.fail,listBenchmarkRuns:async()=>({rows:[{runId,startedAt:'2026-12-12T06:00:00Z',config:{count:1,players:['模型甲','模型乙'].map(name=>({name,model:'test',provider:'openai'}))},settled:0,lastStatus:'paused'}]}),
+    listBenchmarkHands:async()=>({rows:[],pending:[{...h,actionCount:2,seq:1}]}),getBenchmarkHand:async()=>h});
+  await reload(); await click(tab('benchmark')); await click('#bmHistoryLoad'); await waitFor('bmHistoryRuns.querySelector("li button")');
+  await click('#bmHistoryRuns li button'); await waitFor('bmHistoryHands.querySelector("li button")');
+  await click('#bmHistoryHands li button'); await waitFor('!bmHistoryDetail.hidden');
+  const boardSize = () => evaluate('bmHistoryDetail.querySelectorAll(".ab-replay-center .ab-replay-card").length');
+  assert.equal(await boardSize(),0);
+  await click('#bmHistoryDetail .bm-street-list li:nth-child(2) button');
+  assert.equal(await boardSize(),3); assert.match(await evaluate('bmHistoryDetail.querySelector(".bm-review-note").innerText'),/观察对手行动/);
+  await click('#bmHistoryDetail .bm-controls button:last-child'); assert.equal(await boardSize(),4);
+  assert.match(await evaluate('bmHistoryDetail.querySelector("tbody").innerText'),/未结算/);
+  assert.equal(await evaluate('bmPhase'), 'idle');
 });
 
 test('并发评测：乱序归档、暂停恢复、按请求定位失败并从数据库查看逐手依据', options, async t => {
@@ -337,7 +397,7 @@ test('并发评测：乱序归档、暂停恢复、按请求定位失败并从�
   await evaluate(`calls[2].resolve(fold)`); await waitFor('calls.length===4');
   assert.deepEqual(await evaluate('[bmRun.partial[1].length,bmLiveScores(bmRun)[0].hands,bmRun.scores[0].hands]'),[3,1,0]);
   await evaluate(`calls[0].resolve(fold)`); await waitFor('calls.length===5');
-  await evaluate(`calls[3].reject(Error('test 429'))`);
+  await evaluate(`calls[3].reject(Error('认证失败'))`);
   await waitFor(`bmPhase==='paused' && bmFailureDialog.open`);
   assert.match(await evaluate('bmFailureContext.textContent'),/请求 #4 · 第 1 副 · 轮换 3/);
   assert.equal(await evaluate('calls[4].signal.aborted'),true);
@@ -358,7 +418,11 @@ test('并发评测：乱序归档、暂停恢复、按请求定位失败并从�
   await click('#bmHistoryRuns button'); await waitFor(`bmHistoryHands.querySelector('li button')`);
   await click('#bmHistoryHands li button'); await waitFor(`bmHistoryDetail.querySelector('ol')`);
   assert.match(await evaluate('bmHistoryDetail.innerText'),/价格不合适 <b>弃牌<\/b>/);
-  assert.match(await evaluate('bmHistoryDetail.innerText'),/决策依据：未记录/);
+  await click('#bmHistoryDetail .bm-street-list button:nth-of-type(2)');
+  assert.equal(await evaluate('bmHistoryDetail.querySelector(".bm-review-note p").textContent'),'未记录');
+  await click('#bmHistoryDetail .bm-controls button:last-child');
+  assert.equal(await evaluate('bmHistoryDetail.querySelectorAll(".bm-review-note tbody tr").length'),3);
+  assert.equal(await evaluate('document.scrollingElement.scrollWidth<=innerWidth'),true);
   assert.equal(await evaluate('bmHistoryDetail.querySelector("b")'),null);
   assert.equal(await evaluate('bmRun.requests'),8);
 });
@@ -389,18 +453,21 @@ test('模型评测：同牌轮换、只计完整轮、按行动恢复且不污�
     }); window.confirm=()=>true;
   }`);
   const transport = at => evaluate(`{
-    window.bmCalls=[]; window.bmLogs=[]; const real=window.fetch;
+    window.bmCalls=[]; window.bmLogs=[]; window.waits=[]; bmWaitForRetry=async ms=>{waits.push(ms);}; const real=window.fetch;
     console.log = console.warn = (...args) => bmLogs.push(args);
     window.fetch=async (url,init) => {
       if(!String(url).endsWith('/mock-completions')) return real(url,init);
       const payload=JSON.parse(init.body); bmCalls.push(payload);
       if(init.headers.Authorization!=='Bearer test-key-'+payload.model.split('-').at(-1)) throw Error('wrong participant credential');
-      if(bmCalls.length===${at}) return new Response('{}',{status:429});
+      if(${at}>0 && bmCalls.length>=${at} && bmCalls.length<${at}+4) return new Response('{}',{status:429});
       return new Response(JSON.stringify({choices:[{message:{content:'{"action":"fold","amount":0}'}}]}),{headers:{'Content-Type':'application/json'}});
     };
   }`);
   await configure(3); await transport(4); await click('#bmStartBtn');
-  await waitFor(`bmPhase==='paused' && bmRun.requests===4 && bmFailureDialog.open`);
+  await waitFor(`bmPhase==='paused' && bmRun.requests===7 && bmFailureDialog.open`);
+  assert.deepEqual(await evaluate('waits'),[1000,2000,4000]);
+  assert.match(await evaluate('bmFailureHint.textContent'), /已自动重试 3 次/);
+  assert.equal(await evaluate('new Set(bmCalls.slice(3).map(body=>JSON.stringify(body))).size'),1);
   assert.match(await evaluate('bmFailureReason.textContent'), /HTTP 429/);
   await click('#bmFailureDialog button');
   assert.deepEqual(await evaluate('[bmRun.block,bmRun.partial.filter(Boolean).length,bmRun.scores.map(s=>s.hands),bmRun.inProgress[1].length]'), [0,1,[0,0,0],1]);
@@ -415,7 +482,8 @@ test('模型评测：同牌轮换、只计完整轮、按行动恢复且不污�
   assert.equal(records[2].detail.current.actions.length, 1);
   const rejected = await evaluate('bmCalls[3]');
   const logs = await evaluate('bmLogs');
-  assert.deepEqual(logs.map(([,event]) => event), ['input','output','input','output','input','output','input','error']);
+  assert.deepEqual(logs.map(([,event]) => event), ['input','output','input','output','input','output','input','error','input','error','input','error','input','error']);
+  assert.match(logs.at(-1)[0], /评测 #7 .*自动重试 3\/3/);
   assert.equal(logs[6][0], logs[7][0]);
   assert.ok(logs[6][0].includes(`评测 #4 · 第 1 副 / 轮换 2 · openai/${rejected.model}`));
   assert.equal(logs[6][2], rejected.messages.at(-1).content);
@@ -431,7 +499,7 @@ test('模型评测：同牌轮换、只计完整轮、按行动恢复且不污�
   assert.deepEqual(await live(), firstHand);
   await evaluate(`bmSeats.querySelectorAll('fieldset').forEach((row,i)=>{const s=row.querySelector('[data-field="source"]');s.value='manual';s.dispatchEvent(new Event('change'));row.querySelector('[data-field="key"]').value='test-key-'+i;})`);
   await transport(0); await click('#bmResumeBtn'); await waitFor(`bmPhase==='finished'`);
-  assert.deepEqual(records.map(r => [r.kind,r.seq]), [['start',0],['hand',1],['pause',4],['hand',2],['hand',3],['finish',0]]);
+  assert.deepEqual(records.map(r => [r.kind,r.seq]), [['start',0],['hand',1],['pause',7],['hand',2],['hand',3],['finish',0]]);
   assert.equal(new Set(records.map(r => r.runId)).size, 1);
   assert.doesNotMatch(JSON.stringify(records), /test-key-|mock-completions|Authorization/);
   assert.deepEqual(await evaluate('bmCalls[0]'),rejected);

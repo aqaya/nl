@@ -1965,6 +1965,42 @@
 #benchmarkPage [hidden] { display:none; }
 #bmError { color:#9e2318; font-weight:600; }
 #bmFailureDialog { margin:auto; padding:18px; width:min(30rem, calc(100% - 32px)); max-height:85vh; overflow:auto; border:1px solid #98aaa4; border-radius:8px; color:inherit; }
+#benchmarkPage #bmArchiveBrowser { background:#101c1f; color:#e2eeea; border-color:#314b48; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.bm-archive-head { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+#bmArchiveBrowser .bm-archive-head small { font-size:10px; letter-spacing:.16em; color:#9bb9b2; }
+#bmArchiveBrowser h3, #bmArchiveBrowser h4, #bmArchiveBrowser h5 { margin:0; }
+#bmArchiveBrowser h3 { font-size:21px; } #bmArchiveBrowser h4 { font-size:16px; }
+#bmArchiveBrowser small, #bmArchiveBrowser .bm-muted { color:#b0c5c0; }
+#bmArchiveBrowser button { background:#223735; border-color:#48625c; color:inherit; max-width:100%; overflow-wrap:anywhere; }
+#bmArchiveBrowser button:hover:not(:disabled), #bmArchiveBrowser button[aria-current=true], #bmArchiveBrowser button[aria-current=step] { border-color:#84d8be; background:#254b40; }
+#bmArchiveBrowser :focus-visible { outline-color:#a1e0c8; }
+#bmHistoryWindow { grid-template-columns:minmax(180px,26%) minmax(0,1fr); }
+#bmArchiveBrowser .bm-pane { min-width:0; padding:12px; border:1px solid #354e4b; border-radius:8px; background:#172629; }
+#bmHistoryDetail { margin-top:12px; }
+.bm-picks { display:grid; gap:5px; list-style:none; padding:0; margin:8px 0; max-height:24rem; overflow-y:auto; }
+.bm-hand-picks { grid-template-columns:repeat(auto-fill,minmax(min(100%,185px),1fr)); max-height:17rem; }
+#bmArchiveBrowser .bm-picks button { display:grid; gap:2px; width:100%; height:100%; text-align:start; font-size:13px; }
+#bmArchiveBrowser table { font-size:13px; margin:8px 0 14px; } #bmArchiveBrowser th, #bmArchiveBrowser td { border-color:#36504c; white-space:nowrap; }
+#bmArchiveBrowser td small { display:block; } #bmArchiveBrowser .bm-num { text-align:right; }
+.bm-review-grid { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); gap:12px; margin:10px 0; }
+#bmHistoryDetail .ab-replay-table { display:flex; flex-direction:column; justify-content:space-between; height:250px; padding:8px 5px; }
+.bm-seat-row { display:flex; gap:4px; justify-content:space-evenly; min-width:0; }
+.bm-review-seat { box-sizing:border-box; min-width:0; max-width:32%; width:9rem; text-align:center; padding:3px; background:#203532; border:1px solid #4e6860; border-radius:6px; font-size:12px; }
+.bm-review-seat.acting { outline:2px solid #90d9bd; } .bm-review-seat.folded { background:#242d2b; }
+.bm-review-seat strong, .bm-review-seat small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.bm-review-note { min-width:0; padding:12px; border-left:3px solid #89c9b1; background:#1d3332; border-radius:4px; }
+#bmArchiveBrowser .bm-review-note h5 { margin-top:12px; color:#c7ded6; }
+#bmHistoryDetail .ab-replay-center .ab-replay-card { font-size:15px; padding:2px 4px; }
+#bmHistoryDetail > .bm-controls { align-items:center; }
+.bm-review-note p { white-space:pre-wrap; }
+.bm-street-list { list-style:none; padding:0; display:grid; gap:6px; grid-template-columns:repeat(4,minmax(0,1fr)); }
+.bm-street-list li { min-width:0; background:#1d3030; padding:7px; border-radius:5px; }
+#bmHistoryDetail .bm-street-list button { display:block; width:100%; margin-top:4px; min-height:36px; text-align:start; font-size:12px; }
+@media (max-width:760px) {
+  #bmHistoryWindow, .bm-review-grid { grid-template-columns:minmax(0,1fr); }
+  #bmHistoryRuns .bm-picks { max-height:12rem; }
+  .bm-street-list { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
 #bmFailureDialog::backdrop { background:rgba(0,0,0,.45); }
 #bmFailureReason { font-weight:600; }
 #benchmarkPage .bm-scroll { overflow-x:auto; }
@@ -3303,8 +3339,10 @@
       <label>并发手数上限 <select id="bmConcurrency"><option value="1">1（串行）</option><option selected>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></label>
       <output id="bmEstimate" for="bmPlayers bmCount"></output>
     </div>
+    <p>每次行动遇到决策格式错误、非法动作、超时或临时限流，最多自动重试 3 次，每次请求可能计费。重试时其他轮换继续；密钥、余额或配置错误会直接暂停。</p>
     <p>并发手数只影响同一副牌的独立轮换，不改变每手的行动顺序。遇到限流时，可在暂停后改为 1（串行）再继续。</p>
     <p>MiniMax 评测通过本机牌桌服务器调用官方接口，可使用服务器环境变量 <code>MINIMAX_API_KEY</code>，无需登录 ChatGPT。也可为座位单独输入密钥，或显式使用 AI 设置中与端点匹配的密钥。本面板不保存密钥；刷新后继续任务需重新选择密钥来源。</p>
+    <p>MiniMax 的输出预算包含思考和最终答复；131072 是本页最高档，不保证所有模型或套餐都支持。预算越大，单次请求可能消耗的额度越多。各座位的模型参数在开赛后固定。</p>
     <div id="bmSeats"></div>
     <template id="bmSeatTemplate">
       <fieldset><legend></legend>
@@ -3312,6 +3350,9 @@
         <label>服务商 <select data-field="provider"></select></label>
         <label>模型 ID <select data-field="model"></select></label>
         <label>自定义模型 ID <input data-field="customModel" spellcheck="false" required></label>
+        <label hidden>输出预算（含思考 token）<select data-field="maxTokens"><option>2048</option><option>4096</option><option>8192</option><option>16384</option><option>32768</option><option>65536</option><option value="131072" selected>131072（最高）</option></select></label>
+        <label hidden>思考模式<select data-field="thinking"><option value="adaptive">开启（adaptive）</option><option value="disabled">关闭</option></select></label>
+        <label hidden>思考深度<select data-field="effort"><option>low</option><option>medium</option><option>high</option><option>xhigh</option><option>max</option></select></label>
         <label>接口完整 URL <input data-field="endpoint" type="url" spellcheck="false" required></label>
         <label>密钥来源 <select data-field="source"><option value="manual">单独输入</option><option value="saved">使用该厂商已保存的密钥</option><option value="none">无密钥（本机兼容接口）</option><option value="server" hidden disabled>服务器密钥（MINIMAX_API_KEY）</option></select></label>
         <label>API Key（明文） <input data-field="key" type="text" autocomplete="off" spellcheck="false"></label>
@@ -3352,10 +3393,14 @@
       <table aria-labelledby="bmReportTitle"><thead><tr><th scope="col">参赛者</th><th scope="col">手数</th><th scope="col">净盈亏 (BB)</th><th scope="col">BB/100</th><th scope="col">盈利手率</th><th scope="col">各位置净盈亏 (BB)</th></tr></thead><tbody id="bmRows"></tbody></table>
     </div>
   </section>
-  <section class="bm-card" aria-labelledby="bmHistoryTitle"><h3 id="bmHistoryTitle">数据库评测历史</h3>
-    <p>查询 MySQL 中的场次、已结算手牌和逐步行动，不会调用模型或改变正在运行的评测。</p>
-    <button type="button" id="bmHistoryLoad">查询评测场次</button><p id="bmHistoryStatus" role="status"></p>
-    <div id="bmHistoryRuns"></div><div id="bmHistoryHands"></div><div id="bmHistoryDetail"></div>
+  <section class="bm-card" id="bmArchiveBrowser" aria-labelledby="bmHistoryTitle">
+    <header class="bm-archive-head"><div><small>BENCHMARK / HAND HISTORY</small><h3 id="bmHistoryTitle">数据库评测历史</h3></div><button type="button" id="bmHistoryLoad">查询评测场次</button></header>
+    <p id="bmHistoryStatus" role="status">只读复盘 · 查询历史不会调用模型或中断当前评测。</p>
+    <div class="ab-history-window" id="bmHistoryWindow" hidden>
+      <aside class="bm-pane" aria-label="场次目录"><h4>场次目录</h4><div id="bmHistoryRuns"></div></aside>
+      <div class="bm-pane" id="bmHistoryHands"><p>选择左侧场次，查看成绩与手牌。</p></div>
+    </div>
+    <article class="bm-pane" id="bmHistoryDetail" aria-label="单手复盘" hidden></article>
   </section>
 </section>
 
@@ -6773,9 +6818,16 @@ async function _abReadSSE(resp, onChunk) {
 }
 
 // Benchmark transport: independent of arena state, editable prompts and stored credentials.
-const BM_TRANSPORT_PROMPT = '你是无限注德州扑克选手。根据给定的局面、自己的底牌和合法动作选择行动。仅输出一个 JSON 对象，包含 action、amount 和 rationale。action 是 fold、check、call、bet、raise、allin 之一；amount 是非负有限数字，单位 BB，bet/raise 为本街下注总额，必须在 minRaiseTo 与 maxRaiseTo 之间，精确到 0.1 BB；其他动作填 0。rationale 用一两句中文概括影响该行动的牌面、位置或价格因素，供赛后复盘；不要输出思维过程或 Markdown。';
+const BM_TRANSPORT_PROMPT = '你是无限注德州扑克选手。根据给定的局面、自己的底牌和合法动作选择行动。仅输出一个 JSON 对象，包含 action、amount 和 rationale。action 是 fold、check、call、bet、raise、allin 之一；amount 是非负有限数字，单位 BB，bet/raise 为本街下注总额，必须在 minRaiseTo 与 maxRaiseTo 之间，精确到 0.1 BB；其他动作也必须保留 amount 并填数字 0，不加引号或 BB 后缀。rationale 用一两句中文概括影响该行动的牌面、位置或价格因素，供赛后复盘，最多 1000 字符。不要添加其他字段、思维过程或 Markdown。';
 const bmSlug = s => typeof s === 'string' && /^[\w.:-]{1,200}$/.test(s);
 const BM_GPT_MODELS = new Set(['gpt-6.2-sol', 'gpt-6.2-terra']);
+function bmMiniDefaults(model) {
+  const options = {max_tokens:LLM_PROVIDERS.minimax.tokenCap};
+  if (model === 'MiniMax-M3') options.thinking = 'adaptive';
+  if (model === 'MiniMax-M3.1-Flash') options.effort = 'low';
+  if (model === 'MiniMax-M4') options.effort = 'max';
+  return options;
+}
 function bmModelSuggestions(provider) {
   if (provider === 'openai') return [...BM_GPT_MODELS];
   const suggestions = LLM_PROVIDERS[provider]?.modelSuggestions || [];
@@ -6813,6 +6865,7 @@ async function bmReadJson(res, signal, limit) {
   signal.throwIfAborted();
   try { return JSON.parse(text + decoder.decode()); } catch { throw Error('评测接口未返回有效 JSON'); }
 }
+function bmRetryableError(message) { return Object.assign(Error(message), {retryable:true}); }
 async function bmPost(url, body, headers, signal, timeoutMs, {statusHints = {}, readGatewayError = false} = {}) {
   const ctrl = new AbortController();
   const deadline = AbortSignal.timeout(timeoutMs);
@@ -6828,23 +6881,26 @@ async function bmPost(url, body, headers, signal, timeoutMs, {statusHints = {}, 
     } catch { throw Error('无法连接评测接口（请检查网络、跨域许可和接口地址）'); }
     if (!res.ok) {
       let hint = statusHints[res.status] || {403:'：未获授权或模型不可用', 401:'：认证失败', 429:'：用量受限', 504:'：请求超时'}[res.status] || '';
-      let upstreamDetail;
+      let upstreamDetail, retryable = res.status === 408 || res.status === 429 || res.status >= 500;
       // Only a same-origin proxy may supply a sanitized diagnostic for the dialog.
       if (readGatewayError) {
         try {
           const data = await bmReadJson(res, combined, 4096);
           if (res.status === 502 && typeof data?.error === 'string' && data.error.length <= 200) hint = `：${data.error}`;
+          if (data?.retryable === false) retryable = false; // e.g. upstream HTTP 402 wrapped in local 502.
           if (typeof data?.upstreamDetail === 'string' && data.upstreamDetail.length <= 500) upstreamDetail = data.upstreamDetail;
         } catch { /* A non-JSON gateway error still reports the HTTP status. */ }
       }
       const failure = Error(`评测接口 HTTP ${res.status}${hint}`);
+      failure.retryable = retryable;
       failure.upstreamDetail = upstreamDetail; // Separate from message: not logged or checkpointed.
       throw failure;
     }
     return await bmReadJson(res, combined, 256 * 1024);
   } catch (err) {
     if (signal?.aborted) signal.throwIfAborted();
-    if (deadline.aborted) throw Error('评测请求超时');
+    if (deadline.aborted) throw bmRetryableError('评测请求超时');
+    err.retryable ??= true; // Transport or malformed response, not a rejected local configuration.
     throw err;
   } finally { ctrl.abort(); }
 }
@@ -6859,7 +6915,7 @@ function bmCheckedDecision(reply) {
   if (!reply || typeof reply !== 'object' || Array.isArray(reply) || Object.keys(reply).some(k => !['action','amount','rationale'].includes(k)) ||
       ('rationale' in reply && (typeof reply.rationale !== 'string' || reply.rationale.length > 1000)) ||
       !['fold','check','call','bet','raise','allin'].includes(reply.action) || !Number.isFinite(reply.amount) || reply.amount < 0 ||
-      (['bet','raise'].includes(reply.action) && reply.amount === 0)) throw Error('模型决策格式无效');
+      (['bet','raise'].includes(reply.action) && reply.amount === 0)) throw bmRetryableError('模型决策格式无效');
   return reply;
 }
 
@@ -6875,7 +6931,7 @@ async function bmRequest(config, observation, signal) {
     const p = LLM_PROVIDERS.minimax;
     if (endpoint && endpoint !== p.defaultBase) throw Error('MiniMax 评测仅支持服务器固定的官方端点');
     const model = selected?.trim() || p.defaultModel;
-    return bmCheckedDecision(await bmPost(bmLocalRoute('minimax'), { model, observation },
+    return bmCheckedDecision(await bmPost(bmLocalRoute('minimax'), { model, observation, ...(config.options && {options:config.options}) },
       key?.trim() ? { 'x-api-key': key.trim() } : {}, signal, 185000, {readGatewayError:true, statusHints:{
         401: key?.trim() ? '：MiniMax 拒绝了该座位的 API Key，请检查或更换密钥' : '：MiniMax 拒绝了服务器的 API Key，请改用座位密钥，或更新 MINIMAX_API_KEY 后重启服务',
         503: '：服务器未配置 MINIMAX_API_KEY，请在座位选择密钥，或配置后重启服务',
@@ -6893,18 +6949,18 @@ async function bmRequest(config, observation, signal) {
     data = await bmPost(url, { model, messages: [{ role: 'system', content: BM_TRANSPORT_PROMPT }, user], ...budget, stream: false },
       key?.trim() ? { Authorization: 'Bearer ' + key.trim() } : {}, signal, 60000);
     const choice = data?.choices?.[0];
-    if (choice?.finish_reason && choice.finish_reason !== 'stop') throw Error('模型未完成决策');
+    if (choice?.finish_reason && choice.finish_reason !== 'stop') throw bmRetryableError('模型未完成决策');
     text = choice?.message?.content;
   } else {
     if (!key?.trim()) throw Error('需要厂商 API Key');
     data = await bmPost(url, { model, system: BM_TRANSPORT_PROMPT, messages: [user], max_tokens: Math.min(2048, p.tokenCap),
       ...p.buildExtras(LLM_EFFORT_SIMPLE, model), stream: false }, { 'x-api-key': key.trim(), 'anthropic-version': '2023-06-01', ...p.extraHeaders }, signal, 60000);
-    if (data?.stop_reason && !['end_turn','stop_sequence'].includes(data.stop_reason)) throw Error('模型未完成决策');
+    if (data?.stop_reason && !['end_turn','stop_sequence'].includes(data.stop_reason)) throw bmRetryableError('模型未完成决策');
     if (Array.isArray(data?.content)) text = data.content.filter(c => c?.type === 'text' && typeof c.text === 'string').map(c => c.text).join('');
   }
-  if (typeof text !== 'string' || text.length > 4096) throw Error('模型决策缺失或过长');
+  if (typeof text !== 'string' || text.length > 4096) throw bmRetryableError('模型决策缺失或过长');
   let reply;
-  try { reply = JSON.parse(text); } catch { throw Error('模型决策不是有效 JSON'); }
+  try { reply = JSON.parse(text); } catch { throw bmRetryableError('模型决策不是有效 JSON'); }
   return bmCheckedDecision(reply);
 }
 
@@ -9469,13 +9525,13 @@ function bmApply(hand, decision) {
   if (hand.result) throw Error('本手牌已结束。');
   const {legalActions, callAmount, minRaiseTo, maxRaiseTo} = bmPrices(hand);
   const action = decision?.action;
-  if (!legalActions.includes(action)) throw Error(`当前可用动作：${legalActions.join('、')}。`);
+  if (!legalActions.includes(action)) throw bmRetryableError(`当前可用动作：${legalActions.join('、')}。`);
   const seat = hand.seats[hand.actor];
   let chips = 0;
   if (action === 'bet' || action === 'raise') {
     const amount = decision.amount;
     if (typeof amount !== 'number' || !Number.isSafeInteger(amount * 10) || amount < minRaiseTo || amount > maxRaiseTo) {
-      throw Error(`本街总额必须为 ${minRaiseTo} 至 ${maxRaiseTo} BB，单位 0.1 BB。`);
+      throw bmRetryableError(`本街总额必须为 ${minRaiseTo} 至 ${maxRaiseTo} BB，单位 0.1 BB。`);
     }
     chips = amount * 10 - seat.paid;
   } else if (action === 'call') chips = callAmount * 10;
@@ -9931,14 +9987,19 @@ async function bmRetryArchive() {
 }
 function bmPublicConfigs(configs) {
   if (!Array.isArray(configs) || configs.length < 2 || configs.length > 6) throw Error('请选择 2–6 位选手。');
-  return configs.map(({name, provider, model, endpoint = ''}) => {
+  return configs.map(({name, provider, model, endpoint = '', options}) => {
     if (!name?.trim() || !model?.trim()) throw Error('每位选手都需要名称和模型。');
     if (!['chatgpt','minimax','bailian','openai'].includes(provider)) throw Error('无效的模型来源。');
     if (provider !== 'chatgpt') {
       const u = new URL(bmTransportEndpoint(endpoint));
       if (u.search) throw Error('评测会保存接口地址；请使用不含密钥或查询参数的地址。');
     }
-    return {name, provider, model, endpoint};
+    if (provider !== 'minimax') return {name, provider, model, endpoint};
+    const defaults = bmMiniDefaults(model);
+    const settings = {max_tokens:options?.max_tokens ?? defaults.max_tokens};
+    if (defaults.thinking) settings.thinking = options?.thinking ?? defaults.thinking;
+    if (defaults.effort) settings.effort = options?.effort ?? defaults.effort;
+    return {name, provider, model, endpoint, options:settings};
   });
 }
 function bmAcceptResult(rotation, result) {
@@ -9960,27 +10021,46 @@ async function bmLocked(fn) {
     return fn();
   });
 }
+const bmRetryDelays = [1000, 2000, 4000];
+function bmWaitForRetry(ms, signal) {
+  if (signal.aborted) return;
+  return new Promise(resolve => {
+    function done() { clearTimeout(timer); signal.removeEventListener('abort',done); resolve(); }
+    const timer = setTimeout(done,ms);
+    signal.addEventListener('abort',done,{once:true});
+  });
+}
 async function bmPlayRotation(configs, block, rotation, signal) {
   const actions = bmRun.inProgress[rotation] ??= [];
   const hand = bmRebuildHand(bmDeals[block], rotation, actions);
+  let retries = 0;
   while (!hand.result && !signal.aborted) {
     const seat = hand.seats[hand.actor], config = configs[seat.participant];
+    const actor = `轮换 ${rotation+1}：${config.name} · ${seat.pos.toUpperCase()}`;
+    const attempt = retries ? ` · 自动重试 ${retries}/${bmRetryDelays.length}` : '';
     const request = ++bmRun.requests;
-    bmActors.set(rotation, `轮换 ${rotation+1}：${config.name} · ${seat.pos.toUpperCase()}`);
+    bmActors.set(rotation, actor + attempt);
     bmCheckpoint(); bmRender();
     const observation = bmObservation(hand);
-    const trace = `[评测 #${request} · 第 ${block+1} 副 / 轮换 ${rotation+1} · ${config.provider}/${config.model} · ${seat.pos.toUpperCase()}]`;
+    const trace = `[评测 #${request} · 第 ${block+1} 副 / 轮换 ${rotation+1} · ${config.provider}/${config.model} · ${seat.pos.toUpperCase()}${attempt}]`;
     console.log(trace, 'input', JSON.stringify(observation));
     try {
       const reply = await bmRequest(config, observation, signal);
       if (signal.aborted) { console.log(trace, 'cancelled'); return; }
-      bmApply(hand, reply); actions.push(reply);
+      bmApply(hand, reply); actions.push(reply); retries = 0;
       console.log(trace, 'output', JSON.stringify(reply));
     } catch (err) {
       if (signal.aborted) { console.log(trace, 'cancelled'); return; }
       console.warn(trace, 'error', err.message);
+      if (err.retryable && retries < bmRetryDelays.length) {
+        const delay = bmRetryDelays[retries++];
+        bmActors.set(rotation, `${actor} · ${delay/1000} 秒后自动重试 ${retries}/${bmRetryDelays.length}`);
+        bmRender();
+        await bmWaitForRetry(delay,signal);
+        continue;
+      }
       err.seatFailure = {name:config.name, provider:config.provider, model:config.model, pos:seat.pos,
-        request, block:block+1, rotation:rotation+1, reason:err.message, upstreamDetail:err.upstreamDetail};
+        request, block:block+1, rotation:rotation+1, retries, reason:err.message, upstreamDetail:err.upstreamDetail};
       throw err;
     } finally { bmActors.delete(rotation); }
   }
@@ -10026,13 +10106,13 @@ async function bmLaunch(configs, count, concurrency) {
         const run = {id, configs:seats, count, concurrency, block:0, requests:0, finished:false, partial:[], inProgress:{},
           scores:seats.map(() => ({hands:0, net:0, profitable:0, positions:{}}))};
         if (bmArchiveEnabled) run.outbox = [{runId:id, kind:'start', seq:0, at:new Date().toISOString(),
-          detail:{count, players:seats.map(({name,provider,model}) => ({name,provider,model}))}}];
+          detail:{count, players:seats.map(({name,provider,model,options}) => ({name,provider,model,...(options && {options})}))}}];
         localStorage.setItem(bmDealsKey(id), JSON.stringify(deals));
         localStorage.setItem(bmCheckpointKey, JSON.stringify(run));
         if (saved) localStorage.removeItem(bmDealsKey(saved.id));
         bmRun = run; bmDeals = deals;
       } else {
-        if (!saved || saved.finished || saved.id !== bmRun?.id || JSON.stringify(saved.configs) !== JSON.stringify(seats)) throw Error('评测配置或进度已变化，请刷新页面。');
+        if (!saved || saved.finished || saved.id !== bmRun?.id || JSON.stringify(bmPublicConfigs(saved.configs)) !== JSON.stringify(seats)) throw Error('评测配置或进度已变化，请刷新页面。');
         bmRun = saved; bmRun.concurrency = concurrency; bmDeals = JSON.parse(localStorage.getItem(bmDealsKey(saved.id)));
         if (!Array.isArray(bmDeals) || bmDeals.length !== saved.count) throw Error('找不到这次评测的预发牌，不能用新牌代替。');
       }
@@ -11844,6 +11924,14 @@ function _mevMaybeInit() {
 _wireRandButtons();
 
 // 已保存牌局的只读浏览器。只使用持久化快照，不读写实战桌的状态。
+function abAppendReplayCards(container, values, empty = '') {
+  if (!Array.isArray(values) || !values.length) { container.append(empty); return; }
+  for (const c of values) if (/^[2-9TJQKA][shdc]$/.test(c)) {
+    const card = document.createElement('span');
+    card.className = 'ab-replay-card' + (/[hd]$/.test(c) ? ' red' : '');
+    card.textContent = abCardLabel(c); container.append(card);
+  }
+}
 const openOpportunityReplay = (() => {
   const el = id => document.getElementById(id);
   const panel = el('abSavedHistory'), placeholder = el('abReplayPlaceholder'), replay = el('abHistoryReplay');
@@ -11860,12 +11948,7 @@ const openOpportunityReplay = (() => {
     if (cls) element.className = cls;
     return element;
   }
-  function showCards(container, values, empty) {
-    if (!Array.isArray(values) || !values.length) { container.append(empty); return; }
-    for (const c of values) if (/^[2-9TJQKA][shdc]$/.test(c)) {
-      container.append(node('span', abCardLabel(c), 'ab-replay-card' + (/[hd]$/.test(c) ? ' red' : '')));
-    }
-  }
+  const showCards = abAppendReplayCards;
   function markSelected() {
     for (const b of list.querySelectorAll('button')) b.setAttribute('aria-current', String(b.dataset.handId === selected));
   }
@@ -12134,6 +12217,19 @@ const bmPanel = (() => {
     input.parentElement.hidden = !visible;
     input.disabled = !visible || disabled;
   }
+  function syncMini(card, restore) {
+    const get = id => field(card,id), mini = get('provider').value === 'minimax';
+    const model = get('model').value || get('customModel').value.trim(), defaults = bmMiniDefaults(model);
+    if (restore || card.dataset.miniModel !== model) {
+      get('thinking').value = restore?.thinking ?? defaults.thinking ?? 'adaptive';
+      get('effort').value = restore?.effort ?? defaults.effort ?? 'low';
+      card.dataset.miniModel = model;
+    }
+    if (restore) get('maxTokens').value = String(restore.max_tokens);
+    showField(get('maxTokens'), mini, locked());
+    showField(get('thinking'), mini && !!defaults.thinking, locked());
+    showField(get('effort'), mini && !!defaults.effort, locked());
+  }
   function syncCard(card) {
     const get = id => field(card,id), p = get('provider').value, chat = p === 'chatgpt';
     const fixed = locked(), secretLocked = phase === 'running' || (!active() && pending.has('start')) || pending.has('resume');
@@ -12143,6 +12239,7 @@ const bmPanel = (() => {
     source.options[1].disabled = !canSave; source.options[2].disabled = !canOmit;
     if (source.selectedOptions[0]?.disabled) source.value = 'manual';
     get('name').disabled = get('provider').disabled = get('model').disabled = fixed;
+    syncMini(card);
     showField(get('customModel'), !chat && !get('model').value, fixed);
     showField(get('endpoint'), !chat, fixed); showField(source, !chat, secretLocked);
     const key = get('key'), useSaved = !chat && source.value === 'saved';
@@ -12189,6 +12286,7 @@ const bmPanel = (() => {
     get('endpoint').readOnly = p === 'minimax';
     get('endpoint').value = config?.endpoint ?? (p === 'minimax' ? meta.defaultBase : meta ? saved(p,'base') || meta.defaultBase : p === 'openai' ? 'http://localhost:11434/v1/chat/completions' : '');
     setModelOptions(card, p, config?.model ?? (meta ? saved(p,'model') || meta.defaultModel : p === 'chatgpt' ? battleChatGPTModel : ''));
+    if (p === 'minimax') syncMini(card, config?.options ?? bmMiniDefaults(get('model').value || get('customModel').value.trim()));
     get('key').value = ''; get('key').placeholder = meta?.keyPlaceholder || '本机接口可留空';
     const serverKey = get('source').querySelector('[value="server"]');
     serverKey.hidden = p !== 'minimax';
@@ -12205,6 +12303,7 @@ const bmPanel = (() => {
     provider.value = config?.provider ?? (i % 2 ? 'bailian' : 'minimax');
     configure(card, config); seats.append(card);
     provider.onchange = () => { configure(card); controls(); };
+    field(card,'customModel').oninput = () => syncMini(card);
     field(card,'model').onchange = () => syncCard(card);
     field(card,'endpoint').oninput = () => { field(card,'key').value = ''; syncCard(card); };
     field(card,'source').onchange = () => { field(card,'key').value = ''; syncCard(card); };
@@ -12269,7 +12368,14 @@ const bmPanel = (() => {
       }
       const serverKey = provider === 'minimax' && val('source') === 'server';
       if (!chat && !key && !serverKey && !(provider === 'openai' && localEndpoint(endpoint))) fail('请输入此参赛者的 API Key。');
-      return {name,provider,model,endpoint,key};
+      const seat = {name,provider,model,endpoint,key};
+      if (provider === 'minimax') {
+        seat.options = bmMiniDefaults(model);
+        seat.options.max_tokens = Number(val('maxTokens'));
+        if (seat.options.thinking) seat.options.thinking = val('thinking');
+        if (seat.options.effort) seat.options.effort = val('effort');
+      }
+      return seat;
     });
   }
   async function invoke(action) {
@@ -12302,14 +12408,14 @@ const bmPanel = (() => {
   }
   const failureDialog = el('bmFailureDialog'), failureShow = el('bmFailureShow');
   failureShow.onclick = () => { if (!failureDialog.open) failureDialog.showModal(); };
-  function showFailure({name, provider, model, pos, request, block, rotation, reason, upstreamDetail}) {
+  function showFailure({name, provider, model, pos, request, block, rotation, retries, reason, upstreamDetail}) {
     el('bmFailureContext').textContent = `${name}（${pos.toUpperCase()}） · ${providers[provider]} / ${model} ｜ 请求 #${request} · 第 ${block} 副 · 轮换 ${rotation}`;
     el('bmFailureReason').textContent = reason;
     const upstream = el('bmFailureUpstream');
     upstream.hidden = provider !== 'minimax';
     upstream.textContent = upstream.hidden ? '' : upstreamDetail ? `MiniMax 错误详情：${upstreamDetail}` : '未获取到更多 MiniMax 错误说明。';
     const billing = /\bHTTP 402\b/.test(reason) ? '请检查该密钥的余额、套餐额度及所选模型的使用权限。' : '';
-    el('bmFailureHint').textContent = `${billing}评测已暂停。关闭弹框不会重试；处理后可点「继续测试」重试当前行动。`;
+    el('bmFailureHint').textContent = `${billing}${retries ? `此行动已自动重试 ${retries} 次。` : ''}评测已暂停。关闭弹框不会重试；处理后可点「继续测试」重试当前行动。`;
     failureShow.hidden = false;
     if (!el('benchmarkPage').hidden) failureShow.onclick();
   }
@@ -12352,7 +12458,18 @@ function bmPaint(view) { bmPanel.paint(view); }
 (() => {
   const el = id => document.getElementById(id), runs = el('bmHistoryRuns'), hands = el('bmHistoryHands'), detail = el('bmHistoryDetail');
   const status = el('bmHistoryStatus'), load = el('bmHistoryLoad');
-  const node = (tag, text) => { const n = document.createElement(tag); n.textContent = text; return n; };
+  const node = (tag, text = '', cls = '') => { const n = document.createElement(tag); n.textContent = text; if (cls) n.className = cls; return n; };
+  const money = n => Number.isFinite(n) ? `${n > 0 ? '+' : ''}${Number(n.toFixed(2))}` : '—';
+  function cards(values, empty) { const box = node('span'); abAppendReplayCards(box,values,empty); return box; }
+  function highlight(box, selected) {
+    for (const b of box.querySelectorAll('button[aria-current]')) b.removeAttribute('aria-current');
+    selected.setAttribute('aria-current','true');
+  }
+  function table(headers) {
+    const wrap = node('div','','bm-scroll'), t = node('table'), row = t.createTHead().insertRow();
+    for (const label of headers) { const th = node('th',label); th.scope='col'; row.append(th); }
+    wrap.append(t); return {wrap, body:t.createTBody()};
+  }
   function button(text, fn) { const b = node('button',text); b.type = 'button'; b.onclick = fn; return b; }
   function pager(box, page, more, go) {
     const nav = node('div',''); nav.className = 'bm-controls';
@@ -12361,7 +12478,7 @@ function bmPaint(view) { bmPanel.paint(view); }
     if (more) nav.append(button('下一页',() => go(page+1)));
     box.append(nav);
   }
-  const date = s => new Date(s).toLocaleString('zh-CN'), board = cards => cards.join(' ') || '无公共牌';
+  const date = s => new Date(s).toLocaleString('zh-CN');
   let pending;
   async function query(route, input, paint) {
     pending?.abort();
@@ -12375,54 +12492,108 @@ function bmPaint(view) { bmPanel.paint(view); }
     } catch (err) { if (!ctrl.signal.aborted) status.textContent = err.message || '无法读取评测记录。'; }
   }
   function showRuns(page) {
-    hands.replaceChildren(); detail.replaceChildren(); runs.replaceChildren();
+    el('bmHistoryWindow').hidden = false;
+    hands.replaceChildren(node('p','选择场次，查看成绩与手牌。','bm-muted')); detail.hidden = true; detail.replaceChildren(); runs.replaceChildren();
     return query('runs',{page},({rows,hasMore}) => {
       if (!rows.length) { runs.append(node('p','没有已归档的评测场次。')); return; }
-      const list = node('ul',''); runs.append(list);
+      const list = node('ul','','bm-picks'); runs.append(list);
       for (const run of rows) {
         const {players,count} = run.config;
         const state = {completed:'已完成', stopped:'提前结束', paused:'最近快照：暂停'}[run.lastStatus] || '未归档结束记录';
         const li = node('li',''); list.append(li);
-        li.append(button(`${date(run.startedAt)} · ${players.map(p => p.name).join(' / ')}`,() => showHands(run,1)),
-          node('span',` ｜ ${state} · 已归档 ${run.settled} / ${count*players.length} 手`));
+        const pick = button('',() => { highlight(runs,pick); showHands(run,1); });
+        pick.append(node('small',date(run.startedAt)),node('strong',players.map(p=>p.name).join(' / ')),node('small',`${state} · ${run.settled} / ${count*players.length} 手`));
+        li.append(pick);
       }
       pager(runs,page,hasMore,showRuns);
     });
   }
   function showHands(run, page) {
     const {players,count} = run.config;
-    hands.replaceChildren(node('h4','场次概览'),node('p',`${date(run.startedAt)} · ${run.runId} · ${count} 副基础牌`)); detail.replaceChildren();
+    hands.replaceChildren(node('small',`场次概览 · ${count} 副基础牌`),node('h4',date(run.startedAt)),node('small',run.runId));
+    detail.hidden = true; detail.replaceChildren();
+    const scores = table(['参赛者 / 模型','计入手数','净盈亏 (BB)','BB/100','含未完整轮换 (BB)']);
     for (const [i,p] of players.entries()) {
-      const s = run.scores?.find(s => s.participant === i);
-      hands.append(node('p',`${p.name} · ${p.provider}/${p.model} ｜ ${s ? `快照正式成绩 ${s.hands} 手，${s.net} BB，${Number(s.bb100.toFixed(2))} BB/100；含未完整轮换 ${s.liveNet} BB` : '暂无成绩快照'}`));
+      const s = run.scores?.find(s => s.participant === i), row = scores.body.insertRow(), who = row.insertCell();
+      who.append(node('strong',p.name),node('small',`${p.provider} / ${p.model}`));
+      if (p.options) who.append(node('small',[`${p.options.max_tokens} token`,p.options.effort && `深度 ${p.options.effort}`,p.options.thinking && `思考 ${p.options.thinking}`].filter(Boolean).join(' · ')));
+      for (const v of [s?.hands ?? '—',money(s?.net),money(s?.bb100),money(s?.liveNet)]) { const cell = row.insertCell(); cell.className='bm-num'; cell.textContent=v; }
     }
+    hands.append(scores.wrap);
+    if (!run.scores) hands.append(node('p','暂无成绩快照。','bm-muted'));
     hands.append(node('h4','已结算手牌'));
     return query('hands',{runId:run.runId,page},({rows,hasMore,pending = []}) => {
-      const handButton = h => button(`第 ${h.block} 副 · 轮换 ${h.rotation} ｜ ${board(h.board)} ｜ ${h.actionCount} 次行动`,() => showHand(run,h.seq));
-      const list = node('ol',''); hands.append(list);
-      for (const h of rows) {
-        const li = node('li',''); list.append(li); li.append(handButton(h));
+      function picks(items) {
+        const list = node('ul','','bm-picks bm-hand-picks');
+        for (const h of items) {
+          const li = node('li'), pick = button('',() => { highlight(hands,pick); showHand(run,h.seq); });
+          pick.append(node('strong',`第 ${h.block} 副 · 轮换 ${h.rotation}`),cards(h.board,'无公共牌'),node('small',`#${h.seq} · ${h.actionCount} 次行动`));
+          li.append(pick); list.append(li);
+        }
+        return list;
       }
+      hands.append(picks(rows));
       if (!rows.length) hands.append(node('p','本场暂无已结算手牌。'));
       pager(hands,page,hasMore,n => showHands(run,n));
-      if (pending.length) hands.append(node('h4','未结算手牌（最近归档快照）'), ...pending.map(handButton));
+      if (pending.length) hands.append(node('h4','未结算手牌（最近归档快照）'),picks(pending));
     });
   }
   function showHand(run, seq) {
-    detail.replaceChildren();
+    detail.hidden = true; detail.replaceChildren();
     return query('hand',{runId:run.runId,seq}, h => {
-      detail.append(node('h4',`第 ${h.block} 副 · 轮换 ${h.rotation} · 单手详情`),node('p',`公共牌：${board(h.board)}`));
-      const who = s => `${s.pos.toUpperCase()} · ${run.config.players[s.participant].name}`;
-      for (const s of h.seats) detail.append(node('p',`${who(s)} ｜ 底牌 ${s.holeCards.join(' ')} ｜ 投入 ${s.contributed} BB ｜ 净盈亏 ${s.net === null ? '未结算' : `${s.net} BB`}`));
-      detail.append(node('h4','逐步行动与 AI 决策依据'));
-      const list = node('ol',''); detail.append(list);
-      const streets = {preflop:'翻前',flop:'翻牌',turn:'转牌',river:'河牌'};
-      const moves = {fold:'弃牌',check:'过牌',call:'跟注',bet:'下注',raise:'加注',allin:'全下'};
-      for (const a of h.actions) {
-        const li = node('li',`${streets[a.street]} · ${who(h.seats.find(s => s.pos === a.pos))} · ${moves[a.action]} ${a.amount} BB（请求金额 ${a.requestedAmount} BB）`);
-        li.append(node('p',`决策依据：${a.rationale || '未记录'}`)); list.append(li);
+      const streets = {preflop:'翻牌前', flop:'翻牌', turn:'转牌', river:'河牌'};
+      const name = s => run.config.players[s.participant].name;
+      const settled = h.seats.every(s=>Number.isFinite(s.net)), last = h.actions.length+1;
+      const endLabel = settled ? '最终结算' : '未结算快照';
+      const header = node('header','','bm-archive-head'), title = node('div');
+      title.append(node('small',`HAND HISTORY / #${seq}`),node('h4',`第 ${h.block} 副 · 轮换 ${h.rotation}`));
+      header.append(title,node('small',`${h.seats.length} 人桌 · 全底牌复盘`));
+      const grid = node('div','','bm-review-grid'), felt = node('div','','ab-replay-table'), note = node('section','','bm-review-note');
+      const top = node('div','','bm-seat-row'), bottom = node('div','','bm-seat-row'), center = node('div','','ab-replay-center');
+      felt.append(top,center,bottom); grid.append(felt,note);
+      const nav = node('div','','bm-controls'), stepLabel = node('strong'); stepLabel.setAttribute('aria-live','polite');
+      let step = h.actions.length ? 1 : last;
+      const prev = button('上一步',()=>seek(step-1)), next = button('下一步',()=>seek(step+1)), end = button(endLabel,()=>seek(last));
+      nav.append(prev,stepLabel,next,end);
+      const timeline = node('ol','','bm-street-list'), steps = [];
+      for (const [key,label] of Object.entries(streets)) {
+        const col = node('li'); col.append(node('h5',label)); let count = 0;
+        h.actions.forEach((a,i) => {
+          if (a.street !== key) return;
+          const pick = button('',()=>seek(i+1)), badge = node('span',a.pos.toUpperCase(),'ab-pos-badge'); badge.dataset.pos = a.pos;
+          pick.append(badge,` #${i+1} ${abActionText(a)}`); col.append(pick); steps[i] = pick; count++;
+        });
+        if (!count) col.append(node('small','无行动'));
+        timeline.append(col);
       }
-      detail.scrollIntoView({block:'start'});
+      function seek(target) {
+        step = Math.max(0,Math.min(last,target)); const snapshot = step===last, action = h.actions[step-1];
+        const street = action?.street ?? 'preflop', label = snapshot ? endLabel : step ? streets[street] : '开局 · 已下盲注';
+        stepLabel.textContent = `${step} / ${last} · ${label}`; prev.disabled = !step; next.disabled = end.disabled = snapshot;
+        steps.forEach((b,i) => { if (step===i+1) b.setAttribute('aria-current','step'); else b.removeAttribute('aria-current'); });
+        const board = snapshot ? h.board : h.board.slice(0,({preflop:0,flop:3,turn:4,river:5})[street]);
+        center.replaceChildren(node('strong',label),node('p','公共牌'),cards(board,'尚未发出'));
+        top.replaceChildren(); bottom.replaceChildren();
+        const folded = new Set(h.actions.slice(0,step).filter(a=>a.action==='fold').map(a=>a.pos));
+        h.seats.forEach((s,i) => {
+          const acting = action?.pos===s.pos, seat = node('div','','bm-review-seat'+(acting?' acting':'')+(folded.has(s.pos)?' folded':''));
+          const who = node('strong',`${s.pos.toUpperCase()} · ${name(s)}`); who.title = who.textContent;
+          seat.append(who,cards(s.holeCards,'未记录'),node('small',snapshot && settled ? `${money(s.net)} BB` : acting ? '本步行动者' : folded.has(s.pos) ? '已弃牌' : '在局'));
+          if (i<Math.ceil(h.seats.length/2)) top.append(seat); else bottom.prepend(seat);
+        });
+        note.replaceChildren();
+        if (action) {
+          const s = h.seats.find(s=>s.pos===action.pos);
+          note.append(node('small',`行动 ${step} / ${h.actions.length} · ${streets[street]}`),node('h4',`${s.pos.toUpperCase()} · ${name(s)} · ${abActionText(action)}`),
+            node('small',`实际金额 ${action.amount} BB · 请求金额 ${action.requestedAmount} BB`),node('h5','AI 决策依据'),node('p',action.rationale || '未记录'));
+        } else if (snapshot) {
+          const totals = table(['参赛者','投入 (BB)','净盈亏 (BB)']);
+          for (const s of h.seats) { const row = totals.body.insertRow(); for (const v of [name(s),s.contributed,settled ? money(s.net) : '未结算']) row.insertCell().textContent=v; }
+          note.append(node('small',`已归档 ${h.actions.length} 次行动`),node('h4',endLabel),totals.wrap);
+        } else note.append(node('h4','开局'),node('p','盲注 0.5 / 1 BB。点击下一步或选择下方行动，查看对应的牌面和决策依据。'));
+      }
+      detail.append(header,nav,grid,node('h4','逐街行动'),timeline); seek(step);
+      detail.hidden = false; detail.scrollIntoView({block:'start'});
     });
   }
   load.disabled = !bmArchiveEnabled;

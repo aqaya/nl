@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { releaseBattlePort } from './battle-port.mjs';
 import { createRequire } from 'node:module';
 import { validBenchmarkRecord } from './battle-benchmark-archive.mjs';
+import { miniDefaults, validMiniOptions } from './battle-benchmark-minimax.mjs';
 import { createHistoryStore, isHistoryPage } from './battle-history.mjs';
 import { handleHistory, isHistoryId, isSequence } from './battle-history-api.mjs';
 
@@ -20,19 +21,32 @@ const instructions = {
 };
 
 // Kept identical to the standalone HTML transport; the parity test exercises both wires.
-const benchmarkPrompt = '你是无限注德州扑克选手。根据给定的局面、自己的底牌和合法动作选择行动。仅输出一个 JSON 对象，包含 action、amount 和 rationale。action 是 fold、check、call、bet、raise、allin 之一；amount 是非负有限数字，单位 BB，bet/raise 为本街下注总额，必须在 minRaiseTo 与 maxRaiseTo 之间，精确到 0.1 BB；其他动作填 0。rationale 用一两句中文概括影响该行动的牌面、位置或价格因素，供赛后复盘；不要输出思维过程或 Markdown。';
+const benchmarkPrompt = '你是无限注德州扑克选手。根据给定的局面、自己的底牌和合法动作选择行动。仅输出一个 JSON 对象，包含 action、amount 和 rationale。action 是 fold、check、call、bet、raise、allin 之一；amount 是非负有限数字，单位 BB，bet/raise 为本街下注总额，必须在 minRaiseTo 与 maxRaiseTo 之间，精确到 0.1 BB；其他动作也必须保留 amount 并填数字 0，不加引号或 BB 后缀。rationale 用一两句中文概括影响该行动的牌面、位置或价格因素，供赛后复盘，最多 1000 字符。不要添加其他字段、思维过程或 Markdown。';
 const benchmarkSlug = s => typeof s === 'string' && /^[\w.:-]{1,200}$/.test(s);
 const jsonObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-function benchmarkReply(text) {
-  if (typeof text !== 'string' || text.length > 4096) return null;
+// Return only fixed diagnostics to the browser, never model text or arbitrary keys.
+function benchmarkReply(text, {allowFence = false} = {}) {
+  if (typeof text !== 'string') return {error:'没有决策文本'};
+  if (text.length > 4096) return {error:'决策文本超过 4096 字符'};
+  if (allowFence) {
+    const trimmed = text.trim();
+    const fence = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i.exec(trimmed);
+    text = fence ? fence[1] : trimmed;
+  }
   let reply;
-  try { reply = JSON.parse(text); } catch { return null; }
-  if (!jsonObject(reply) || Object.keys(reply).some(k => !['action','amount','rationale'].includes(k)) ||
-      ('rationale' in reply && (typeof reply.rationale !== 'string' || reply.rationale.length > 1000))) return null;
+  try { reply = JSON.parse(text); } catch { return {error:'决策文本不是单个有效的 JSON 值'}; }
+  if (!jsonObject(reply)) return {error:'决策顶层必须是 JSON 对象，不能是数组、字符串或其他值'};
+  const missing = ['action','amount'].filter(k => !Object.hasOwn(reply,k));
+  if (missing.length) return {error:`缺少必填字段 ${missing.join('、')}`};
   const { action, amount } = reply;
-  if (!['fold','check','call','bet','raise','allin'].includes(action) || !Number.isFinite(amount) || amount < 0 || (['bet','raise'].includes(action) && amount === 0)) return null;
-  return reply;
+  if (!['fold','check','call','bet','raise','allin'].includes(action)) return {error:'action 必须是 fold、check、call、bet、raise 或 allin'};
+  if (!Number.isFinite(amount) || amount < 0) return {error:'amount 必须是非负的 JSON 数字，不能是字符串或 null'};
+  if (['bet','raise'].includes(action) && amount === 0) return {error:'bet 或 raise 的 amount 必须大于 0'};
+  if (Object.keys(reply).some(k => !['action','amount','rationale'].includes(k))) return {error:'包含未允许的额外字段，只接受 action、amount 和 rationale'};
+  if ('rationale' in reply && typeof reply.rationale !== 'string') return {error:'rationale 必须是字符串'};
+  if (reply.rationale?.length > 1000) return {error:'rationale 超过 1000 字符'};
+  return {reply};
 }
 
 // Extract only documented error fields; never forward the envelope, prompts or headers.
@@ -63,11 +77,15 @@ async function readMinimaxJson(response, limit, capture, key) {
   return JSON.parse(text);
 }
 
+const minimaxBenchmarkResponseBytes = 4 * 1024 * 1024;
+
 async function minimaxDecision(input, key, send, signal, json, logCall) {
-  if (!key?.trim()) return json(503, { error: '服务器未配置 MINIMAX_API_KEY，请为座位填写 API Key 或配置后重启服务' });
+  if (!key?.trim()) return json(503, { retryable:false, error: '服务器未配置 MINIMAX_API_KEY，请为座位填写 API Key 或配置后重启服务' });
   const { model, observation } = input;
+  const options = input.options ?? miniDefaults(model);
   const payload = { model, system: benchmarkPrompt, messages: [{ role: 'user', content: JSON.stringify(observation) }],
-    thinking: { type: 'adaptive' }, ...(/M3\.1-Flash/i.test(model) ? { output_config: { effort: 'low' } } : {}), max_tokens: 8192, stream: false };
+    ...(options.thinking || options.effort ? {thinking:{type:options.thinking ?? 'adaptive'}} : {}),
+    ...(options.effort ? {output_config:{effort:options.effort}} : {}), max_tokens: options.max_tokens, stream: false };
   const url = 'https://api.minimax.cn/anthropic/v1/messages';
   const headers = { 'Content-Type': 'application/json', 'anthropic-version': '2023-06-01', 'x-api-key': key.trim() };
   const exchange = {request:{method:'POST', url, headers:{...headers, 'x-api-key':'[已隐藏]'}, body:payload}, response:null};
@@ -75,20 +93,21 @@ async function minimaxDecision(input, key, send, signal, json, logCall) {
   const response = await send(url, {method:'POST', redirect:'error', signal, headers, body:JSON.stringify(payload)});
   exchange.response = {status:response.status, headers:Object.fromEntries(Array.from(response.headers, ([name,value]) =>
     [name, /cookie|authorization|api-key|token/i.test(name) ? '[已隐藏]' : value.replaceAll(key.trim(), '[已隐藏]')])), body:'', complete:!response.body};
-  const fail = (status, error, envelope) => {
+  const fail = (status, error, envelope, retryable = false) => {
     const upstreamDetail = minimaxErrorDetail(envelope, key);
-    return json(status, upstreamDetail ? {error, upstreamDetail} : {error});
+    return json(status, {error, retryable, ...(upstreamDetail && {upstreamDetail})});
   };
   if (!response.ok) {
     let envelope;
     try { if (response.body) envelope = await readMinimaxJson(response, 16 * 1024, exchange.response, key.trim()); }
     catch { signal.throwIfAborted(); /* Missing, oversized or non-JSON diagnostic: keep the HTTP status. */ }
     if (response.status === 401) return fail(401, 'MiniMax 拒绝了本次使用的 API Key，请检查密钥来源和有效性', envelope);
-    return fail([403,429,504].includes(response.status) ? response.status : 502, `MiniMax 上游返回 HTTP ${response.status}`, envelope);
+    return fail([403,429,504].includes(response.status) ? response.status : 502, `MiniMax 上游返回 HTTP ${response.status}`, envelope,
+      response.status === 408 || response.status === 429 || response.status >= 500);
   }
   if (!response.body) return json(502, { error: 'MiniMax 上游未返回响应正文' });
   let data;
-  try { data = await readMinimaxJson(response, 256 * 1024, exchange.response, key.trim()); }
+  try { data = await readMinimaxJson(response, minimaxBenchmarkResponseBytes, exchange.response, key.trim()); }
   catch (err) {
     if (err instanceof RangeError) return json(502, { error: 'MiniMax 响应过长' });
     if (err instanceof SyntaxError) return json(502, { error: 'MiniMax 上游响应不是有效 JSON' });
@@ -97,12 +116,12 @@ async function minimaxDecision(input, key, send, signal, json, logCall) {
   const code = data?.base_resp?.status_code;
   if (Number.isSafeInteger(code) && code !== 0) return fail(502, `MiniMax 上游业务错误，错误码 ${code}`, data);
   if (data?.type === 'error' || data?.error) return fail(502, 'MiniMax 上游返回错误而非模型决策', data);
-  if (data?.stop_reason === 'max_tokens') return json(502, { error: 'MiniMax 输出达到 max_tokens 上限，决策未完成' });
+  if (data?.stop_reason === 'max_tokens') return json(502, { error: `MiniMax 输出达到 max_tokens 上限（本次请求 ${payload.max_tokens}），决策未完成` });
   if (data?.stop_reason && !['end_turn','stop_sequence'].includes(data.stop_reason)) return json(502, { error: 'MiniMax 在决策完成前停止了生成' });
   const text = Array.isArray(data?.content) && data.content.filter(c => c?.type === 'text' && typeof c.text === 'string').map(c => c.text).join('');
   if (!text || !text.trim()) return json(502, { error: 'MiniMax 未返回决策文本' });
-  const reply = benchmarkReply(text);
-  return reply ? json(200, reply) : json(502, { error: 'MiniMax 决策格式无效：需要包含 action 和 amount 的 JSON 对象' });
+  const {reply, error} = benchmarkReply(text, {allowFence:true});
+  return error ? json(502, {error:`MiniMax 决策格式无效：${error}`}) : json(200, reply);
 }
 
 async function handleBenchmark(route, input, client, res, writeJson, mini, logger) {
@@ -121,8 +140,10 @@ async function handleBenchmark(route, input, client, res, writeJson, mini, logge
   }
   function json(status, value) { logResult(status, value); return writeJson(status, value); }
   const listing = route === 'models';
+  const withOptions = route === 'minimax' && jsonObject(input) && Object.hasOwn(input,'options');
   if (!jsonObject(input) || (listing ? Object.keys(input).length !== 0 :
-    Object.keys(input).length !== 2 || !benchmarkSlug(input.model) || !jsonObject(input.observation))) return json(400, { error: '评测请求无效' });
+    Object.keys(input).length !== (withOptions ? 3 : 2) || !benchmarkSlug(input.model) || !jsonObject(input.observation))) return json(400, { error: '评测请求无效' });
+  if (withOptions && !validMiniOptions(input.model,input.options)) return json(400,{error:'MiniMax 模型参数无效'});
 
   const ctrl = new AbortController();
   const closed = () => ctrl.abort();
@@ -156,7 +177,7 @@ async function handleBenchmark(route, input, client, res, writeJson, mini, logge
       onDelta(delta) { if ((length += delta.length) > 4096) ctrl.abort(new RangeError('response_too_large')); },
     });
     signal.throwIfAborted();
-    const reply = benchmarkReply(text);
+    const {reply} = benchmarkReply(text);
     return reply ? json(200, reply) : json(502, { error: 'ChatGPT 决策格式无效' });
   }
   try { await Promise.race([run(), aborted]); }

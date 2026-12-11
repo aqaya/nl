@@ -20,7 +20,7 @@ const api = ['bmMakeSchedule','bmCreateHand','bmObservation','bmApply'];
 const engine = vm.runInNewContext([
   ...['AB_RANK_ORDER','AB_SUITS','abBB'].map(name => html.match(new RegExp(`^const ${name} = [^;]+;`, 'm'))[0]),
   ...['abBuildDeck','abShuffle','abRankIndex','abSuit','abEval5','_abPartialHandDesc','abBestHandFrom7','_calcBattleSidePots',
-    'bmPay','bmPrices','bmSettle','bmAdvance', ...api].map(declaration),
+    'bmRetryableError','bmPay','bmPrices','bmSettle','bmAdvance', ...api].map(declaration),
   `({${api.join(',')}})`,
 ].join('\n'), {Math: math});
 const {bmMakeSchedule, bmCreateHand, bmObservation, bmApply} = engine;

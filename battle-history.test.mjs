@@ -94,6 +94,7 @@ test('socket-only disposable MySQL: replay, retries, pagination, orphan cleanup 
     const h = snapshot();
     const record = {runId:randomUUID(),kind:'start',seq:0,at:h.startedAt,detail:{count:1,players:
       ['MiniMax-M3','MiniMax-M4'].map(model => ({name:model,provider:'minimax',model}))}};
+    record.detail.players[1].options = {max_tokens:131072,effort:'high'}; // Old and configured seat shapes can coexist.
     await store.saveBenchmarkRecord(record);
     await store.saveBenchmarkRecord(record);
     await assert.rejects(store.saveBenchmarkRecord({...record,detail:{...record.detail,players:record.detail.players.map(p => ({...p,key:'never persist'}))}}), /Invalid benchmark record/);

@@ -194,8 +194,8 @@ test('MiniMax calls go through the local server, with server or seat credentials
     assert.equal(opts.redirect, 'error'); assert.equal(body.model, model);
     assert.deepEqual(body.messages, [{role:'user',content:JSON.stringify(observation)}]);
     assert.deepEqual(body.thinking, {type:'adaptive'});
-    assert.equal(body.max_tokens, 8192);
-    assert.equal(body.output_config?.effort, model.endsWith('Flash') ? 'low' : undefined);
+    assert.equal(body.max_tokens, 131072);
+    assert.equal(body.output_config?.effort, model.endsWith('Flash') ? 'low' : model === 'MiniMax-M4' ? 'max' : undefined);
   }
   assert.doesNotMatch(JSON.stringify(wires), /server-secret/);
   const payload = {model:'MiniMax-M3', observation};
@@ -204,8 +204,10 @@ test('MiniMax calls go through the local server, with server or seat credentials
     assert.equal((await post('minimax', {...payload, ...extra})).status, 400);
   }
   assert.equal(upstream.length, 3);
+  respond = () => json({content:[{type:'thinking',thinking:'x'.repeat(300000)}, {type:'text',text:JSON.stringify(decision)}]});
+  assert.deepEqual(plain(await b.bmRequest({provider:'minimax',model:payload.model}, observation)), decision);
   for (const [status, makeResponse] of [[429, () => new Response('private', {status:429})], [502, () => json({content:[]})],
-    [502, () => new Response('x'.repeat(300000))]]) {
+    [502, () => new Response('x'.repeat(4 * 1024 * 1024 + 1))]]) {
     respond = makeResponse;
     const res = await post('minimax', payload);
     assert.equal(res.status, status); assert.doesNotMatch(await res.text(), /private|secret/);
@@ -232,8 +234,29 @@ test('MiniMax calls go through the local server, with server or seat credentials
   assert.equal(response.status, 200); assert.equal(response.headers['content-type'],ok().headers.get('content-type'));
   assert.equal(logs.at(-1).exchange.response.body, 'private upstream error');
   const oversized = logs.find(r => r.exchange?.response?.complete === false);
-  assert.equal(oversized.exchange.response.body.length, 256 * 1024);
+  assert.equal(oversized.exchange.response.body.length, 4 * 1024 * 1024);
   assert.doesNotMatch(JSON.stringify(logs), /seat-secret|server-secret|upstreamDetail/);
+});
+
+test('MiniMax per-seat options reach only supported wire fields; invalid or extra options never dispatch', async t => {
+  const sent = [];
+  const {origin,post} = await serve(t,{minimaxApiKey:'test', minimaxFetch:(_url,init) => {
+    sent.push(JSON.parse(init.body)); return json({content:[{type:'text',text:JSON.stringify(decision)}]});
+  }});
+  const b = browser((url,opts) => fetch(url,{...opts,headers:{...opts.headers,Origin:origin}}),origin);
+  for (const [model, options] of [['MiniMax-M3',{max_tokens:2048,thinking:'disabled'}],['MiniMax-M4',{max_tokens:65536,effort:'xhigh'}],
+    ['MiniMax-M3.1-Flash',{max_tokens:32768,effort:'max'}],['custom-model',{max_tokens:16384}]]) {
+    await b.bmRequest({provider:'minimax',model,options},observation);
+    const body = sent.at(-1);
+    assert.equal(body.max_tokens,options.max_tokens); assert.equal(body.output_config?.effort,options.effort);
+    assert.equal(body.thinking?.type,options.thinking ?? (options.effort ? 'adaptive' : undefined));
+  }
+  for (const options of [null, {max_tokens:131073,effort:'max'},{max_tokens:8192,effort:'none'},
+    {max_tokens:8192,thinking:'disabled'}, {max_tokens:8192,effort:'low',headers:{}}, {max_tokens:'8192',effort:'high'}]) {
+    assert.equal((await post('minimax',{model:'MiniMax-M4',observation,options})).status,400);
+  }
+  assert.equal((await post('decision',{model:'arena',observation,options:{max_tokens:8192}})).status,400);
+  assert.equal(sent.length,4);
 });
 
 test('MiniMax 502 reports the failing stage to the browser without exposing upstream data or retrying', async t => {
@@ -246,7 +269,7 @@ test('MiniMax 502 reports the failing stage to the browser without exposing upst
     [() => new Response('private'), /上游响应不是有效 JSON/],
     [() => json({base_resp:{status_code:2013,status_msg:'private'}}), /上游业务错误，错误码 2013/],
     [() => json({type:'error', error:{message:'private'}}), /上游返回错误/],
-    [() => json({stop_reason:'max_tokens',content:[{type:'text',text:'private'}]}), /max_tokens 上限/],
+    [() => json({stop_reason:'max_tokens',content:[{type:'text',text:'private'}]}), /max_tokens 上限（本次请求 131072）/],
     [() => json({content:[{type:'thinking',thinking:'private'}]}), /未返回决策文本/],
     [() => json({content:[{type:'text',text:'private'}]}), /决策格式无效/],
   ];
@@ -258,6 +281,35 @@ test('MiniMax 502 reports the failing stage to the browser without exposing upst
     });
   }
   assert.equal(calls, cases.length);
+});
+
+test('MiniMax accepts a single fenced decision and reports schema errors without guessing or retrying', async t => {
+  let text, stop_reason = 'end_turn', calls = 0;
+  const {origin} = await serve(t, {minimaxApiKey:'server-secret', minimaxFetch:() => {
+    calls++; return json({stop_reason, content:[{type:'thinking',thinking:'private'}, {type:'text',text}]});
+  }});
+  const b = browser((url,opts) => fetch(url,{...opts,headers:{...opts.headers,Origin:origin}}),origin);
+  const ask = () => b.bmRequest({provider:'minimax',model:'MiniMax-M4'}, observation);
+  const body = JSON.stringify(decision), fence = '```', wrapped = fence+'json\n'+body+'\n'+fence;
+  const valid = [wrapped, String.fromCharCode(0xfeff)+' '+fence+'JSON\r\n'+body+'\r\n'+fence+'  ', fence+'\n'+body+'\n'+fence];
+  for (text of valid) assert.deepEqual(plain(await ask()), decision);
+  const invalid = [
+    [wrapped+'\n'+wrapped,/单个有效的 JSON/], ['private\n'+wrapped,/单个有效的 JSON/], [body+body,/单个有效的 JSON/],
+    ['[]',/顶层必须是 JSON 对象/], ['{"action":"fold"}',/缺少必填字段 amount/], ['{"amount":0}',/缺少必填字段 action/],
+    ['{"action":"private","amount":0}',/action 必须是/], ['{"action":"raise","amount":"3"}',/amount 必须是非负/],
+    ['{"action":"raise","amount":0}',/amount 必须大于 0/], [JSON.stringify({...decision,private:true}),/额外字段/],
+    [JSON.stringify({...decision,rationale:null}),/rationale 必须是字符串/], [JSON.stringify({...decision,rationale:'x'.repeat(1001)}),/rationale 超过/],
+    ['x'.repeat(4097),/决策文本超过/],
+  ];
+  for (const [value,reason] of invalid) {
+    text = value;
+    await assert.rejects(ask(), err => {
+      assert.match(err.message,/HTTP 502：MiniMax 决策格式无效/); assert.match(err.message,reason);
+      assert.doesNotMatch(err.message,/private|server-secret/); return true;
+    });
+  }
+  text = wrapped; stop_reason = 'max_tokens'; await assert.rejects(ask(),/max_tokens 上限/);
+  assert.equal(calls,valid.length + invalid.length + 1);
 });
 
 test('MiniMax diagnostics expose only a bounded, redacted vendor explanation to the dialog', async t => {
@@ -274,6 +326,7 @@ test('MiniMax diagnostics expose only a bounded, redacted vendor explanation to 
     response = new Response(JSON.stringify(body), {status, headers:{'set-cookie':'private-cookie'}});
     await assert.rejects(b.bmRequest({provider:'minimax', model:'MiniMax-M4'}, observation), err => {
       assert.equal(err.upstreamDetail, detail);
+      assert.equal(err.retryable, status === 429);
       assert.doesNotMatch(err.message, /billing_error|余额不足|参数不支持|server-secret|raw-prompt/); return true;
     });
     assert.equal(logs.at(-1).exchange.response.status, status);

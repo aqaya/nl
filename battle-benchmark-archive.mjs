@@ -1,3 +1,5 @@
+import { validMiniOptions } from './battle-benchmark-minimax.mjs';
+
 // Only gameplay data is accepted. In particular, seat configs may not contain
 // endpoints, headers or credentials, and actions never carry raw model output.
 const shape = (obj, keys) => obj && typeof obj === 'object' && !Array.isArray(obj) &&
@@ -27,7 +29,8 @@ export function validBenchmarkRecord(record) {
       typeof record.at !== 'string' || record.at.length !== 24 || !Number.isFinite(Date.parse(record.at))) return false;
   const d = record.detail;
   if (record.kind === 'start') return record.seq === 0 && shape(d,['count','players']) && uint(d.count,1000) && d.count > 0 && players(d.players) &&
-    d.players.every(p => shape(p,['name','provider','model']) && label(p.name) && label(p.model) && ['minimax','bailian','chatgpt','openai'].includes(p.provider));
+    d.players.every(p => (shape(p,['name','provider','model']) || (shape(p,['name','provider','model','options']) && p.provider === 'minimax' && validMiniOptions(p.model,p.options))) &&
+      label(p.name) && label(p.model) && ['minimax','bailian','chatgpt','openai'].includes(p.provider));
   if (record.kind === 'hand') return hand(d) && d.rotation <= d.seats.length && record.seq === (d.block-1)*d.seats.length+d.rotation && d.seats.every(s => Number.isFinite(s.net));
   return ['pause','finish'].includes(record.kind) && shape(d,['status','blocks','requests','scores','current']) &&
     (record.kind === 'pause' ? d.status === 'paused' && record.seq === d.requests : ['completed','stopped'].includes(d.status) && record.seq === 0) &&
