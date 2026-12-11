@@ -20,7 +20,16 @@ const instructions = {
   coach: '你是无限注德州扑克教练。只依据玩家行动当时的公开局面、行动史和玩家自己的底牌，公平点评玩家实际提交的动作和尺度，不要替玩家重新决策。合理打法应予肯定；有更好的选择时简述取舍。不得使用对手底牌、后续公共牌、摊牌结果等事后信息。只输出一个 JSON 对象：comment 是展示给玩家的两三句简明中文纯文本点评，另附 rationale 字符串。' + rangeAssessment,
 };
 
+const rangeAssessmentEn = ' Write rationale as a public strategy summary in Chinese, in three to five sentences. Use positions, effective stacks, action history and sizing to estimate plausible ranges for both sides and explain where your hand fits. Distinguish players already in the pot from those yet to act; do not merge different opponents into a single range in a multiway pot. Postflop, identify plausible value hands, draws or bluffs on this board. Use the call price or bet objective to compare the chosen action with a legal alternative. Ranges are estimates: do not assign opponents exact hole cards or invent precise frequencies or equities. Mention material uncertainties.';
+const instructionsEn = {
+  decision: 'You are a no-limit Texas Holdem training opponent. Decide using only the supplied public action history, your own hole cards and the available actions. Return exactly one JSON object: action is a legal action name, amount is numeric in BB (optional when no bet is needed), and rationale is a string.' + rangeAssessmentEn,
+  coach: 'You are a no-limit Texas Holdem coach. Evaluate the action and sizing the player actually submitted, using only the public state, action history and the player\'s own hole cards at the time. Do not decide for the player. Acknowledge sound play; explain trade-offs if a better option exists. Do not use opponents\' hole cards, future board cards, showdown results or other hindsight. Return exactly one JSON object with comment (two or three concise plain-text sentences in Chinese) and a rationale string.' + rangeAssessmentEn,
+};
+function usesEnglishPrompt(model) {
+  return /(?:^|[/:])(?:gpt|chatgpt)(?=$|[-._\d])|(?:^|[/:])o[134](?=$|[-._])/i.test(String(model || '').trim());
+}
 // Kept identical to the standalone HTML transport; the parity test exercises both wires.
+const benchmarkPromptEn = 'You are a no-limit Texas Holdem player. Choose a legal action using the supplied game state and your own hole cards. Return only one JSON object with action, amount and rationale. action must be one of fold, check, call, bet, raise or allin. amount must be a finite nonnegative JSON number in BB. For bet/raise use the total wager on this street, between minRaiseTo and maxRaiseTo in 0.1 BB increments. For all other actions include the numeric value 0. Do not quote numbers or append BB. Write rationale as one or two sentences in Chinese summarizing relevant board, position or price factors for later review (at most 1000 characters). No extra fields, private reasoning or Markdown.';
 const benchmarkPrompt = '你是无限注德州扑克选手。根据给定的局面、自己的底牌和合法动作选择行动。仅输出一个 JSON 对象，包含 action、amount 和 rationale。action 是 fold、check、call、bet、raise、allin 之一；amount 是非负有限数字，单位 BB，bet/raise 为本街下注总额，必须在 minRaiseTo 与 maxRaiseTo 之间，精确到 0.1 BB；其他动作也必须保留 amount 并填数字 0，不加引号或 BB 后缀。rationale 用一两句中文概括影响该行动的牌面、位置或价格因素，供赛后复盘，最多 1000 字符。不要添加其他字段、思维过程或 Markdown。';
 const benchmarkSlug = s => typeof s === 'string' && /^[\w.:-]{1,200}$/.test(s);
 const jsonObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -83,7 +92,7 @@ async function minimaxDecision(input, key, send, signal, json, logCall) {
   if (!key?.trim()) return json(503, { retryable:false, error: '服务器未配置 MINIMAX_API_KEY，请为座位填写 API Key 或配置后重启服务' });
   const { model, observation } = input;
   const options = input.options ?? miniDefaults(model);
-  const payload = { model, system: benchmarkPrompt, messages: [{ role: 'user', content: JSON.stringify(observation) }],
+  const payload = { model, system: usesEnglishPrompt(model) ? benchmarkPromptEn : benchmarkPrompt, messages: [{ role: 'user', content: JSON.stringify(observation) }],
     ...(options.thinking || options.effort ? {thinking:{type:options.thinking ?? 'adaptive'}} : {}),
     ...(options.effort ? {output_config:{effort:options.effort}} : {}), max_tokens: options.max_tokens, stream: false };
   const url = 'https://api.minimax.cn/anthropic/v1/messages';
@@ -171,7 +180,7 @@ async function handleBenchmark(route, input, client, res, writeJson, mini, logge
     }
     if (!models.includes(input.model)) return json(403, { error: '套餐未授权所选模型' });
     let length = 0;
-    const payload = { model:input.model, instructions:benchmarkPrompt, input:[{ role:'user', content:JSON.stringify(input.observation) }] };
+    const payload = { model:input.model, instructions:usesEnglishPrompt(input.model) ? benchmarkPromptEn : benchmarkPrompt, input:[{ role:'user', content:JSON.stringify(input.observation) }] };
     logCall(payload);
     const { text } = await client.streamResponse({ ...payload, signal,
       onDelta(delta) { if ((length += delta.length) > 4096) ctrl.abort(new RangeError('response_too_large')); },
@@ -359,7 +368,7 @@ export function battleServer({ client, arenaGeneration = true, logger = stdoutLo
         selected = settings.model;
       }
       if (res.destroyed) return;
-      const options = { ...settings, model: selected, input: [{ role: 'user', content: input.prompt }], instructions: instructions[input.kind], signal: AbortSignal.timeout(60000) };
+      const options = { ...settings, model: selected, input: [{ role: 'user', content: input.prompt }], instructions: (usesEnglishPrompt(selected) ? instructionsEn : instructions)[input.kind], signal: AbortSignal.timeout(60000) };
       trace.modelCall(options);
       const { text } = await client.streamResponse(options);
       if (typeof text === 'string') trace.modelOutput(text);

@@ -5665,12 +5665,19 @@ async function aiRecommendTopStrength(pct) {
   }
   if (btn) btn.disabled = true;
 
-  const userPrompt = `你是德州扑克（Texas Hold'em）GTO 顾问，熟悉 GTO Wizard / PioSOLVER / GTO+ 等求解器输出。
+  const english = usesEnglishPrompt(getApiCreds().model);
+  const pool = inRangeHands.map(h => `${h} ${Number.isInteger(handMax[h]) ? handMax[h] : parseFloat(handMax[h].toFixed(2))}`).join('\n');
+  const userPrompt = english ? `You are a Texas Holdem GTO adviser familiar with GTO Wizard, PioSOLVER and GTO+.
+Board: ${state.board.some(Boolean) ? boardStr : 'no community cards'}
+Starting pool (${totalHands} hand classes), one hand and its maximum available combinations after blockers per line:
+${pool}
+For each class, choose how many combinations are worth betting on this board. Evaluate suited and offsuit classes independently and allow partial frequencies. Prioritize strong made hands, then strong combination draws, middle/bottom pair or single draws, then gutshots. Pure high cards without draws on a coordinated high board generally get zero. Retain some flush and straight draws.
+Target total retained combinations: ${parseFloat(totalEff.toFixed(2))} x ${pct}% = approximately ${parseFloat(pickEffCombos.toFixed(2))} (within 10%). Return only a JSON object mapping ALL ${totalHands} classes to integer counts from zero to their respective maximum, including zero counts; e.g. {"AA":6,"AKs":3,"AKo":0}. No explanation or Markdown.` : `你是德州扑克（Texas Hold'em）GTO 顾问，熟悉 GTO Wizard / PioSOLVER / GTO+ 等求解器输出。
 
 【当前公共牌】 ${boardStr}
 【起手牌池】共 ${totalHands} 种。格式: 手牌 最大组合数（已考虑当前牌面）
 
-${inRangeHands.map(h => `${h} ${Number.isInteger(handMax[h]) ? handMax[h] : parseFloat(handMax[h].toFixed(2))}`).join('\n')}
+${pool}
 
 【任务】基于当前公共牌结构，对每种手牌逐一判断"值得下注的组合数"。
 
@@ -5696,7 +5703,7 @@ ${inRangeHands.map(h => `${h} ${Number.isInteger(handMax[h]) ? handMax[h] : pars
 - 每个值是整数（0 到 该手牌最大组合数 之间）
 - 不要任何解释、Markdown、代码块或前后缀文字`;
 
-  const systemPrompt = getEffectiveSystemPrompt();
+  const systemPrompt = getEffectiveSystemPrompt(english);
   try {
     const { text } = await llmRequest({
       userPrompt,
@@ -6784,16 +6791,17 @@ function ensureApiKey() {
 /* ----- Default system prompt -----
    控制 AI 输出风格与范围。可在 AI 设置面板修改并保存到 localStorage。
    留空时使用此默认；点击"恢复默认"按钮可重置。 */
+const DEFAULT_SYSTEM_PROMPT_EN = 'You are a rigorous Texas Holdem GTO adviser familiar with GTO Wizard, PioSOLVER and GTO+. Use a GTO framework and justify specific percentages and frequencies. Be concise and write explanations in Chinese. Specialize in cash 6-max/9-max and MTT decisions. In ranges use hand:percentage for marginal mixed opens, e.g. K6s:75 opens 75% and folds 25%.';
 const DEFAULT_SYSTEM_PROMPT = '你是一名专业、严谨的德州扑克（Texas Hold\'em）GTO 顾问，熟悉 GTO Wizard、PioSOLVER、GTO+ 等求解器输出。回答时使用 GTO 框架，引用具体百分比和频率时给出依据。回答简洁，使用中文，专精 cash 6-max/9-max 与 MTT 决策。在输出范围时使用 :百分比 格式标注边缘组合的混合开池概率，例如 K6s:75 代表 75% 开池、25% 弃牌。';
 
 /**
  * 返回当前生效的系统提示词：优先用面板输入值，否则用 DEFAULT_SYSTEM_PROMPT
  * @returns {string}
  */
-function getEffectiveSystemPrompt() {
+function getEffectiveSystemPrompt(english) {
   const el = document.getElementById('apiSystemPromptInput');
   const userValue = el?.value?.trim();
-  return userValue || DEFAULT_SYSTEM_PROMPT;
+  return userValue || (english ? DEFAULT_SYSTEM_PROMPT_EN : DEFAULT_SYSTEM_PROMPT);
 }
 
 /**
@@ -6855,6 +6863,11 @@ async function _abReadSSE(resp, onChunk) {
 }
 
 // Benchmark transport: independent of arena state, editable prompts and stored credentials.
+// Match the requested family, not the wire protocol (compatible endpoints also serve MiniMax/Qwen).
+function usesEnglishPrompt(model) {
+  return /(?:^|[/:])(?:gpt|chatgpt)(?=$|[-._\d])|(?:^|[/:])o[134](?=$|[-._])/i.test(String(model || '').trim());
+}
+const BM_TRANSPORT_PROMPT_EN = 'You are a no-limit Texas Holdem player. Choose a legal action using the supplied game state and your own hole cards. Return only one JSON object with action, amount and rationale. action must be one of fold, check, call, bet, raise or allin. amount must be a finite nonnegative JSON number in BB. For bet/raise use the total wager on this street, between minRaiseTo and maxRaiseTo in 0.1 BB increments. For all other actions include the numeric value 0. Do not quote numbers or append BB. Write rationale as one or two sentences in Chinese summarizing relevant board, position or price factors for later review (at most 1000 characters). No extra fields, private reasoning or Markdown.';
 const BM_TRANSPORT_PROMPT = '你是无限注德州扑克选手。根据给定的局面、自己的底牌和合法动作选择行动。仅输出一个 JSON 对象，包含 action、amount 和 rationale。action 是 fold、check、call、bet、raise、allin 之一；amount 是非负有限数字，单位 BB，bet/raise 为本街下注总额，必须在 minRaiseTo 与 maxRaiseTo 之间，精确到 0.1 BB；其他动作也必须保留 amount 并填数字 0，不加引号或 BB 后缀。rationale 用一两句中文概括影响该行动的牌面、位置或价格因素，供赛后复盘，最多 1000 字符。不要添加其他字段、思维过程或 Markdown。';
 const bmSlug = s => typeof s === 'string' && /^[\w.:-]{1,200}$/.test(s);
 const BM_GPT_MODELS = new Set(['gpt-6.2-sol', 'gpt-6.2-terra']);
@@ -6980,17 +6993,18 @@ async function bmRequest(config, observation, signal) {
   const model = selected?.trim() || p?.defaultModel;
   if (!model) throw Error('请输入模型名');
   const user = { role: 'user', content: JSON.stringify(observation) };
+  const system = usesEnglishPrompt(model) ? BM_TRANSPORT_PROMPT_EN : BM_TRANSPORT_PROMPT;
   let data, text;
   if (provider === 'openai') {
     const budget = BM_GPT_MODELS.has(model) ? { max_completion_tokens: 2048 } : { max_tokens: 2048 };
-    data = await bmPost(url, { model, messages: [{ role: 'system', content: BM_TRANSPORT_PROMPT }, user], ...budget, stream: false },
+    data = await bmPost(url, { model, messages: [{ role: 'system', content: system }, user], ...budget, stream: false },
       key?.trim() ? { Authorization: 'Bearer ' + key.trim() } : {}, signal, 60000);
     const choice = data?.choices?.[0];
     if (choice?.finish_reason && choice.finish_reason !== 'stop') throw bmRetryableError('模型未完成决策');
     text = choice?.message?.content;
   } else {
     if (!key?.trim()) throw Error('需要厂商 API Key');
-    data = await bmPost(url, { model, system: BM_TRANSPORT_PROMPT, messages: [user], max_tokens: Math.min(2048, p.tokenCap),
+    data = await bmPost(url, { model, system, messages: [user], max_tokens: Math.min(2048, p.tokenCap),
       ...p.buildExtras(LLM_EFFORT_SIMPLE, model), stream: false }, { 'x-api-key': key.trim(), 'anthropic-version': '2023-06-01', ...p.extraHeaders }, signal, 60000);
     if (data?.stop_reason && !['end_turn','stop_sequence'].includes(data.stop_reason)) throw bmRetryableError('模型未完成决策');
     if (Array.isArray(data?.content)) text = data.content.filter(c => c?.type === 'text' && typeof c.text === 'string').map(c => c.text).join('');
@@ -7259,7 +7273,15 @@ if (_sysClearBtn) _sysClearBtn.addEventListener('click', () => {
  * @returns {Promise<string|null>} 解析出的范围字符串（可能为 null）
  */
 async function callLLM(userText, parsed) {
-  const prompt = `你是一名德州扑克（Texas Hold'em）GTO 顾问。基于以下牌局情境，输出建议的开牌/行动范围，格式为简洁的逗号分隔的手牌表达列表。
+  const english = usesEnglishPrompt(getApiCreds().model);
+  const prompt = english ? `You are a Texas Holdem GTO adviser. For the following spot return the recommended opening/action range as a compact comma-separated list.
+Game type: ${parsed.gameType}
+Position: ${parsed.position.toUpperCase()}
+Situation: ${parsed.situation}
+User description: ${JSON.stringify(userText)}
+Use pairs (AA, 22), suited (AKs) and offsuit (AKo), high rank first. Use + for a class and better (TT+, ATo+, 76s+) or - for intervals (22-66, A2s-A8s).
+Marginal mixed opens MUST use hand:percentage: K6s:75 opens 75% and folds 25%; no percentage means 100%. Use appropriate mixed frequencies, e.g. 87s:75, Q8s:30, A9o:15. Keep core premiums at full frequency; do not round marginal hands up to 100%. Use + for the core and individual percentages at the margins.
+Choose a neutral GTO line when multiple actions are reasonable. For opening spots, typical ranges by position are UTG ~17%, HJ ~22%, CO ~28%, BTN ~48%, SB ~40%. Return only the range string, e.g. 77+, A2s+, K9s+, Q8s:50, JTs, T9s, 87s:75, AJo+, ATo:75, KQo. No prose, Markdown, code fences or prefixes.` : `你是一名德州扑克（Texas Hold'em）GTO 顾问。基于以下牌局情境，输出建议的开牌/行动范围，格式为简洁的逗号分隔的手牌表达列表。
 
 游戏类型: ${parsed.gameType}
 位置: ${parsed.position.toUpperCase()}
@@ -7296,7 +7318,7 @@ async function callLLM(userText, parsed) {
 - 99+, AQs+, AKo
 - 77+, A2s+, K9s+, K8s, QTs+, Q9s, Q8s:50, JTs, T9s, 98s:50, 87s:75, 76s:75, 65s:75, 54s:50, AJo+, ATo:75, KQo, KJo, QJo`;
 
-  const systemPrompt = getEffectiveSystemPrompt();
+  const systemPrompt = getEffectiveSystemPrompt(english);
   const { text } = await llmRequest({
     userPrompt: prompt,
     system: systemPrompt,
@@ -9390,6 +9412,7 @@ async function abAskAI(seat) {
   };
   if (!battleChatGPTModel || battleOfflineReason || seat.offlineReason) return localDecision();
 
+  const english = usesEnglishPrompt(seat.modelSettings?.model || battleChatGPTModel);
   const handTxt = seat.holeCards.map(abCardLabel).join(' ');
   const boardTxt = autoBattle.board.length ? autoBattle.board.map(abCardLabel).join(' ') : '(翻牌前无公共牌)';
   const liveStacks = autoBattle.seats.filter(s => !s.folded).map(s => `${abPosDisplayName(s.pos)} ${s.stack}BB${s.allIn ? '（已全下）' : ''}`).join('，');
@@ -9445,7 +9468,7 @@ ${postflopCtx}
   let err = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     if (turn !== autoBattle.turnVersion) throw new Error('该行动已结束');
-    const prompt = attempt === 0 ? basePrompt : fallbackPrompt;
+    const prompt = english ? abEnglishDecisionPrompt(seat,spot,validActions,attempt > 0) : attempt === 0 ? basePrompt : fallbackPrompt;
     const requestId = abCaptureId();
     try {
       raw = await abRequestChatGPT(prompt, 'decision', { handId, seq, requestId }, seat.modelSettings);
@@ -9535,6 +9558,20 @@ function abCoachSnapshot(hero) {
   };
 }
 
+// Use the public, pre-action snapshot, not localized UI strings or private review notes.
+function abEnglishDecisionPrompt(seat,spot,validActions,retry) {
+  const state = abCoachSnapshot(seat);
+  if (spot) state.postflop = {
+    actsLast:spot.inPosition, wetBoard:spot.wet, thirdSuitedCard:spot.completesFlush, overcard:spot.overcard,
+    effectiveStack:spot.effective, callPrice:spot.price, breakEvenCallEquity:spot.odds,
+    madeHand:['high card','pair','two pair','three of a kind','straight','flush','full house','four of a kind','straight flush','royal flush'][spot.hand.cat],
+    playsBoard:spot.hand.playsBoard, drawOuts:spot.hand.drawOuts,
+  };
+  const instructions = retry ? 'Return one legal decision as JSON only.' :
+    'Play no-limit Texas Holdem from the position marked hero. Infer initiative from the action history; do not assume opposing hole cards. Postflop, consider value, semi-bluffs, pot control and bluff catching in light of prior streets. There are no draws on the river. Hand category is not equity. Return one JSON object only, without Markdown.';
+  return `${instructions}\nGame state (BB): ${JSON.stringify(state)}\nLegal actions: ${validActions}. For bet/raise, amount is the total bet on this street, not the additional chips. Respect the minimum raise except for a short all-in. For fold/check use 0 or omit amount; call/allin are paid automatically.\nFields: action, numeric amount and rationale (a public strategy summary in Chinese based on position and ranges).`;
+}
+
 function abClearCoach() {
   document.getElementById('abCoachRows').replaceChildren();
 }
@@ -9553,11 +9590,15 @@ async function abCoachAction(snapshot, applied) {
   }
   feedback.textContent = '点评中…';
   try {
-    const prompt = `你是无限注德州扑克教练。只根据行动前的局面点评玩家的实际行动，不猜测对手的具体底牌或之后的发牌。用一到三句中文纯文本说明理由，必要时给出更合适的行动或尺度。金额单位是 BB，call 为追加额，bet/raise/allin 为本街总额。\n行动前：${JSON.stringify(snapshot)}\n玩家实际行动：${JSON.stringify({ action: applied.action, amount: applied.amount })}`;
+    const settings = abSettings();
+    const chosen = JSON.stringify({ action: applied.action, amount: applied.amount });
+    const prompt = usesEnglishPrompt(settings.model || battleChatGPTModel) ?
+      `You are a no-limit Texas Holdem coach. Evaluate the player's actual action using only the pre-action state. Do not assume opponents' hole cards or future board cards. Explain the reasoning in one to three concise Chinese sentences and suggest a better action or sizing when warranted. Amounts are in BB; call is the incremental amount, and bet/raise/allin are street totals.\nPre-action state: ${JSON.stringify(snapshot)}\nPlayer's actual action: ${chosen}` :
+      `你是无限注德州扑克教练。只根据行动前的局面点评玩家的实际行动，不猜测对手的具体底牌或之后的发牌。用一到三句中文纯文本说明理由，必要时给出更合适的行动或尺度。金额单位是 BB，call 为追加额，bet/raise/allin 为本街总额。\n行动前：${JSON.stringify(snapshot)}\n玩家实际行动：${chosen}`;
     const { handId, actions } = autoBattle.capture;
     const step = actions[snapshot.history.length]; // Coach is launched synchronously after the hero action.
     step.requestId = abCaptureId();
-    const text = (await abRequestChatGPT(prompt, 'coach', { handId, seq: step.seq, requestId: step.requestId })).trim();
+    const text = (await abRequestChatGPT(prompt, 'coach', { handId, seq: step.seq, requestId: step.requestId }, settings)).trim();
     if (!text) throw new Error('empty coach response');
     // 清空列表会移除本行；正常换街或结算则保留，迟到的点评仍可就位。
     if (row.isConnected) feedback.textContent = text;

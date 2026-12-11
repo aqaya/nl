@@ -134,18 +134,18 @@ async function arena(t, mode, orderedDeck, mobile = mode === 'offline') {
   };
   const server = battleServer({ history: store, minimaxApiKey: '', logger: r => { if (r.route === 'battle' && r.event === 'end') calls.push(r.kind); }, client: {
     getSession: async () => ({ status: sharing ? 'connected' : 'disconnected', sharing }),
-    signIn: async () => { sharing = true; }, listModels: async () => mode === 'opponents' ? [{slug:'test-model'},{slug:'another-model'}] : [{slug:'test-model'}],
+    signIn: async () => { sharing = true; }, listModels: async () => mode === 'opponents' ? [{slug:'gpt-6.2-sol'},{slug:'MiniMax-M3'}] : [{slug:'test-model'}],
     streamResponse: async ({ instructions, input, model, effort, maxOutputTokens }) => {
       inference.push({model,effort,maxOutputTokens});
       const prompt = input.map(message => message.content).join('\n');
-      if (instructions.includes('点评')) {
+      if (instructions.includes('点评') || instructions.startsWith('You are a no-limit Texas Holdem coach')) {
         const reply = Promise.withResolvers();
         coaches.push({ prompt, ...reply });
         server.emit('coach');
         const { text } = await reply.promise;
         return { text: JSON.stringify({ comment: text, rationale: '测试点评依据' }) };
       }
-      assert.match(instructions, /训练对手/);
+      assert.match(instructions, /训练对手|training opponent/);
       decisions.push(prompt);
       if (mode === 'error') throw Object.assign(Error(), { status: 429 });
       const step = queue.shift();
@@ -183,6 +183,24 @@ const action = name => `#abActions [data-ab-action="${name}"]`;
 const row = i => `document.querySelectorAll('#abCoach li')[${i}]`;
 const summary = `abStage.querySelector('.ab-preflop-summary')`;
 const first = /本街你先行动/;
+
+test('范围生成与组合筛选按模型切换内置提示词，保留用户原文', options, async t => {
+  const {evaluate} = await arena(t,'offline');
+  const requests = await evaluate(`(async()=>{
+    const out=[]; llmRequest=async opts=>{out.push(opts);return {text:opts.effort===LLM_EFFORT_SIMPLE ? '{"AA":1}' : 'AA, KK'};};
+    apiKeyInput.value='test'; state.tableRange={AA:'raise'}; state.board=[];
+    for(const model of ['MiniMax-M4','openai/gpt-4o']) {
+      apiModelInput.value=model; await callLLM('测试原文',{gameType:'cash',position:'btn',situation:'vsOpen'}); await aiRecommendTopStrength(50);
+    }
+    apiSystemPromptInput.value='自定义说明'; await callLLM('原文',{gameType:'cash',position:'btn',situation:'vsOpen'});
+    return out;
+  })()`);
+  assert.equal(requests.length,5);
+  for (const r of requests.slice(0,2)) { assert.match(r.system,/你是一名专业/); assert.match(r.userPrompt,/德州扑克/); }
+  for (const r of requests.slice(2,4)) assert.doesNotMatch(r.system+r.userPrompt.replace('测试原文',''),/\p{Script=Han}/u);
+  assert.match(requests[2].userPrompt,/测试原文/); assert.match(requests[3].userPrompt,/ALL 1 classes/);
+  assert.equal(requests[4].system,'自定义说明');
+});
 
 test('浏览器模型日志与每次实际请求及完整回复一致，不含鉴权头', options, async t => {
   const { evaluate } = await arena(t, 'offline');
@@ -245,35 +263,55 @@ test('普通对战模型下拉和参数可选，已授权模型失败仍走原�
 });
 
 test('分对手模型：独立覆盖与继承、失败隔离、教练默认及顺序换位', options, async t => {
-  const {evaluate,click,tab,waitFor,inference,reload,plan,submit,coaches} = await arena(t,'opponents');
+  const {evaluate,click,tab,waitFor,inference,reload,plan,submit,coaches,decisions} = await arena(t,'opponents');
   await click(tab('arena')); await click('#abModelSettings summary');
-  await waitFor(`abModelChoice5.querySelector('option[value="another-model"]')`);
+  await waitFor(`abModelChoice5.querySelector('option[value="MiniMax-M3"]')`);
   await evaluate(`{
     const set=(el,value)=>{el.value=value;el.dispatchEvent(new Event('change'))};
     set(abEffort,'medium'); set(abMaxTokens,'1024');
     set(abModelChoice1,'*'); set(abModelId1,'unavailable-model');
-    set(abModelChoice2,'another-model'); set(abEffort2,'high');
+    set(abModelChoice2,'MiniMax-M3'); set(abEffort2,'high');
     set(abEffort3,'low'); set(abMaxTokens5,'2048');
   }`);
   await reload(); await click(tab('arena'));
   assert.deepEqual(await evaluate('abNames.slice(1).map((_,i)=>abSettings(i+1))'),[
-    {model:'unavailable-model'},{model:'another-model',effort:'high'},{effort:'low'},{},{maxOutputTokens:2048}]);
+    {model:'unavailable-model'},{model:'MiniMax-M3',effort:'high'},{effort:'low'},{},{maxOutputTokens:2048}]);
   await evaluate(`window.confirm=()=>true; Math.random=()=>0.95; abUserPos.value='sequential'; abUserPos.dispatchEvent(new Event('change'))`);
   for (let i=0;i<4;i++) plan('call');
   await click('#abStartBtn'); await waitFor(`abStatus.textContent.includes('轮到你行动')`);
   assert.equal(await evaluate('autoBattle.userPos'), 'bb');
   assert.equal(await evaluate('abMaxTokens5.disabled && abModelId1.disabled'),true);
   assert.match(await evaluate(`document.getElementById('abLog').innerText`),/AI 1 本手已回退本地策略/);
-  const shared = {model:'test-model',effort:'medium',maxOutputTokens:1024}, second = {...shared,model:'another-model',effort:'high'};
+  const shared = {model:'gpt-6.2-sol',effort:'medium',maxOutputTokens:1024}, second = {...shared,model:'MiniMax-M3',effort:'high'};
   assert.deepEqual(inference,[second,{...shared,effort:'low'},shared,{...shared,maxOutputTokens:2048}]);
   const act = await evaluate(`abActions.querySelector('[data-ab-action="call"]') ? 'call' : 'check'`);
   await submit(`[data-ab-action="${act}"]`); coaches[0].resolve({text:'ok'});
+  assert.match(decisions[0],/^你正在进行无限注德州扑克训练/);
+  for (const prompt of decisions.slice(1)) { assert.match(prompt,/Game state \(BB\)/); assert.doesNotMatch(prompt,/\p{Script=Han}/u); }
+  assert.match(coaches[0].prompt,/Pre-action state:/); assert.doesNotMatch(coaches[0].prompt,/\p{Script=Han}/u);
   assert.deepEqual(inference[4],shared);
   await click('#abStopBtn'); const next = plan('call',0,true);
   await click('#abAgainBtn'); await next.started.promise;
   assert.deepEqual(await evaluate('[autoBattle.userPos,autoBattle.seats[autoBattle.actorIdx].pos,autoBattle.seats[autoBattle.actorIdx].player]'),['sb','utg',2]);
   assert.deepEqual(inference.at(-1),second);
   await click('#abStopBtn'); next.gate.resolve();
+});
+
+test('GPT 翻后决策与格式重试均为英文，不包含其他座位底牌或私有复盘', options, async t => {
+  const {evaluate,tab,click,start} = await arena(t,'opponents');
+  await click(tab('arena')); await start('utg');
+  const {prompts,hidden} = await evaluate(`(async()=>{
+    const seat=autoBattle.seats.find(s=>s.pos==='hj'), prompts=[];
+    autoBattle.street='flop'; autoBattle.board=['5s','Jh','Qd']; autoBattle.highBet=0;
+    autoBattle.actionHistory.push({pos:'utg',street:'preflop',action:'call',amount:1,review:'PRIVATE_TEST'});
+    abRequestChatGPT=async p=>{prompts.push(p);return prompts.length===1 ? 'bad format' : '{"action":"check","amount":0}'};
+    await abAskAI(seat); return {prompts,hidden:autoBattle.seats.filter(s=>s!==seat).flatMap(s=>s.holeCards)};
+  })()`);
+  assert.equal(prompts.length,2);
+  for (const p of prompts) {
+    assert.doesNotMatch(p,/\p{Script=Han}|PRIVATE_TEST/u); assert.match(p,/"postflop":\{/); assert.match(p,/Legal actions:/);
+    for(const card of hidden) assert.doesNotMatch(p,cardPattern(card));
+  }
 });
 
 test('顺序轮次写入失败可跨刷新重试，不影响已结算余额', options, async t => {

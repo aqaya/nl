@@ -160,6 +160,9 @@ test('GPT presets send distinct model IDs through their selected providers', asy
       assert.equal(url, local.endpoint);
       assert.equal(opts.headers.Authorization, 'Bearer test-key');
       assert.equal(body.max_completion_tokens, 2048);
+      assert.equal(body.messages[0].content, calls.find(c=>c.model===model).instructions);
+      assert.match(body.messages[0].content,/Return only one JSON object/);
+      assert.doesNotMatch(JSON.stringify(body.messages),/\p{Script=Han}/u);
       assert.ok(!('max_tokens' in body));
       return completion(JSON.stringify(decision));
     });
@@ -192,6 +195,7 @@ test('MiniMax calls go through the local server, with server or seat credentials
     assert.equal(dest, 'https://api.minimax.cn/anthropic/v1/messages');
     assert.equal(opts.headers['x-api-key'], key || 'server-secret');
     assert.equal(opts.redirect, 'error'); assert.equal(body.model, model);
+    assert.match(body.system,/^你是无限注德州扑克选手。/);
     assert.deepEqual(body.messages, [{role:'user',content:JSON.stringify(observation)}]);
     assert.deepEqual(body.thinking, {type:'adaptive'});
     assert.equal(body.max_tokens, 131072);

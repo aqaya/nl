@@ -66,10 +66,10 @@ test('随机实战只接受对手决策和玩家点评，不请求预设场景',
   assert.equal((await post('other')).status, 400);
   assert.deepEqual(await (await post('coach')).json(), { text: '跟注合理。' });
   assert.equal(calls.length, 2);
-  assert.match(calls[1].instructions, /实际提交的动作/);
-  assert.match(calls[1].instructions, /公开局面.*自己的底牌/);
-  assert.match(calls[1].instructions, /不得使用对手底牌.*事后信息/);
-  assert.match(calls[1].instructions, /简明中文纯文本/);
+  assert.match(calls[1].instructions, /action and sizing the player actually submitted/);
+  assert.match(calls[1].instructions, /public state.*player's own hole cards/);
+  assert.match(calls[1].instructions, /Do not use opponents' hole cards.*hindsight/);
+  assert.match(calls[1].instructions, /concise plain-text sentences in Chinese/);
   assert.deepEqual(checkTraces(logs), [
     ['battle', 'unknown', 'none', 'error', 400, 'invalid_kind'],
     ['battle', 'decision', 'gpt-6.2-astra', 'success', 200, 'none'],
@@ -80,15 +80,16 @@ test('随机实战只接受对手决策和玩家点评，不请求预设场景',
   assert.deepEqual(logs.filter(r => r.event === 'model_call').map(r => [r.instructions,r.prompt]), calls.map(c => [c.instructions,c.input[0].content]));
   assert.doesNotMatch(JSON.stringify(logs.filter(r => r.event !== 'model_call')), /测试牌局|instructions|prompt/);
   for (const call of calls) {
-    assert.match(call.instructions, /rationale.*主要对手的位置.*双方合理范围/);
-    assert.match(call.instructions, /不指定对手底牌/);
+    assert.doesNotMatch(call.instructions, /\p{Script=Han}/u);
+    assert.match(call.instructions, /rationale.*positions.*plausible ranges for both sides/);
+    assert.match(call.instructions, /do not assign opponents exact hole cards/);
   }
   assert.deepEqual(logs.filter(r => r.event === 'model_output').map(r => r.output), replies);
   assert.doesNotMatch(JSON.stringify(logs.filter(r => r.event !== 'model_output')), /跟注合理/);
   assert.doesNotMatch(JSON.stringify(logs), /example\.invalid/);
   assert.equal(calls[0].model, 'gpt-6.2-astra');
   assert.deepEqual(calls[0].input, [{ role: 'user', content: '测试牌局 JSON' }]);
-  assert.match(calls[0].instructions, /决策/);
+  assert.match(calls[0].instructions, /Decide using only/);
 });
 
 test('对战模型和参数只作用于当次请求，拒绝越权选择和未知参数', async t => {
