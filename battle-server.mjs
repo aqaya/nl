@@ -18,6 +18,71 @@ const instructions = {
   coach: '你是无限注德州扑克教练。只依据玩家行动当时的公开局面、行动史和玩家自己的底牌，公平点评玩家实际提交的动作和尺度，不要替玩家重新决策。合理打法应予肯定；有更好的选择时简述取舍。不得使用对手底牌、后续公共牌、摊牌结果等事后信息。只输出一个 JSON 对象：comment 是展示给玩家的两三句简明中文纯文本点评，另附 rationale 字符串。' + rangeAssessment,
 };
 
+// Kept identical to the standalone HTML transport; the parity test exercises both wires.
+const benchmarkPrompt = '你是无限注德州扑克选手。根据给定的局面、自己的底牌和合法动作选择行动。仅输出一个 JSON 对象，恰含 action 和 amount。action 是 fold、check、call、bet、raise、allin 之一；amount 是非负有限数字，单位 BB，bet/raise 为本街下注总额，必须在 minRaiseTo 与 maxRaiseTo 之间，精确到 0.1 BB；其他动作填 0。不得输出解释或 Markdown。';
+const benchmarkSlug = s => typeof s === 'string' && /^[\w.:-]{1,200}$/.test(s);
+const jsonObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function benchmarkReply(text) {
+  if (typeof text !== 'string' || text.length > 4096) return null;
+  let reply;
+  try { reply = JSON.parse(text); } catch { return null; }
+  if (!jsonObject(reply) || Object.keys(reply).length !== 2) return null;
+  const { action, amount } = reply;
+  if (!['fold','check','call','bet','raise','allin'].includes(action) || !Number.isFinite(amount) || amount < 0 || (['bet','raise'].includes(action) && amount === 0)) return null;
+  return { action, amount };
+}
+
+async function handleBenchmark(route, input, client, res, json) {
+  const listing = route === 'models';
+  if (!jsonObject(input) || (listing ? Object.keys(input).length !== 0 :
+    Object.keys(input).length !== 2 || !benchmarkSlug(input.model) || !jsonObject(input.observation))) return json(400, { error: '评测请求无效' });
+
+  const ctrl = new AbortController();
+  const closed = () => ctrl.abort();
+  const signal = AbortSignal.any([ctrl.signal, AbortSignal.timeout(listing ? 15000 : 60000)]);
+  res.once('close', closed);
+  if (res.destroyed) closed();
+  let onAbort;
+  const aborted = new Promise((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  async function run() {
+    signal.throwIfAborted();
+    const session = await client.getSession(); // SDK has no signal for this local lookup.
+    signal.throwIfAborted();
+    if (!session.sharing || session.status !== 'connected') return json(403, { error: '尚未授权使用 ChatGPT 套餐' });
+    const catalog = await client.listModels({ signal });
+    signal.throwIfAborted();
+    const models = [...new Set(catalog.map(m => m?.slug).filter(benchmarkSlug))];
+    if (listing) {
+      if (JSON.stringify(models).length > 240 * 1024) return json(502, { error: '模型列表过长' });
+      return json(200, { models });
+    }
+    if (!models.includes(input.model)) return json(403, { error: '套餐未授权所选模型' });
+    let length = 0;
+    const { text } = await client.streamResponse({ model: input.model, signal, instructions: benchmarkPrompt,
+      input: [{ role: 'user', content: JSON.stringify(input.observation) }],
+      onDelta(delta) { if ((length += delta.length) > 4096) ctrl.abort(new RangeError('response_too_large')); },
+    });
+    signal.throwIfAborted();
+    const reply = benchmarkReply(text);
+    return reply ? json(200, reply) : json(502, { error: 'ChatGPT 决策格式无效' });
+  }
+  try { await Promise.race([run(), aborted]); }
+  catch (err) {
+    if (res.destroyed) return;
+    if (signal.reason?.name === 'TimeoutError') return json(504, { error: 'ChatGPT 评测请求超时' });
+    if (signal.reason instanceof RangeError) return json(502, { error: 'ChatGPT 决策过长' });
+    const [status, error] = problem(err);
+    return json(status, { error });
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+    res.off('close', closed);
+  }
+}
+
 function publicReply(kind, reply) {
   if (kind === 'coach') return typeof reply?.comment === 'string' && reply.comment.trim() ? reply.comment : null;
   if (!['fold', 'call', 'check', 'raise', 'bet', 'allin'].includes(reply?.action)) return null;
@@ -87,6 +152,7 @@ export function battleServer({ client, logger = stdoutLogger, history = createHi
     const path = req.url.split('?', 1)[0];
     const route = path === '/api/battle' ? 'battle' : path === '/api/battle/login' ? 'login' : null;
     const historyRoute = /^\/api\/history\/(save|list|get|stats|opportunities|notebook-(?:add|remove|list|prompt|reveal)|drill-(?:list|prompt|reveal))$/.exec(path)?.[1];
+    const benchmarkRoute = /^\/api\/benchmark\/(models|decision)$/.exec(path)?.[1];
     const trace = route && observe(res, route, logger);
     let feedbackRef;
     function recordFeedback(status, reply) {
@@ -109,7 +175,8 @@ export function battleServer({ client, logger = stdoutLogger, history = createHi
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' });
         return res.end(html.replace('<head>', `<head><meta name="battle-chatgpt-model" content="${model}"><meta name="battle-chatgpt-status" content="${state}">`));
       }
-      if ((!route && !historyRoute) || req.url !== path || req.method !== 'POST') return json(404, { error: '未找到接口' }, 'invalid_route_or_method');
+      if (benchmarkRoute && !/^(?:127\.|::ffff:127\.|::1$)/.test(req.socket.remoteAddress)) return json(403, { error: '仅允许本机访问' });
+      if ((!route && !historyRoute && !benchmarkRoute) || req.url !== path || req.method !== 'POST') return json(404, { error: '未找到接口' }, 'invalid_route_or_method');
       if (req.headers.origin !== `http://${host}` || req.headers['content-type']?.split(';')[0] !== 'application/json') return json(403, { error: '仅接受牌桌页面的请求' }, 'invalid_origin_or_content_type');
       if (req.url === '/api/battle/login') {
         await client.signIn({ reconsent: true });
@@ -126,6 +193,7 @@ export function battleServer({ client, logger = stdoutLogger, history = createHi
       let input;
       try { input = JSON.parse(Buffer.concat(chunks).toString()); }
       catch { return json(400, { error: '请求不是有效 JSON' }, 'invalid_json'); }
+      if (benchmarkRoute) return await handleBenchmark(benchmarkRoute, input, client, res, json);
       if (historyRoute) return await handleHistory(historyRoute, input, history, json);
       if (!input || typeof input.kind !== 'string' || !Object.hasOwn(instructions, input.kind)) return json(400, { error: '对战请求无效' }, 'invalid_kind');
       trace.setKind(input.kind);

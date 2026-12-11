@@ -35,7 +35,7 @@ async function exercise() {
   const tablist = byId('arenaTab').closest('[role="tablist"]');
   check(tablist, 'arena tab belongs to a tablist');
   const active = (selected, focus = false) => {
-    for (const name of ['analysis', 'arena', 'stats']) {
+    for (const name of ['analysis', 'arena', 'stats', 'benchmark']) {
       const tab = byId(name + 'Tab'), page = byId(name + 'Page'), on = name === selected;
       check(tab.closest('[role="tablist"]') === tablist && tab.matches('[role="tab"]') &&
         tab.getAttribute('aria-controls') === page.id && page.matches('[role="tabpanel"]') && page.getAttribute('aria-labelledby') === tab.id,
@@ -85,7 +85,9 @@ async function exercise() {
   const beforeLeaving = calls.length;
   byId('statsTab').focus(); key('Home'); await tick(); active('analysis', true);
   check(calls.length === beforeLeaving, 'leaving statistics must not fetch');
-  const reentered = await request(() => key('End'), 'year'); active('stats', true);
+  key('End'); await tick(); active('benchmark', true);
+  check(calls.length === beforeLeaving, 'opening the benchmark must not start a request');
+  const reentered = await request(() => key('ArrowLeft'), 'year'); active('stats', true);
   await reentered([{ ...sample, period:'2026' }]);
   check(period.value === 'year' && results.checkVisibility() && rows.rows.length === 1 && rows.rows[0].cells[0].textContent === '2026', 'fresh data on re-entry');
   const rolling = await request(() => { windowSelect.value = 'last30'; windowSelect.dispatchEvent(new Event('change')); }, 'day');

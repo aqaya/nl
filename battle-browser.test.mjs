@@ -77,7 +77,7 @@ async function browser(t, url, mobile, orderedDeck = deck) {
   };
   const tab = name => `.header #${name}Tab`;
   const assertPage = async (selected, checkFocus = false) => {
-    for (const name of ['analysis', 'arena', 'stats']) {
+    for (const name of ['analysis', 'arena', 'stats', 'benchmark']) {
       const active = name === selected;
       const state = await evaluate(`(() => {
         const el = document.querySelector(${JSON.stringify(tab(name))});
@@ -228,6 +228,60 @@ test('顺序模式从随机位置开始，逐手轮过六席，切换模式后�
   await click('#abResignBtn'); assert.equal(await seat(), 'bb');
   await click('#abStopBtn'); await choose('sequential'); await click('#abStartBtn');
   assert.equal(await seat(), 'bb');
+});
+
+test('模型评测：同牌轮换、只计完整轮、按行动恢复且不污染普通牌桌', options, async t => {
+  const { evaluate, click, waitFor, tab, assertPage, reload, start, hero, saves } = await arena(t, 'offline');
+  await click(tab('arena')); await start('utg'); await hero('preflop','call');
+  const id = await evaluate('autoBattle.capture.handId');
+  await click(tab('benchmark')); await assertPage('benchmark');
+  assert.equal(await evaluate('bmCount.value'), '100');
+  const configure = async n => evaluate(`{
+    bmPlayers.value='${n}'; bmPlayers.dispatchEvent(new Event('change',{bubbles:true}));
+    bmCount.value='1'; bmCount.dispatchEvent(new Event('input',{bubbles:true}));
+    [...bmSeats.querySelectorAll('fieldset')].forEach((row,i) => {
+      const field = k => row.querySelector('[data-field="'+k+'"]');
+      field('provider').value='openai'; field('provider').dispatchEvent(new Event('change',{bubbles:true}));
+      field('source').value='manual'; field('source').dispatchEvent(new Event('change',{bubbles:true}));
+      for(const [k,v] of Object.entries({endpoint:location.origin+'/mock-completions', model:'model-'+i, name:'选手'+i,key:'test-key-'+i})) {
+        field(k).value=v; field(k).dispatchEvent(new Event('input',{bubbles:true}));
+      }
+    }); window.confirm=()=>true;
+  }`);
+  const transport = at => evaluate(`{
+    window.bmCalls=[]; const real=window.fetch;
+    window.fetch=async (url,init) => {
+      if(!String(url).endsWith('/mock-completions')) return real(url,init);
+      const payload=JSON.parse(init.body); bmCalls.push(payload);
+      if(init.headers.Authorization!=='Bearer test-key-'+payload.model.split('-').at(-1)) throw Error('wrong participant credential');
+      if(bmCalls.length===${at}) return new Response('{}',{status:429});
+      return new Response(JSON.stringify({choices:[{message:{content:'{"action":"fold","amount":0}'}}]}),{headers:{'Content-Type':'application/json'}});
+    };
+  }`);
+  await configure(3); await transport(4); await click('#bmStartBtn');
+  await waitFor(`bmPhase==='paused' && bmRun.requests===4`);
+  assert.deepEqual(await evaluate('[bmRun.block,bmRun.rotation,bmRun.scores.map(s=>s.hands),bmRun.actions.length]'), [0,1,[0,0,0],1]);
+  const rejected = await evaluate('bmCalls[3]');
+  assert.equal(await evaluate('JSON.stringify(localStorage).includes("test-key-")'), false);
+  await click(tab('arena')); assert.equal(await evaluate('autoBattle.capture.handId'),id);
+  assert.equal(saves.length,0);
+  await reload(); await click(tab('benchmark')); await waitFor(`bmPhase==='paused'`);
+  await evaluate(`bmSeats.querySelectorAll('fieldset').forEach((row,i)=>{const s=row.querySelector('[data-field="source"]');s.value='manual';s.dispatchEvent(new Event('change'));row.querySelector('[data-field="key"]').value='test-key-'+i;})`);
+  await transport(0); await click('#bmResumeBtn'); await waitFor(`bmPhase==='finished'`);
+  assert.deepEqual(await evaluate('bmCalls[0]'),rejected);
+  assert.deepEqual(await evaluate('bmRun.scores.map(s=>[s.hands,s.net,Object.keys(s.positions).length])'),[[3,0,3],[3,0,3],[3,0,3]]);
+  assert.equal(await evaluate('bmRows.rows.length'),3);
+  assert.equal(await evaluate('document.scrollingElement.scrollWidth <= 390'),true);
+  await configure(2); await evaluate(`window.confirm=()=>true; window.bmRequest=async () => new Promise(resolve=>window.releaseBenchmark=resolve)`);
+  await click('#bmStartBtn'); await waitFor(`bmPhase==='running'`);
+  await click('#bmPauseBtn'); await evaluate(`releaseBenchmark({action:'fold',amount:0})`); await waitFor(`bmPhase==='paused'`);
+  assert.deepEqual(await evaluate('[bmRun.rotation,bmRun.actions.length]'),[0,0]);
+  await click('#bmFinishBtn'); await waitFor(`bmPhase==='finished'`);
+  assert.equal(await evaluate('bmRun.scores.every(s=>s.hands===0)'),true);
+  await evaluate(`window.bmRequest=async (config,obs) => config.model==='model-0' ? {action:'fold',amount:0} : {action:'raise',amount:3}`);
+  await click('#bmStartBtn'); await waitFor(`bmPhase==='finished' && bmRun.block===1`);
+  assert.deepEqual(await evaluate('bmRun.scores.map(s=>[s.hands,s.net])'),[[2,-1.5],[2,1.5]]);
+  assert.match(await evaluate('bmRows.rows[0].innerText'),/选手1/);
 });
 
 test('实战按同一副牌轮流发牌，保存的位置范围不影响底牌', options, async t => {

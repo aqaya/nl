@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { request } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
+import test from 'node:test';
+import { battleServer } from './battle-server.mjs';
+
+const html = await readFile(new URL('./poker-range-analyzer.html', import.meta.url), 'utf8');
+const transport = html.slice(html.indexOf('const LLM_EFFORT_SIMPLE'), html.indexOf('let llmRequestId'));
+const browser = (fetch, origin = 'http://127.0.0.1:8787', extras = {}) => runInNewContext(transport + '\n;({ bmModels, bmRequest })', {
+  fetch, location: new URL(origin), URL, TextDecoder, TextEncoder, AbortController, AbortSignal,
+  console: { log: assert.fail, warn: assert.fail, error: assert.fail }, ...extras,
+});
+const decision = { action: 'raise', amount: 3.5 };
+const observation = Object.freeze({ seat: 'btn', legalActions: ['raise', 'fold'] });
+const local = Object.freeze({ name: 'local', provider: 'openai', model: 'served-name', endpoint: 'http://127.0.0.1:5000/exact/path' });
+const json = value => new Response(JSON.stringify(value));
+const completion = text => json({ choices: [{ message: { content: text }, finish_reason: 'stop' }] });
+const plain = value => JSON.parse(JSON.stringify(value)); // compare across VM realms
+
+async function serve(t) {
+  const calls = [], logs = [];
+  const state = { sharing: true, slugs: ['arena', 'second', 'second'], text: JSON.stringify(decision), lists: 0 };
+  const client = {
+    getSession: async () => ({ status: 'connected', sharing: state.sharing }),
+    listModels: async ({ signal }) => { signal.throwIfAborted(); state.lists++; return state.slugs.map(slug => ({ slug, displayName: 'private' })); },
+    streamResponse: async opts => { calls.push(opts); return state.respond ? state.respond(opts) : { text: state.text }; },
+  };
+  const server = battleServer({ client, logger: record => logs.push(record), history: { close: async () => {} } });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const post = (route, data, headers = {}) => fetch(origin + '/api/benchmark/' + route, { method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(data) });
+  return { state, origin, calls, logs, post };
+}
+
+test('loopback catalog, per-request authorization and isolation from normal battle model, history and logs', async t => {
+  const { state, origin, post, calls, logs } = await serve(t);
+  const wires = [];
+  const b = browser((url, opts) => {
+    wires.push([url, JSON.parse(opts.body), opts.headers]);
+    return fetch(url, { ...opts, headers: { ...opts.headers, Origin: origin } });
+  }, origin);
+  assert.match(await (await fetch(origin)).text(), /battle-chatgpt-model" content="arena"/);
+  state.slugs = ['second', 'second', null, '<unsafe>'];
+  assert.deepEqual(plain(await b.bmModels()), ['second']);
+  const profile = Object.freeze({ provider: 'chatgpt', name: 'private', model: 'second', key: 'secret', endpoint: 'https://other.invalid' });
+  assert.deepEqual(plain(await b.bmRequest(profile, observation)), decision);
+  assert.deepEqual(wires.map(([url, payload]) => [url, payload]), [[origin + '/api/benchmark/models', {}],
+    [origin + '/api/benchmark/decision', { model: 'second', observation }]]);
+  assert.doesNotMatch(JSON.stringify(wires), /secret|private|other\.invalid/);
+  assert.equal(calls[0].model, 'second');
+  assert.deepEqual(calls[0].input, [{ role: 'user', content: JSON.stringify(observation) }]);
+  await browser((url, opts) => {
+    assert.equal(JSON.parse(opts.body).messages[0].content, calls[0].instructions);
+    return completion(JSON.stringify(decision));
+  }).bmRequest(local, observation);
+  state.slugs = [];
+  assert.equal((await post('decision', { model: 'second', observation })).status, 403);
+  state.sharing = false;
+  const lists = state.lists;
+  assert.equal((await post('models', {})).status, 403);
+  assert.equal((await post('decision', { model: 'second', observation })).status, 403);
+  assert.equal(state.lists, lists);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(logs, []);
+  await fetch(origin + '/api/battle', { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind: 'decision', prompt: 'ordinary' }) });
+  assert.equal(calls[1].model, 'arena');
+});
+
+test('reject nonlocal host, wrong origin/method, extra credentials, URLs or history fields before SDK lookup', async t => {
+  const { origin, post, state, calls } = await serve(t);
+  for (const route of ['models', 'decision']) {
+    assert.equal((await fetch(`${origin}/api/benchmark/${route}`)).status, 404);
+    const forged = request(`${origin}/api/benchmark/${route}`, { method: 'POST', headers: { Host: 'evil.invalid', Origin: 'http://evil.invalid', 'Content-Type': 'application/json' } });
+    forged.end('{}');
+    const [resp] = await once(forged, 'response');
+    assert.equal(resp.statusCode, 403); resp.resume();
+    assert.equal((await post(route, {}, { Origin: 'https://evil.invalid' })).status, 403);
+    assert.equal((await post(route, {}, { 'Content-Type': 'text/plain' })).status, 403);
+    assert.equal((await post(route + '?key=x', {})).status, 404);
+    assert.equal((await post(route, { key: 'x' })).status, 400);
+  }
+  for (const input of [null, [], { model: 'second' }, { model: 'second', observation: [] },
+    ...['endpoint', 'handId', 'instructions', 'key'].map(k => ({ model: 'second', observation, [k]: 'untrusted' }))]) {
+    assert.equal((await post('decision', input)).status, 400);
+  }
+  assert.equal((await post('decision', { model: 'second', observation: { value: 'x'.repeat(65536) } })).status, 413);
+  assert.equal(state.lists, 0);
+  assert.equal(calls.length, 0);
+});
+
+test('direct provider envelopes, defaults and credentials stay confined to the chosen full endpoint', async () => {
+  const results = [];
+  const b = browser((url, opts) => {
+    const payload = JSON.parse(opts.body);
+    assert.equal(opts.redirect, 'error'); assert.equal(opts.credentials, 'omit'); assert.equal(opts.referrerPolicy, 'no-referrer');
+    results.push({ url, headers: opts.headers, payload });
+    return payload.system ? json({ content: [{ type: 'thinking', thinking: 'ignore' }, { type: 'text', text: JSON.stringify(decision) }] })
+      : completion(JSON.stringify(decision));
+  });
+  const custom = 'https://custom.invalid/provider/full?api-version=1';
+  for (const profile of [local, { ...local, endpoint: custom, key: 'openai-key' },
+    { provider: 'bailian', endpoint: custom, key: 'bailian-key' }, { provider: 'minimax', key: 'minimax-key' }]) {
+    assert.deepEqual(plain(await b.bmRequest(Object.freeze(profile), observation)), decision);
+  }
+  assert.deepEqual(results.map(r => r.url), [local.endpoint, custom, custom, 'https://api.minimax.cn/anthropic/v1/messages']);
+  assert.deepEqual(results.map(r => [r.headers.Authorization, r.headers['x-api-key']]), [[undefined, undefined], ['Bearer openai-key', undefined],
+    [undefined, 'bailian-key'], [undefined, 'minimax-key']]);
+  for (const { payload } of results) {
+    assert.equal(payload.system || payload.messages[0].content, results[0].payload.messages[0].content);
+    assert.equal(payload.messages.at(-1).content, JSON.stringify(observation));
+    assert.doesNotMatch(JSON.stringify(payload), /-key/);
+  }
+  assert.equal(results[2].payload.thinking.type, 'enabled'); assert.equal(results[3].payload.thinking.type, 'adaptive');
+  for (const endpoint of ['http://127.0.0.1.invalid/x', 'http://192.168.1.1/x', '/relative', 'https://user@remote.invalid/x', 'ftp://localhost/a']) {
+    await assert.rejects(b.bmRequest({ ...local, endpoint }, observation));
+  }
+  await assert.rejects(browser(assert.fail, 'https://remote.invalid').bmModels(), /本机/);
+  assert.equal(results.length, 4);
+});
+
+test('malformed, oversized and unsuccessful responses are errors, not repairs or retries', async t => {
+  const { state, post } = await serve(t);
+  let requests = 0;
+  const b = browser(() => { requests++; return completion(state.text); });
+  const invalid = ['```json\n{}\n```', '[]', '{"action":"fold"}', '{"action":"fold","amount":"0"}',
+    '{"action":"raise","amount":-1}', '{"action":"call","amount":1e999}', '{"action":"all-in","amount":0}',
+    '{"action":"fold","amount":0,"private":"extra"}', ' '.repeat(5000) + JSON.stringify(decision)];
+  for (const text of invalid) {
+    state.text = text;
+    assert.equal((await post('decision', { model: 'arena', observation })).status, 502);
+    await assert.rejects(b.bmRequest(local, observation), /决策/);
+  }
+  assert.equal(requests, invalid.length);
+  await assert.rejects(browser(() => new Response('x'.repeat(300000))).bmRequest(local, observation), /过长/);
+  let failures = 0;
+  await assert.rejects(browser(() => { failures++; return new Response('private', { status: 429 }); }).bmRequest(local, observation),
+    err => /429/.test(err.message) && !err.message.includes('private'));
+  assert.equal(failures, 1);
+  state.respond = opts => { opts.onDelta('x'.repeat(4100)); return { text: JSON.stringify(decision) }; };
+  assert.equal((await post('decision', { model: 'arena', observation })).status, 502);
+});
+
+test('caller cancellation reaches SDK; browser timeout aborts an incomplete body', { timeout: 5000 }, async t => {
+  const { state, origin } = await serve(t);
+  const ctrl = new AbortController();
+  const started = Promise.withResolvers(), stopped = Promise.withResolvers();
+  state.respond = ({ signal }) => {
+    signal.addEventListener('abort', stopped.resolve, { once: true }); started.resolve();
+    return stopped.promise.then(() => { throw Error('private upstream'); });
+  };
+  const b = browser((url, opts) => fetch(url, { ...opts, headers: { ...opts.headers, Origin: origin } }), origin);
+  const pending = b.bmRequest({ provider: 'chatgpt', model: 'arena' }, observation, ctrl.signal);
+  await started.promise; ctrl.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  await stopped.promise;
+  await assert.rejects(browser(assert.fail).bmRequest(local, observation, ctrl.signal), { name: 'AbortError' });
+  const deadline = new AbortController();
+  const stalled = browser((url, { signal }) => new Response(new ReadableStream({ start(c) {
+    signal.addEventListener('abort', () => c.error(signal.reason), { once: true }); queueMicrotask(() => deadline.abort());
+  } })), origin, { AbortSignal: { any: signals => AbortSignal.any(signals), timeout: () => deadline.signal } });
+  await assert.rejects(stalled.bmRequest(local, observation), /超时/);
+});
