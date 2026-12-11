@@ -92,6 +92,19 @@ test('socket-only disposable MySQL: replay, retries, pagination, orphan cleanup 
     Object.assign(env, { BATTLE_MYSQL_USER: 'battle_test', BATTLE_MYSQL_PASSWORD: 'isolated-test-only' });
     store = createHistoryStore(env);
     const h = snapshot();
+    await t.test('顺序对战轮次：手牌、补码、结束分别归档，重复投递不重算，按最新序号查询', async () => {
+      const r = {roundId:randomUUID(),seq:0,at:h.startedAt,initial:100,hands:0,heroPos:null,stacks:Array(6).fill(100),added:Array(6).fill(0),event:{kind:'start'}};
+      const hand = {...r,seq:1,hands:1,heroPos:'bb',stacks:[99,101,100,100,100,100],event:{kind:'hand',handId:h.handId}};
+      const fund = {...hand,seq:2,stacks:[109,101,100,100,100,100],added:[10,0,0,0,0,0],event:{kind:'topup',player:0,amount:10}};
+      const finish = {...fund,seq:3,event:{kind:'finish'}};
+      for (const event of [r,hand,fund,finish,fund]) await store.saveRound(event);
+      assert.deepEqual(await store.listRounds(1),{rows:[finish],hasMore:false});
+      const [records] = await db.execute('SELECT detail FROM battle_arena_round_events WHERE round_id=? ORDER BY seq',[r.roundId]);
+      assert.deepEqual(records.map(row => row.detail),[r,hand,fund,finish]);
+      await assert.rejects(store.saveRound({...fund,event:{kind:'finish'}}),/Conflicting/);
+      await assert.rejects(store.saveRound({...fund,stacks:r.stacks}),/Invalid round/);
+      await assert.rejects(store.saveRound({...r,apiKey:'unexpected'}),/Invalid round/);
+    });
     const record = {runId:randomUUID(),kind:'start',seq:0,at:h.startedAt,detail:{count:1,players:
       ['MiniMax-M3','MiniMax-M4'].map(model => ({name:model,provider:'minimax',model}))}};
     record.detail.players[1].options = {max_tokens:131072,effort:'high'}; // Old and configured seat shapes can coexist.
@@ -102,6 +115,11 @@ test('socket-only disposable MySQL: replay, retries, pagination, orphan cleanup 
     assert.deepEqual(archived, [{kind:'start',seq:0,detail:record.detail}]);
     const detail = {block:1, rotation:1, board:[], actions:[{pos:'sb',street:'preflop',action:'fold',amount:0,requestedAmount:0,rationale:'牌力不足，弃牌。'}],
       seats:[{participant:0,pos:'sb',holeCards:['7s','2c'],contributed:0.5,net:-0.5},{participant:1,pos:'bb',holeCards:['Ah','Qh'],contributed:1,net:0.5}]};
+    detail.actions[0].decisionBy = {participant:0,name:'MiniMax-M3',provider:'minimax',model:'MiniMax-M3',request:1,retries:0};
+    for (const extra of [{participant:1},{key:'must not be archived'},{retries:4}]) {
+      const action = {...detail.actions[0],decisionBy:{...detail.actions[0].decisionBy,...extra}};
+      await assert.rejects(store.saveBenchmarkRecord({...record,kind:'hand',seq:1,detail:{...detail,actions:[action]}}),/Invalid benchmark record/);
+    }
     await store.saveBenchmarkRecord({...record,kind:'hand',seq:1,detail});
     const stopped = {status:'stopped',blocks:0,requests:1,current:null,scores:detail.seats.map(({participant,net}) =>
       ({participant,hands:0,net:0,bb100:0,profitable:0,positions:{},liveHands:1,liveNet:net}))};

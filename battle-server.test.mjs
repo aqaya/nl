@@ -91,6 +91,21 @@ test('随机实战只接受对手决策和玩家点评，不请求预设场景',
   assert.match(calls[0].instructions, /决策/);
 });
 
+test('对战模型和参数只作用于当次请求，拒绝越权选择和未知参数', async t => {
+  const calls = [];
+  const { send } = await start(t, {
+    getSession: async () => ({status:'connected',sharing:true}), listModels: async () => [{slug:'default'},{slug:'custom'}],
+    streamResponse: async opts => { calls.push(opts); return {text:'{"action":"check","comment":"可以"}'}; }
+  });
+  const post = (kind,settings) => send('/api/battle',{kind,prompt:'test',settings});
+  for (const kind of ['coach','decision']) assert.equal((await post(kind,{model:'custom',effort:'high',maxOutputTokens:1024})).status,200);
+  assert.equal((await post('decision')).status,200);
+  assert.deepEqual(calls.map(c => [c.model,c.effort,c.maxOutputTokens]),[['custom','high',1024],['custom','high',1024],['default',undefined,undefined]]);
+  assert.equal((await post('coach',{model:'unlisted'})).status,403);
+  for (const settings of [{effort:'invalid'},{maxOutputTokens:1},{extra:1},null]) assert.equal((await post('decision',settings)).status,400);
+  assert.equal(calls.length,3);
+});
+
 test('模型回复格式错误时不把原文或依据回传给牌桌', async t => {
   let text;
   const { post, logs } = await start(t, {

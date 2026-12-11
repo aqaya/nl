@@ -1,7 +1,11 @@
 import { app, safeStorage, shell } from 'electron';
 import { join } from 'node:path';
-import { createChatGPT } from './chatgpt-devkit/packages/local/dist/index.js';
+import { existsSync } from 'node:fs';
 import { battleServer } from './battle-server.mjs';
+
+const arenaRuntime = new URL('./chatgpt-devkit/packages/local/dist/arena-index.js', import.meta.url);
+const arenaGeneration = existsSync(arenaRuntime);
+const { createChatGPT } = await import(arenaGeneration ? arenaRuntime.href : './chatgpt-devkit/packages/local/dist/index.js');
 
 app.setName('Poker Trainer');
 app.setPath('userData', join(app.getPath('appData'), 'Poker Trainer'));
@@ -22,7 +26,7 @@ const client = createChatGPT({
     await shell.openExternal(url);
   },
 });
-const server = battleServer({ client });
+const server = battleServer({ client, arenaGeneration });
 server.on('error', err => { console.error('无法启动本机牌桌：', err.code); app.exit(1); });
 app.whenReady().then(() => {
   app.dock?.hide();

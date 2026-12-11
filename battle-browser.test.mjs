@@ -119,8 +119,10 @@ async function browser(t, url, mobile, orderedDeck = deck) {
 async function arena(t, mode, orderedDeck, mobile = mode === 'offline') {
   let sharing = mode === 'error';
   const decisions = [], coaches = [], queue = [], calls = [], gates = [];
-  const saves = [], feedback = [], historyRequests = [];
+  const saves = [], feedback = [], historyRequests = [], rounds = [], inference = [];
   const store = {
+    async saveRound(r) { rounds.push(r); },
+    async listRounds() { return {rows:rounds.slice(-1),hasMore:false}; },
     async saveHand(snapshot) { saves.push(snapshot); },
     async saveFeedback(row) { feedback.push(row); },
     async listHands(page) { return saves.slice((page - 1) * 20, page * 20).map(({ handId, startedAt, heroPos, net }) => ({ handId, startedAt, heroPos, net })); },
@@ -133,7 +135,8 @@ async function arena(t, mode, orderedDeck, mobile = mode === 'offline') {
   const server = battleServer({ history: store, minimaxApiKey: '', logger: r => { if (r.route === 'battle' && r.event === 'end') calls.push(r.kind); }, client: {
     getSession: async () => ({ status: sharing ? 'connected' : 'disconnected', sharing }),
     signIn: async () => { sharing = true; }, listModels: async () => [{ slug: 'test-model' }],
-    streamResponse: async ({ instructions, input }) => {
+    streamResponse: async ({ instructions, input, model, effort, maxOutputTokens }) => {
+      inference.push({model,effort,maxOutputTokens});
       const prompt = input.map(message => message.content).join('\n');
       if (instructions.includes('点评')) {
         const reply = Promise.withResolvers();
@@ -173,7 +176,7 @@ async function arena(t, mode, orderedDeck, mobile = mode === 'offline') {
   assert.equal(await app.evaluate(`document.querySelector('#abMode, #abPracticePanel') === null`), true);
   await app.hitPoint(app.tab('analysis'), false);
   await app.hitPoint(app.tab('arena'), false);
-  return { ...app, decisions, coaches, calls, plan, submit, saves, feedback, store, historyRequests };
+  return { ...app, decisions, coaches, calls, plan, submit, saves, feedback, store, rounds, inference, historyRequests };
 }
 
 const action = name => `#abActions [data-ab-action="${name}"]`;
@@ -228,6 +231,59 @@ test('顺序模式从随机位置开始，逐手轮过六席，切换模式后�
   await click('#abResignBtn'); assert.equal(await seat(), 'bb');
   await click('#abStopBtn'); await choose('sequential'); await click('#abStartBtn');
   assert.equal(await seat(), 'bb');
+});
+
+test('普通对战模型下拉和参数可选，已授权模型失败仍走原有回退', options, async t => {
+  const {evaluate,click,tab,start,waitFor,inference,reload} = await arena(t,'error');
+  await click(tab('arena')); await click('#abModelSettings summary');
+  await waitFor(`Array.from(abModelChoice.options).some(o=>o.value==='test-model')`);
+  await evaluate(`abModelChoice.value='test-model'; abEffort.value='high'; abMaxTokens.value='2048'; abMaxTokens.dispatchEvent(new Event('change'))`);
+  await start('bb'); await waitFor(`abEngine.textContent.includes('已回退')`);
+  assert.deepEqual(inference[0],{model:'test-model',effort:'high',maxOutputTokens:2048});
+  assert.equal(await evaluate('abModelChoice.disabled && abEffort.disabled'),true);
+  await click('#abStopBtn'); await reload(); assert.deepEqual(await evaluate('abSettings()'),{model:'test-model',effort:'high',maxOutputTokens:2048});
+});
+
+test('顺序轮次写入失败可跨刷新重试，不影响已结算余额', options, async t => {
+  const {evaluate,click,tab,waitFor,store,rounds,reload} = await arena(t,'offline');
+  const save = store.saveRound; store.saveRound = async () => {throw Error('test offline');};
+  await click(tab('arena')); await evaluate(`abUserPos.value='sequential'; abUserPos.dispatchEvent(new Event('change')); Math.random=()=>0`);
+  await click('#abStartBtn'); await click('#abResignBtn'); await waitFor(`!abRoundRetry.hidden`);
+  const sheet = await evaluate('abRound.stacks'); assert.equal(rounds.length,0); store.saveRound = save;
+  await reload(); await click(tab('arena')); await waitFor(`abRoundSync.textContent.includes('已同步')`);
+  assert.deepEqual(rounds.map(r=>r.event.kind),['start','hand']); assert.deepEqual(rounds[1].stacks,sheet);
+  assert.equal(await evaluate('abRound.hands'),1);
+});
+
+test('顺序账本：分池平局后按人带入、破产不发牌、短盲全下、手间补码、停止与刷新', options, async t => {
+  const {evaluate,click,waitFor,reload,tab,rounds} = await arena(t,'offline');
+  await click(tab('arena'));
+  await evaluate(`abUserPos.value='sequential'; abUserPos.dispatchEvent(new Event('change')); abGameType.value='6max-25bb'; Math.random=()=>0`);
+  await click('#abStartBtn');
+  assert.equal(await evaluate('abFund.disabled && autoBattle.userPos === "utg"'),true);
+  // Put an exact four-way all-in fixture into the live table, use real side-pot settlement.
+  const balances = await evaluate(`(() => {
+    const scores = new Map();
+    for (const s of autoBattle.seats) {
+      s.totalContrib=[24.7,25,25,25,0,0][s.player]; s.stack=abBB(25-s.totalContrib); s.folded=s.player>3;
+      scores.set(s.pos,[1,2,3,3,0,0][s.player]);
+    }
+    autoBattle.pot=99.7; abEndHand('showdown',scores); return abRound.stacks;
+  })()`);
+  assert.deepEqual(balances.slice(0,2),[0.3,0]); assert.equal(Math.round(10*(balances[2]+balances[3])),997);
+  await click('#abAgainBtn'); assert.match(await evaluate('abStatus.textContent'),/AI 1 已无筹码/);
+  await evaluate(`abFundAmount.value='7.2'`); await click('#abFund');
+  assert.equal(await evaluate('abRound.stacks[1]-abRound.added[1]-abRound.initial'),-25);
+  await click('#abAgainBtn');
+  assert.deepEqual(await evaluate(`(() => { const s=autoBattle.seats.find(s=>s.isUser); return [s.pos,s.startStack,s.stack,s.allIn,autoBattle.capture.initial.pot,autoBattle.capture.blinds.bb,autoBattle.seats.find(s=>s.player===1).startStack]; })()`),['bb',0.3,0,true,0.8,0.3,7.2]);
+  await click('#abStopBtn'); await reload(); await click(tab('arena'));
+  assert.deepEqual(await evaluate('[abUserPos.value,abRound.hands,abRound.stacks[0],abRound.stacks[1],autoBattle.nextSequentialPos]'),['sequential',1,0.3,7.2,'sb']);
+  await evaluate('window.confirm=()=>true'); await click('#abRoundEnd');
+  await waitFor(`abRoundSync.textContent.includes('已同步')`);
+  assert.deepEqual(rounds.map(r=>r.event.kind),['start','hand','topup','finish']);
+  await click('#abRoundsHistory summary'); await click('#abRoundsRefresh'); await waitFor(`abRoundsList.textContent.includes('已结束')`);
+  assert.match(await evaluate('abRoundsList.textContent'),/你的净盈亏 -24.7 BB/);
+  await click('#abStartBtn'); assert.equal(await evaluate('abRound.hands===0 && abRound.stacks.every(n=>n===25)'),true);
 });
 
 test('模型评测：选择 MiniMax M3/M4 和 GPT-6.2 Sol/Terra 并完成四席轮换', options, async t => {
@@ -341,6 +397,7 @@ test('评测：MiniMax 格式 502 只重试当前行动，其他轮换继续，�
   assert.equal(await evaluate('bmFailureDialog.open'),false);
   await waitFor(`bmPhase==='finished'`);
   assert.deepEqual(await evaluate('[bmRun.requests,bmRun.scores.map(s=>s.hands),payloads[0]===payloads[2]]'),[3,[2,2],true]);
+  assert.deepEqual(await evaluate('bmRun.recent.map(a=>[a.decisionBy.request,a.decisionBy.retries])'),[[3,1],[2,0]]);
   await evaluate(`failNext=true;void bmStart(seatsForRetry,1,1);`);
   await waitFor(`bmProgress.textContent.includes('秒后自动重试')`);
   await click('#bmPauseBtn'); await waitFor(`bmPhase==='paused' && !bmController`);
@@ -360,6 +417,7 @@ test('数据库复盘：按街揭示公共牌，查看未结算快照不会触�
   await click('#bmHistoryRuns li button'); await waitFor('bmHistoryHands.querySelector("li button")');
   await click('#bmHistoryHands li button'); await waitFor('!bmHistoryDetail.hidden');
   const boardSize = () => evaluate('bmHistoryDetail.querySelectorAll(".ab-replay-center .ab-replay-card").length');
+  assert.match(await evaluate('bmHistoryDetail.querySelector(".bm-review-note").innerText'),/请求模型：openai \/ test（按本手座位配置）/);
   assert.equal(await boardSize(),0);
   await click('#bmHistoryDetail .bm-street-list li:nth-child(2) button');
   assert.equal(await boardSize(),3); assert.match(await evaluate('bmHistoryDetail.querySelector(".bm-review-note").innerText'),/观察对手行动/);
@@ -393,7 +451,7 @@ test('并发评测：乱序归档、暂停恢复、按请求定位失败并从�
   await waitFor('calls.length===2');
   await evaluate(`calls[1].resolve(fold)`); await waitFor('calls.length===3');
   assert.equal(await evaluate('calls[2].obs.history.length'),1);
-  assert.doesNotMatch(await evaluate('JSON.stringify(calls[2].obs)'),/rationale|弃牌/);
+  assert.doesNotMatch(await evaluate('JSON.stringify(calls[2].obs)'),/rationale|弃牌|decisionBy|model-|参赛/);
   await evaluate(`calls[2].resolve(fold)`); await waitFor('calls.length===4');
   assert.deepEqual(await evaluate('[bmRun.partial[1].length,bmLiveScores(bmRun)[0].hands,bmRun.scores[0].hands]'),[3,1,0]);
   await evaluate(`calls[0].resolve(fold)`); await waitFor('calls.length===5');
@@ -414,9 +472,23 @@ test('并发评测：乱序归档、暂停恢复、按请求定位失败并从�
   assert.deepEqual(await evaluate('depths'),[1,0,1]);
   assert.deepEqual(await evaluate('bmRun.scores.map(s=>s.hands)'),[3,3,3]);
   assert.deepEqual(records.filter(r=>r.kind==='hand').map(r=>r.seq),[2,1,3]);
+  const first = records.find(r=>r.kind==='hand' && r.seq===1).detail.actions[0];
+  for (const h of records.filter(r=>r.kind==='hand').map(r=>r.detail).concat(records.find(r=>r.kind==='pause').detail.current)) {
+    for (const a of h.actions) {
+      const i = h.seats.find(s=>s.pos===a.pos).participant;
+      assert.deepEqual([a.decisionBy.participant,a.decisionBy.name,a.decisionBy.provider,a.decisionBy.model],[i,'参赛'+i,'openai','model-'+i]);
+    }
+  }
+  assert.deepEqual(first,records.find(r=>r.kind==='pause').detail.current[0].actions[0]);
+  assert.equal(first.decisionBy.request,1);
+  await click('#bmRecent summary');
+  assert.match(await evaluate('bmRecentRows.innerText'), /openai \/ model-\d/);
+  assert.match(await evaluate('bmRecentRows.innerText'), /价格不合适 <b>弃牌<\/b>/);
   await click('#bmHistoryLoad'); await waitFor(`bmHistoryRuns.querySelector('button')`);
   await click('#bmHistoryRuns button'); await waitFor(`bmHistoryHands.querySelector('li button')`);
   await click('#bmHistoryHands li button'); await waitFor(`bmHistoryDetail.querySelector('ol')`);
+  assert.ok((await evaluate('bmHistoryDetail.querySelector(".bm-review-note").innerText')).includes('请求模型：openai / '+first.decisionBy.model));
+  assert.ok((await evaluate('bmHistoryDetail.querySelector(".bm-street-list button").innerText')).includes(first.decisionBy.model));
   assert.match(await evaluate('bmHistoryDetail.innerText'),/价格不合适 <b>弃牌<\/b>/);
   await click('#bmHistoryDetail .bm-street-list button:nth-of-type(2)');
   assert.equal(await evaluate('bmHistoryDetail.querySelector(".bm-review-note p").textContent'),'未记录');

@@ -1,5 +1,7 @@
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
+import { roundDDL, validRoundRecord } from './battle-arena-round.mjs';
+import { isDeepStrictEqual } from 'node:util';
 import { benchmarkDDL, validBenchmarkRecord } from './battle-benchmark-archive.mjs';
 import { isIP } from 'node:net';
 import { createStatsAccumulator, handOpportunities, handScenarios, handStats, metrics, packStats, periodKey, unpackStats } from './battle-stats.mjs';
@@ -183,6 +185,7 @@ export function createHistoryStore(env = process.env) {
       await conn.execute(feedbackDDL);
       await conn.execute(notebookDDL);
       await conn.execute(benchmarkDDL);
+      await conn.execute(roundDDL);
     }).catch(err => { setup = undefined; throw err; });
     await setup;
     // Opportunistic and bounded: no background timer keeps the app or pool alive.
@@ -265,6 +268,29 @@ export function createHistoryStore(env = process.env) {
           }
         }
         return { scenarios };
+      });
+    },
+    async saveRound(record) {
+      if (!validRoundRecord(record)) throw TypeError('Invalid round event');
+      await ready();
+      return run(async conn => {
+        try { await conn.execute('INSERT INTO battle_arena_round_events(round_id,seq,recorded_at,detail) VALUES(?,?,?,?)',
+          [record.roundId,record.seq,record.at,JSON.stringify(record)]); }
+        catch (err) {
+          if (err.code !== 'ER_DUP_ENTRY') throw err;
+          const [[row]] = await conn.execute('SELECT detail FROM battle_arena_round_events WHERE round_id=? AND seq=?',[record.roundId,record.seq]);
+          if (!isDeepStrictEqual(row.detail,record)) throw Error('Conflicting round event');
+        }
+      });
+    },
+    async listRounds(page) {
+      if (!isHistoryPage(page)) throw TypeError('Invalid round page');
+      await ready();
+      return run(async conn => {
+        const [rows] = await conn.execute(`SELECT e.detail FROM battle_arena_round_events e JOIN
+          (SELECT round_id,MAX(seq) AS seq FROM battle_arena_round_events GROUP BY round_id) latest USING(round_id,seq)
+          ORDER BY recorded_at DESC,round_id LIMIT ${pageSize+1} OFFSET ${(page-1)*pageSize}`);
+        return { rows: rows.slice(0,pageSize).map(row => row.detail), hasMore: rows.length > pageSize };
       });
     },
     async saveBenchmarkRecord(record) {

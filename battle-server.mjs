@@ -251,7 +251,7 @@ function observe(res, route, logger) {
   };
 }
 
-export function battleServer({ client, logger = stdoutLogger, history = createHistoryStore(), minimaxFetch = fetch, minimaxApiKey = process.env.MINIMAX_API_KEY } = {}) {
+export function battleServer({ client, arenaGeneration = true, logger = stdoutLogger, history = createHistoryStore(), minimaxFetch = fetch, minimaxApiKey = process.env.MINIMAX_API_KEY } = {}) {
   let model = '';
   async function connection() {
     model = '';
@@ -267,7 +267,7 @@ export function battleServer({ client, logger = stdoutLogger, history = createHi
     // Recognize rejected query-bearing requests without ever logging their URL.
     const path = req.url.split('?', 1)[0];
     const route = path === '/api/battle' ? 'battle' : path === '/api/battle/login' ? 'login' : null;
-    const historyRoute = /^\/api\/history\/(save|list|get|stats|opportunities|notebook-(?:add|remove|list|prompt|reveal)|drill-(?:list|prompt|reveal))$/.exec(path)?.[1];
+    const historyRoute = /^\/api\/history\/(round-save|round-list|save|list|get|stats|opportunities|notebook-(?:add|remove|list|prompt|reveal)|drill-(?:list|prompt|reveal))$/.exec(path)?.[1];
     const benchmarkRoute = /^\/api\/benchmark\/(models|decision|minimax|archive|runs|hands|hand)$/.exec(path)?.[1];
     const trace = route && observe(res, route, logger);
     let feedbackRef;
@@ -289,7 +289,7 @@ export function battleServer({ client, logger = stdoutLogger, history = createHi
         const html = await readFile(page, 'utf8');
         const state = await connection().catch(err => problem(err)[1]);
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' });
-        return res.end(html.replace('<head>', `<head><meta name="battle-chatgpt-model" content="${model}"><meta name="battle-chatgpt-status" content="${state}"><meta name="benchmark-archive" content="${Boolean(history?.saveBenchmarkRecord)}"><meta name="benchmark-minimax-key-configured" content="${Boolean(minimaxApiKey?.trim())}">`));
+        return res.end(html.replace('<head>', `<head><meta name="battle-chatgpt-model" content="${model}"><meta name="battle-chatgpt-status" content="${state}"><meta name="arena-round-archive" content="${Boolean(history?.saveRound)}"><meta name="benchmark-archive" content="${Boolean(history?.saveBenchmarkRecord)}"><meta name="benchmark-minimax-key-configured" content="${Boolean(minimaxApiKey?.trim())}">`));
       }
       if (benchmarkRoute && !/^(?:127\.|::ffff:127\.|::1$)/.test(req.socket.remoteAddress)) return json(403, { error: '仅允许本机访问' });
       if ((!route && !historyRoute && !benchmarkRoute) || req.url !== path || req.method !== 'POST') return json(404, { error: '未找到接口' }, 'invalid_route_or_method');
@@ -343,8 +343,23 @@ export function battleServer({ client, logger = stdoutLogger, history = createHi
           return json(403, { error: status }, 'connection_unavailable');
         }
       }
+      const settings = input.settings;
+      if (settings !== undefined && (!jsonObject(settings) || Object.keys(settings).some(k => !['model','effort','maxOutputTokens'].includes(k)) ||
+        ('model' in settings && !benchmarkSlug(settings.model)) || ('effort' in settings && !['low','medium','high','xhigh'].includes(settings.effort)) ||
+        ('maxOutputTokens' in settings && !(Number.isInteger(settings.maxOutputTokens) && settings.maxOutputTokens >= 16 && settings.maxOutputTokens <= 131072)))) {
+        return json(400, {error:'模型参数无效'}, 'invalid_settings');
+      }
+      if (!arenaGeneration && (settings?.effort || settings?.maxOutputTokens)) return json(503, {error:'请运行 node setup-arena-parameters.mjs 并重启牌桌，以启用模型参数'}, 'runtime_outdated');
+      let selected = model;
+      if (settings?.model) {
+        const session = await client.getSession();
+        if (!session.sharing || session.status !== 'connected' || !(await client.listModels({signal:AbortSignal.timeout(15000)})).some(m => m.slug === settings.model)) {
+          return json(403, {error:'套餐未授权所选模型'}, 'connection_unavailable');
+        }
+        selected = settings.model;
+      }
       if (res.destroyed) return;
-      const options = { model, input: [{ role: 'user', content: input.prompt }], instructions: instructions[input.kind], signal: AbortSignal.timeout(60000) };
+      const options = { ...settings, model: selected, input: [{ role: 'user', content: input.prompt }], instructions: instructions[input.kind], signal: AbortSignal.timeout(60000) };
       trace.modelCall(options);
       const { text } = await client.streamResponse(options);
       if (typeof text === 'string') trace.modelOutput(text);

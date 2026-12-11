@@ -1,3 +1,4 @@
+import { validRoundRecord } from './battle-arena-round.mjs';
 import { isHistoryId, isHistoryPage, isNotebookRef, isOpportunityQuery, isSequence, validActionCount } from './battle-history.mjs';
 export { isHistoryId, isSequence };
 
@@ -31,7 +32,8 @@ function validStats(input) {
 }
 
 export async function handleHistory(route, input, store, json) {
-  if (route === 'opportunities' && !isOpportunityQuery(input) ||
+  if (route === 'round-save' && !validRoundRecord(input) || route === 'round-list' && !isHistoryPage(input?.page) ||
+      route === 'opportunities' && !isOpportunityQuery(input) ||
       route === 'stats' && !validStats(input) || route === 'save' && !validHand(input) || route === 'get' && !isHistoryId(input?.handId) ||
       route === 'list' && !isHistoryPage(input?.page) ||
       route === 'notebook-list' && !(isHistoryPage(input?.page) && Object.keys(input).length === 1) ||
@@ -41,6 +43,8 @@ export async function handleHistory(route, input, store, json) {
   }
   if (!store) return json(503, { error: '未配置本地 MySQL' });
   try {
+    if (route === 'round-save') { await store.saveRound(input); return json(200, {saved:true}); }
+    if (route === 'round-list') return json(200, await store.listRounds(input.page));
     if (route === 'notebook-list') return json(200, await store.notebookList(input.page));
     if (route === 'drill-list') return json(200, await store.drillList());
     if (Object.hasOwn(decisionRoutes, route)) {
