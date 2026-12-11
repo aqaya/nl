@@ -3086,7 +3086,7 @@
         </div>
         <div class="arena-field">
           <label for="abUserPos">你的位置</label>
-          <select id="abUserPos"><option value="random" selected>随机</option></select>
+          <select id="abUserPos"><option value="random" selected>随机</option><option value="sequential" title="首手随机，之后按真实牌桌逐手轮位：BB → SB → BTN → CO → HJ → UTG → BB">顺序</option></select>
         </div>
         <div class="arena-hand-controls">
           <button id="abStartBtn" class="battle-btn">开始</button>
@@ -7935,6 +7935,7 @@ function abStackBBFor(gameType) {
 const autoBattle = {
   gameType: '6max-100bb',
   userPos: null,
+  nextSequentialPos: null,
   // seats: [{pos, isUser, stack, holeCards, folded, contributed, totalContrib, hasActed, lastAction, allIn}]
   //   contributed  = 本街已投入的筹码（每街归零，用于跟注/收口判断）
   //   totalContrib = 本手牌累计投入的筹码（跨街累加，用于边池分配和盈亏结算）
@@ -8008,17 +8009,16 @@ function abReset() {
   autoBattle.settled = false;
 }
 
-/**
- * 从面板读取用户位置：'random' 时随机抽一个，否则用面板值
- * @returns {string} 位置 key
- */
 function abPickUserPos() {
-  const sel = document.getElementById('abUserPos').value;
-  if (sel === 'random') {
-    const positions = AB_POSITIONS_6MAX;
-    return positions[Math.floor(Math.random() * positions.length)];
+  const mode = document.getElementById('abUserPos').value;
+  if (mode !== 'random' && mode !== 'sequential') return mode;
+  const seats = AB_POSITIONS_6MAX;
+  const position = (mode === 'sequential' && autoBattle.nextSequentialPos) || seats[Math.floor(Math.random() * seats.length)];
+  if (mode === 'sequential') {
+    // 按钮前移一席，同一玩家的位置就沿翻前行动顺序后退一席。
+    autoBattle.nextSequentialPos = seats[(seats.indexOf(position) + seats.length - 1) % seats.length];
   }
-  return sel;
+  return position;
 }
 
 function abCaptureId() {
@@ -9487,7 +9487,9 @@ function escapeHtml(s) {
   }[c]));
 }
 
-document.getElementById('abUserPos').append(...AB_POSITIONS_6MAX.map(pos => new Option(pos.toUpperCase(), pos)));
+const abPositionSelect = document.getElementById('abUserPos');
+abPositionSelect.append(...AB_POSITIONS_6MAX.map(pos => new Option(pos.toUpperCase(), pos)));
+abPositionSelect.addEventListener('change', () => { autoBattle.nextSequentialPos = null; });
 document.getElementById('abStartBtn').addEventListener('click', abStartAutoBattle);
 document.getElementById('abAgainBtn').addEventListener('click', abStartAutoBattle);
 document.getElementById('abResignBtn').addEventListener('click', abResignHand);

@@ -204,6 +204,32 @@ test('浏览器模型日志与每次实际请求及完整回复一致，不含�
   assert.doesNotMatch(JSON.stringify(logs), /private-test-key|x-api-key/);
 });
 
+test('顺序模式从随机位置开始，逐手轮过六席，切换模式后重新随机起步', options, async t => {
+  const { evaluate, click, tab } = await arena(t, 'offline');
+  await click(tab('arena'));
+  const choose = mode => evaluate(`abUserPos.value = ${JSON.stringify(mode)}; abUserPos.dispatchEvent(new Event('change'))`);
+  const seat = () => evaluate('autoBattle.seats.find(s => s.isUser).pos');
+  assert.equal(await evaluate('abUserPos.value'), 'random');
+  await choose('sequential');
+  await evaluate('Math.random = () => 0.4');
+  await click('#abStartBtn');
+  assert.equal(await seat(), 'co');
+  for (const pos of ['hj', 'utg', 'bb', 'sb', 'btn', 'co']) {
+    await click('#abResignBtn');
+    assert.equal(await seat(), pos);
+  }
+  await click('#abStopBtn'); await click('#abAgainBtn');
+  assert.equal(await seat(), 'hj');
+  await click('#abStopBtn'); await choose('btn'); await click('#abStartBtn');
+  assert.equal(await seat(), 'btn');
+  await click('#abStopBtn'); await choose('random'); await click('#abStartBtn');
+  assert.equal(await seat(), 'co');
+  await evaluate('Math.random = () => 0.95');
+  await click('#abResignBtn'); assert.equal(await seat(), 'bb');
+  await click('#abStopBtn'); await choose('sequential'); await click('#abStartBtn');
+  assert.equal(await seat(), 'bb');
+});
+
 test('实战按同一副牌轮流发牌，保存的位置范围不影响底牌', options, async t => {
   const { evaluate, click, tab, start, hero } = await arena(t, 'offline');
   await click(tab('arena'));
