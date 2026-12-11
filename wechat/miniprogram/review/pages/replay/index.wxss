@@ -1,0 +1,2 @@
+@import "../../review.wxss";
+.board{background:#14513f;color:white;border-radius:12rpx;padding:18rpx;font-size:32rpx}.seats{display:flex;flex-wrap:wrap;gap:8rpx;margin:14rpx 0}.seat{width:32%;box-sizing:border-box;border:1px solid #d3dfd9;border-radius:8rpx;padding:10rpx;font-size:24rpx}.acting{border:2px solid #187753}.folded{background:#eff1ef;color:#63756d}

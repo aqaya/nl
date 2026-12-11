@@ -1,0 +1,11 @@
+<view class="page">
+  <view class="card links"><navigator url="/review/pages/replay/index">历史牌局回放 ›</navigator><navigator url="/review/pages/training/index?mode=notebook">错题本 ›</navigator><navigator url="/review/pages/training/index?mode=drill">专项训练 ›</navigator><navigator url="/pages/settings/index">模型设置 ›</navigator></view>
+  <view class="card"><view class="section-title">我的数据</view><view class="muted">统计时区：{{timeZone}}</view>
+    <picker range="{{periods}}" value="{{periodIndex}}" bindchange="changePeriod">统计周期：{{periods[periodIndex]}} ▾</picker>
+    <picker wx:if="{{rows.length}}" range="{{windows}}" value="{{windowIndex}}" bindchange="changeWindow">指标范围：{{windows[windowIndex]}} ▾</picker>
+    <button size="mini" bindtap="load" loading="{{loading}}">刷新统计</button><view class="muted">{{status}}</view><view>{{coverage}}</view>
+  </view>
+  <view wx:if="{{trend}}" class="card"><view class="section-title">累计盈亏</view><canvas id="trend" canvas-id="trend"/><view>{{trend}}</view></view>
+  <view wx:if="{{metrics.length}}" class="card"><view class="section-title">指标 · 命中 / 机会</view><view class="metrics"><button wx:for="{{metrics}}" wx:key="key" data-index="{{index}}" disabled="{{!item.known}}" bindtap="opportunity">{{item.label}}<view>{{item.value}} ›</view><view wx:if="{{item.bar}}" class="track"><view style="width:{{item.width}}"></view></view></button></view></view>
+  <view wx:if="{{rows.length}}" class="card"><view class="section-title">各周期战绩</view><view wx:for="{{rows}}" wx:key="period" class="bucket"><view>{{item.period}} · {{item.hands}} 手 · 盈亏 {{item.net}} BB</view><view>BB/100 {{item.bb100}} · 盈利率 {{item.profit}}</view><view class="muted">VPIP {{item.vpip}} · PFR {{item.pfr}} · 3-Bet {{item.threeBet}}</view></view></view>
+</view>

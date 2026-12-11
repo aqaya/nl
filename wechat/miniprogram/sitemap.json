@@ -1,0 +1,1 @@
+{"desc":"训练数据不参与搜索索引","rules":[{"action":"disallow","page":"*"}]}

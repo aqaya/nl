@@ -1,0 +1,110 @@
+const { api } = require('../../../lib/service');
+const { positions, streets, boardSize, bb, cards, pos, date, actionText } = require('../../format');
+const { abRiverCallSpot, abRiverCallEquity, randomRange } = require('../../river');
+const pct = n=>`${Number((100*n).toFixed(2))}%`;
+function noteFor(hand, feedback, action) {
+  if (!action?.requestId) return '';
+  const coach=action.pos===hand.heroPos;
+  return feedback.filter(f=>f.handId===hand.handId && f.seq===action.seq && f.requestId===action.requestId && f.kind===(coach?'coach':'decision'))
+    .map(f=>[coach && f.comment && `教练点评：${f.comment}`,f.rationale && `${coach?'点评依据':'模型决策依据'}：${f.rationale}`].filter(Boolean).join('\n')).filter(Boolean).join('\n');
+}
+// Only this projection crosses into the view. All future actions, opponent cards and unopened notes stay in JS.
+function frame(hand, step) {
+  const end=hand.actions.length+1, final=step===end, played=hand.actions.slice(0,step);
+  const a=step && !final ? hand.actions[step-1] : null, snap=played[played.length-1] || hand.initial;
+  const folded=new Set(played.filter(a=>a.action==='fold').map(a=>a.pos));
+  if (final && hand.reason==='提前弃牌，按当前牌力结算') folded.add(hand.heroPos);
+  const heroIndex=positions.indexOf(hand.heroPos);
+  const seats=positions.map((_,i)=>hand.seats.find(s=>s.pos===positions[(heroIndex+i+2)%6])).filter(Boolean).map(s=>{
+    const hero=s.pos===hand.heroPos, winner=final && hand.winners.includes(s.pos);
+    const stack=snap.stacks[s.pos]+(final ? hand.payouts[s.pos] || 0 : 0);
+    return {pos:pos(s.pos),hero,acting:a?.pos===s.pos,folded:folded.has(s.pos),winner,
+      cards:hero || final ? cards(s.holeCards) : '未公开',stack:bb(Math.round(stack*10)/10)};
+  });
+  const timeline=Object.keys(boardSize).map(street=>{
+    const actions=played.filter(a=>a.street===street);
+    return {street:streets[street],pot:bb(actions.length ? actions[actions.length-1].pot : street==='preflop' ? hand.initial.pot : null),
+      actions:actions.map(a=>({seq:a.seq,text:`${pos(a.pos)} · ${actionText(a)}`}))};
+  });
+  let summary='';
+  if (final) {
+    const payouts=Object.entries(hand.payouts).map(([p,n])=>`${pos(p)} ${bb(n)}`).join('、');
+    const refunds=(hand.pots || []).filter(p=>p.refund).map(p=>`${pos(p.refund)} ${bb(p.amount)}`).join('、');
+    summary=`结算原因：${hand.reason || '—'} · 获胜位置：${hand.winners.map(pos).join('、')} · 到账（含退回）：${payouts}${refunds?' · 未跟注退回：'+refunds:''} · 你的盈亏：${bb(hand.net)}`;
+  }
+  return {step,end,final,stage:final ? '最终结算' : a ? `行动 ${a.seq} · ${streets[a.street]}` : '开局（已下盲注）', seats,timeline,summary,
+    board:cards(final ? hand.board : snap.board.slice(0,boardSize[a?.street] || 0)),pot:bb(final ? hand.pot : snap.pot),
+    action:a ? `${pos(a.pos)} · ${actionText(a)} · 来源：${a.source || '—'}` : final ? '' : `盲注：SB ${bb(hand.blinds.sb)} / BB ${bb(hand.blinds.bb)}`,
+    canSave:!!a && a.pos===hand.heroPos};
+}
+Page({
+  data:{detail:false,page:1,hands:[],nextPage:false,busy:false,view:null,playing:false,maxSeen:0,notice:''},
+  onLoad(options={}) {
+    this.version=this.saveVersion=0; this.timer=null;
+    if (!options.handId) return this.list(1);
+    this.handId=options.handId; this.startStep=Number(options.step || 0);
+    this.setData({detail:true,handId:this.handId}); return this.readHand();
+  },
+  onHide() { this.pause(); },
+  onUnload() { this.pause(); ++this.version; ++this.saveVersion; this.hand=null; this.feedback=[]; },
+  async list(page) {
+    if (!Number.isInteger(page) || page<1 || page>100000) return;
+    const version=++this.version;
+    this.setData({page,busy:true,hands:[],nextPage:false,status:'正在读取历史牌局…'});
+    try {
+      const {hands}=await api('list',{page}); if (version!==this.version) return;
+      this.setData({busy:false,nextPage:hands.length>=20,hands:hands.slice(0,20).map(h=>({handId:h.handId,date:date(h.startedAt),hero:`${pos(h.heroPos)} · ${cards(h.heroCards)}`, net:bb(h.net),pot:bb(h.pot),winners:h.winners.map(pos).join('、')})),status:hands.length?'选择一手牌查看回放。':'本页暂无已保存牌局。'});
+    } catch (e) { if (version===this.version) this.setData({busy:false,status:`牌局列表读取失败，请刷新。${e.message || ''}`}); }
+  },
+  refreshList() { return this.list(this.data.page); }, prevPage() { return this.list(this.data.page-1); }, nextPage() { if (this.data.nextPage) return this.list(this.data.page+1); },
+  openHand(e) { wx.navigateTo({url:'/review/pages/replay/index?handId='+encodeURIComponent(e.currentTarget.dataset.id)}); },
+  async readHand() {
+    this.pause(); const version=++this.version; ++this.saveVersion;
+    this.setData({busy:true,status:'正在读取牌局与点评…',saving:false,notice:''});
+    try {
+      const {hand,feedback}=await api('get',{handId:this.handId}); if (version!==this.version) return;
+      const step=this.data.view ? this.data.view.step : this.startStep;
+      if (hand.handId!==this.handId || !Array.isArray(hand.actions) || !Array.isArray(hand.seats) || !Number.isInteger(step) || step<0 || step>hand.actions.length+1) throw Error('无效的回放步骤');
+      this.hand=hand; this.feedback=Array.isArray(feedback)?feedback:[]; this.render(step);
+      this.setData({busy:false,status:`${date(hand.startedAt)} · ${pos(hand.heroPos)} · 只读复盘`});
+    } catch (e) { if (version===this.version) this.setData({busy:false,status:`该手牌局暂不可用，可刷新重试。${e.message || ''}`}); }
+  },
+  render(step) {
+    ++this.saveVersion;
+    const view=frame(this.hand,step), action=this.hand.actions[step-1];
+    if (view.final) this.pause();
+    const spot=abRiverCallSpot(this.hand,step); this.spot=spot;
+    const excess=spot && Number((spot.pot+spot.cost-spot.finalPot).toFixed(3));
+    const price=spot ? `行动前底池 ${bb(spot.pot)} · 需跟注 ${bb(spot.cost)} · 可争夺底池 ${bb(spot.finalPot)} · 盈亏平衡 ${pct(spot.threshold)}${excess>0?` · 已扣除无人跟注的 ${bb(excess)}`:''}` : '';
+    this.hiddenNote=view.final ? this.hand.actions.map(a=>{const n=noteFor(this.hand,this.feedback,a);return n && `#${a.seq} · ${streets[a.street]} · ${pos(a.pos)}\n${n}`;}).filter(Boolean).join('\n\n') : noteFor(this.hand,this.feedback,action);
+    const gated=!!this.hiddenNote && !view.canSave;
+    this.setData({view,maxSeen:Math.max(step,this.data.maxSeen),gated,note:gated?'':this.hiddenNote,price,analysis:false,range:'',result:'',saving:false,notice:''});
+  },
+  pause() { if (this.timer!=null) clearInterval(this.timer); this.timer=null; if (this.data.playing) this.setData({playing:false}); },
+  seek(step) { if (this.data.busy || !this.hand || !Number.isInteger(step) || step<0 || step>this.hand.actions.length+1) return; this.pause(); this.render(step); },
+  slider(e) { const n=Number(e.detail.value); if (n<=this.data.maxSeen) this.seek(n); },
+  jump(e) { const n=Number(e.currentTarget.dataset.step); if (n<=this.data.maxSeen) this.seek(n); },
+  previous() { this.seek(this.data.view.step-1); }, next() { this.seek(this.data.view.step+1); },
+  play() {
+    if (this.timer!=null) return this.pause(); if (!this.hand || this.data.busy || this.data.view.final) return;
+    this.setData({playing:true}); this.timer=setInterval(()=>this.render(this.data.view.step+1),1400);
+  },
+  toggleNote() { this.pause(); this.setData({note:this.data.note?'':this.hiddenNote}); },
+  async save() {
+    if (!this.data.view?.canSave || this.data.saving || this.data.busy) return;
+    this.pause(); const version=++this.saveVersion;
+    this.setData({saving:true,notice:'正在收藏…'});
+    try {
+      const r=await api('notebook-add',{handId:this.handId,seq:this.data.view.step}); if (!r.ok) throw Error('未能保存');
+      if (version===this.saveVersion) this.setData({saving:false,notice:'已收藏，同一决策不会重复添加。'});
+    } catch (e) { if (version===this.saveVersion) this.setData({saving:false,notice:`收藏失败，可重试。${e.message || ''}`}); }
+  },
+  toggleAnalysis() { if (this.spot) { this.pause(); this.setData({analysis:!this.data.analysis}); } },
+  editRange(e) { this.setData({range:e.detail.value,result:''}); },
+  random() { if (this.spot) this.setData({range:randomRange(this.spot),result:''}); },
+  calculate() {
+    if (!this.spot || !this.data.analysis) return;
+    const r=abRiverCallEquity(this.spot,this.data.range);
+    this.setData({result:r ? `可用组合 ${r.combos} · 权益 ${pct(r.equity)} · 跟注 EV ${r.ev>0?'+':''}${bb(Number(r.ev.toFixed(3)))}` : '没有可计算的组合，请检查范围格式、权重或已知牌冲突。'});
+  }
+});

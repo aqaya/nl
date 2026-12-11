@@ -1,0 +1,46 @@
+<view class="page toolbox">
+  <view class="card mast">
+    <view class="kicker">扑克工具箱 · {{toolIndex+1}} / {{tools.length}}</view>
+    <picker range="{{tools}}" range-key="title" value="{{toolIndex}}" bindchange="changeTool"><view class="nav"><text>{{title}}</text><text class="change">切换工具 ▾</text></view></picker>
+    <view wx:if="{{description}}" class="intro">{{description}}</view>
+  </view>
+
+  <view class="card" wx:if="{{form.length || choices.length || tool === 'mev'}}">
+    <view wx:for="{{choices}}" wx:key="key" class="control">
+      <view class="label">{{item.label}}</view>
+      <picker range="{{item.options}}" value="{{values[item.key]}}" data-key="{{item.key}}" bindchange="choice"><view class="pick">{{item.options[values[item.key]]}} ▾</view></picker>
+    </view>
+    <block wx:for="{{form}}" wx:key="key" wx:for-item="f">
+      <view wx:if="{{f.key !== 'customOuts' || values.outs === customOuts}}" class="control">
+        <view class="label">{{f.label}}</view>
+        <input type="{{f.type}}" value="{{values[f.key]}}" placeholder="{{f.hint}}" maxlength="{{f.type === 'text' ? 3000 : 12}}" data-key="{{f.key}}" bindinput="input" confirm-type="done" />
+        <view class="chips" wx:if="{{f.random.length}}">
+          <button wx:for="{{f.random}}" wx:key="label" size="mini" data-kind="{{item.kind}}" data-count="{{item.count}}" data-key="{{f.key}}" bindtap="random">{{item.label}}</button>
+          <button wx:if="{{f.key === 'rankRange'}}" size="mini" bindtap="importRange">使用当前矩阵范围</button>
+        </view>
+      </view>
+    </block>
+    <block wx:if="{{tool === 'mev'}}">
+      <view wx:for="{{mev}}" wx:key="name" class="street">
+        <view class="between"><text class="label">{{item.name}}</text><button size="mini" data-i="{{index}}" bindtap="removeStreet">删除此街</button></view>
+        <picker range="{{actions}}" value="{{item.action}}" data-i="{{index}}" data-key="action" bindchange="editStreet"><view class="pick">动作：{{actions[item.action]}} ▾</view></picker>
+        <view class="duo"><view><text>各新增 (BB)</text><input type="digit" value="{{item.size}}" data-i="{{index}}" data-key="size" bindinput="editStreet" /></view><view><text>权益 (%)</text><input type="digit" value="{{item.eq}}" data-i="{{index}}" data-key="eq" bindinput="editStreet" /></view></view>
+      </view>
+      <button disabled="{{mev.length === 4}}" bindtap="addStreet">添加缺少的一街</button>
+    </block>
+    <block wx:if="{{heavy}}"><button wx:if="{{!busy}}" type="primary" bindtap="run">{{tool === 'eqdist' ? '计算胜率分布' : tool === 'replayer' ? '分析场景' : '运行模拟'}}</button><button wx:else bindtap="cancel">取消计算 · {{progress}}%</button></block>
+  </view>
+  <view wx:if="{{error}}" class="card error">{{error}}</view>
+  <view wx:if="{{result.seats}}" class="card"><view class="label">点选座位</view><view class="felt"><view wx:for="{{result.seats}}" wx:key="id" class="seat {{result.selectedSeat === item.id ? 'active' : ''}}" style="left:{{item.x}}%;top:{{item.y}}%" data-id="{{item.id}}" bindtap="seat">{{item.id}}</view></view></view>
+  <view wx:if="{{result.cards}}" class="chips card"><text wx:for="{{result.cards}}" wx:key="*this" class="playing-card">{{item}}</text></view>
+  <view wx:if="{{result.stats || result.note}}" class="card">
+    <view wx:for="{{result.stats}}" wx:key="label" class="metric"><text class="muted">{{item.label}}</text><text selectable>{{item.value}}</text></view>
+    <view wx:if="{{result.note}}" class="muted footnote">{{result.note}}</view>
+  </view>
+  <view wx:if="{{result.grid}}" class="card matrix-card"><view class="matrix"><view wx:for="{{result.grid}}" wx:key="key" class="square {{item.tone}}" data-i="{{index}}" bindtap="cell">{{item.key}}</view></view><view class="footnote">{{detail || '点选手牌查看详情'}}</view></view>
+  <view wx:if="{{result.hist}}" class="card"><view class="label">手牌胜率分布</view><view wx:for="{{result.hist}}" wx:key="label" class="hist"><text>{{item.label}}</text><view class="track"><view class="fill" style="width:{{item.width}}%"></view></view><text>{{item.count}} 手</text></view></view>
+  <view wx:if="{{result.table}}" class="card compact"><view class="trow thead"><text wx:for="{{result.table.headers}}" wx:key="*this">{{item}}</text></view><view class="trow" wx:for="{{result.table.rows}}" wx:key="key"><view class="td" wx:for="{{item.cells}}" wx:for-item="cell" wx:key="col">{{cell.value}}<view wx:if="{{cell.bar}}" class="strength" style="width:{{cell.bar}}%"></view></view></view>
+    <view wx:if="{{pageCount > 1}}" class="pager"><button size="mini" disabled="{{!pageNo}}" data-delta="-1" bindtap="rankPage">上一页</button><text>{{pageNo+1}} / {{pageCount}}</text><button size="mini" disabled="{{pageNo+1 >= pageCount}}" data-delta="1" bindtap="rankPage">下一页</button></view>
+  </view>
+  <view class="card" wx:for="{{result.sections}}" wx:key="title"><view class="section-title">{{item.title}}</view><view class="line" wx:for="{{item.lines}}" wx:for-item="line" wx:key="*this">{{line}}</view></view>
+</view>

@@ -1,0 +1,18 @@
+<view class="page">
+  <block wx:if="{{!detail}}"><view class="card"><view class="section-title">已保存的牌局</view><view class="controls"><button size="mini" disabled="{{page===1}}" bindtap="prevPage">上一页</button><text>第 {{page}} 页</text><button size="mini" disabled="{{!nextPage}}" bindtap="nextPage">下一页</button><button size="mini" loading="{{busy}}" bindtap="refreshList">刷新</button></view><view class="muted">{{status}}</view></view>
+    <button wx:for="{{hands}}" wx:key="handId" data-id="{{item.handId}}" bindtap="openHand" class="entry"><view>{{item.date}} · {{item.hero}}</view><view>盈亏 {{item.net}} · 获胜者 {{item.winners}} · 底池 {{item.pot}} ›</view></button>
+  </block>
+  <block wx:else><view class="card"><view class="section-title">只读复盘</view><view class="muted">#{{handId}}</view><view>{{status}}</view><button size="mini" bindtap="readHand" loading="{{busy}}">刷新牌局与点评</button></view>
+    <block wx:if="{{view}}"><view class="card"><view class="section-title">{{view.step}} / {{view.end}} · {{view.stage}}</view>
+      <view class="controls"><button size="mini" disabled="{{!view.step || busy}}" bindtap="previous">上一步</button><button size="mini" disabled="{{view.final || busy}}" bindtap="play">{{playing?'暂停':'播放'}}</button><button size="mini" disabled="{{view.final || busy}}" bindtap="next">下一步</button></view>
+      <slider min="0" max="{{maxSeen || 1}}" value="{{view.step}}" disabled="{{!maxSeen || busy}}" bindchange="slider" aria-label="定位已播放步骤"/>
+      <view class="board">公共牌：{{view.board}}<view>底池：{{view.pot}}</view></view>
+      <view class="seats"><view wx:for="{{view.seats}}" wx:key="pos" class="seat {{item.acting?'acting':''}} {{item.folded?'folded':''}}"><view>{{item.pos}}{{item.hero?'（你）':''}} {{item.winner?'获胜':item.folded?'弃牌':''}}</view><view>{{item.cards}}</view><view>{{item.stack}}</view></view></view>
+      <view>{{view.action}}</view><view class="note">{{view.summary}}</view>
+      <view wx:if="{{view.canSave}}" class="controls"><button size="mini" loading="{{saving}}" disabled="{{saving || busy}}" bindtap="save">收藏到错题本</button><text>{{notice}}</text></view>
+      <button wx:if="{{gated}}" bindtap="toggleNote">{{note?'收起':view.final?'查看本手逐步点评与依据':'查看本步对手依据（可能透露底牌）'}}</button><view wx:if="{{note}}" class="note">{{note}}</view><view wx:elif="{{view.step && !view.final && !gated}}" class="muted">暂无该步点评或依据。</view>
+    </view>
+    <view wx:if="{{price}}" class="card"><button bindtap="toggleAnalysis">{{analysis?'收起':'分析'}}河牌跟注 EV</button><block wx:if="{{analysis}}"><view class="subhead">你的手牌与当前公共牌 vs 假设范围</view><view>{{price}}</view><input class="field" value="{{range}}" placeholder="对手范围，如 QQ:50, AKs 或 QhQd" bindinput="editRange"/><view class="controls"><button size="mini" bindtap="random">随机范围</button><button type="primary" size="mini" bindtap="calculate">计算 EV</button></view><view>{{result}}</view></block></view>
+    <view class="card"><view class="section-title">分街行动</view><view wx:for="{{view.timeline}}" wx:key="street"><view class="subhead">{{item.street}} · 底池 {{item.pot}}</view><button wx:for="{{item.actions}}" wx:for-item="a" wx:key="seq" class="entry {{view.step===a.seq?'active':''}}" data-step="{{a.seq}}" bindtap="jump">#{{a.seq}} · {{a.text}}</button></view></view></block>
+  </block>
+</view>

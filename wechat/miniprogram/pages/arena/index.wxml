@@ -1,0 +1,53 @@
+<view class="arena">
+  <view class="heading">六人无限注牌桌</view>
+  <view class="muted">小盲 0.5 / 大盲 1 BB · 每手重新买入</view>
+  <view class="settings">
+    <picker range="{{stacks}}" value="{{stackIndex}}" disabled="{{active}}" bindchange="changeStack"><view class="field">起始筹码 · {{stacks[stackIndex]}} BB</view></picker>
+    <picker range="{{seatsMenu}}" value="{{seatIndex}}" disabled="{{active}}" bindchange="changeSeat"><view class="field">位置 · {{seatsMenu[seatIndex]}}</view></picker>
+  </view>
+  <view class="bar">
+    <button wx:if="{{!active}}" bindtap="start" class="primary">{{settled ? '下一手' : '开始对战'}}</button>
+    <block wx:else>
+      <button data-hand="{{handId}}" bindtap="stop">停止（不计成绩）</button>
+      <button data-hand="{{handId}}" bindtap="earlyExit">按当前牌力结算并开下一手</button>
+    </block>
+  </view>
+  <view class="status">{{status}}</view>
+  <block wx:if="{{hasHand}}">
+    <view class="felt">
+      <view class="street">{{street}} · 底池 {{pot}} BB</view>
+      <view class="board">{{board}}</view>
+      <view class="grid">
+        <view wx:for="{{table}}" wx:key="pos" class="seat {{item.actor ? 'acting' : ''}} {{item.winner ? 'won' : ''}}">
+          <view class="name"><text>{{item.name}} {{item.mark}}</text><text wx:if="{{item.actor}}" class="clock">⏰ {{seconds}}s</text></view><view class="cards">{{item.cards}}</view>
+          <view>{{item.stack}} BB · 本街 {{item.paid}}</view><view wx:if="{{settled}}">{{item.strength}} · 收回 {{item.payout}} BB</view>
+        </view>
+      </view>
+    </view>
+    <view wx:if="{{mine}}" class="panel">
+      <view class="sub">你的行动</view><view class="muted">{{publicLine}}</view>
+      <view class="bar">
+        <block wx:if="{{call}}"><button data-turn="{{turn}}" data-action="fold" bindtap="play">弃牌并旁观</button><button class="primary" data-turn="{{turn}}" data-action="call" bindtap="play">跟注 {{call}} BB</button></block>
+        <button wx:else class="primary" data-turn="{{turn}}" data-action="check" bindtap="play">过牌</button>
+      </view>
+      <view wx:if="{{sizeChoices.length}}" class="bar">
+        <picker range="{{sizeMenu}}" value="{{sizeIndex + 1}}" data-turn="{{turn}}" bindchange="selectSize"><view class="field">{{sizeMenu[sizeIndex + 1]}}</view></picker>
+        <button disabled="{{sizeIndex === -1}}" data-turn="{{turn}}" data-action="size" bindtap="play">确认下注</button>
+      </view>
+    </view>
+    <view wx:if="{{settled}}" class="panel"><view class="sub">{{result}}</view><view wx:for="{{potLines}}" wx:key="*this">{{item}}</view></view>
+    <view class="panel"><view class="sub">公开行动线</view><text wx:if="{{!rows.length}}" class="muted">等待首位行动</text>
+      <view wx:for="{{rows}}" wx:key="seq" class="row">
+        <view>{{item.seq}}. {{item.text}} · {{item.source}}</view>
+        <button wx:if="{{item.hasNote}}" size="mini" data-hand="{{handId}}" data-seq="{{item.seq}}" bindtap="toggle">{{item.note ? '收起依据' : '查看依据（可能透露底牌）'}}</button>
+        <view wx:if="{{item.note}}" class="note">{{item.note}}</view>
+      </view>
+    </view>
+    <view class="panel"><view class="sub">独立教练</view><text wx:if="{{!coachRows.length}}" class="muted">在你行动后点评，不影响牌局进度。</text>
+      <view wx:for="{{coachRows}}" wx:key="seq" class="row">{{item.seq}}. {{item.label}} · {{item.text}}</view>
+    </view>
+  </block>
+  <view class="panel"><view class="sub">本次对战</view><view>{{stats.hands}} 手 · 胜 {{stats.wins}} 手 · 胜率 {{stats.rate}} · 净收益 {{stats.net}} BB</view><view wx:if="{{lastSave}}">{{lastSave}}</view>
+    <navigator class="history" url="/review/pages/replay/index">查看已结算牌局回放 →</navigator>
+  </view>
+</view>

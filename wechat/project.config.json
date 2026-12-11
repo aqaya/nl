@@ -1,0 +1,10 @@
+{
+  "description": "原生德州扑克训练工具（不含模型评测）",
+  "projectname": "poker-trainer",
+  "compileType": "miniprogram",
+  "miniprogramRoot": "miniprogram/",
+  "cloudfunctionRoot": "cloudfunctions/",
+  "appid": "touristappid",
+  "setting": { "es6": true, "enhance": true, "postcss": true, "minified": true, "urlCheck": true },
+  "packOptions": { "ignore": [] }
+}
