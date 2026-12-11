@@ -11,9 +11,17 @@ const players = xs => Array.isArray(xs) && xs.length >= 2 && xs.length <= 6;
 const cards = (xs, max) => Array.isArray(xs) && xs.length <= max && xs.every(c => typeof c === 'string' && /^[2-9TJQKA][shdc]$/.test(c));
 const label = s => typeof s === 'string' && s.trim().length > 0;
 const provider = p => ['minimax','bailian','chatgpt','openai'].includes(p);
-function validAction(a, seats) {
+function validFrame(frame, seats) {
+  return chips(frame?.pot) && shape(frame.stacks,seats.map(s => s.pos)) && seats.every(s => chips(frame.stacks[s.pos]) && frame.stacks[s.pos] <= s.startStack) &&
+    Math.round(frame.pot*10) === seats.reduce((sum,s) => sum+Math.round(s.startStack*10)-Math.round(frame.stacks[s.pos]*10),0);
+}
+function validAction(a, seats, withStacks) {
   if (!a || typeof a !== 'object') return false;
   const keys = ['street','pos','action','amount','requestedAmount'];
+  if (withStacks) {
+    if (!validFrame(a,seats) || !seats.some(s => s.pos === a.pos)) return false;
+    keys.push('pot','stacks');
+  }
   if (Object.hasOwn(a,'decisionBy')) {
     const by = a.decisionBy;
     if (!shape(by,['participant','name','provider','model','request','retries']) || !uint(by.participant,seats.length-1) ||
@@ -29,10 +37,15 @@ function validAction(a, seats) {
     ['fold','check','call','bet','raise','allin'].includes(a.action) && chips(a.amount) && chips(a.requestedAmount);
 }
 function hand(h) {
-  return shape(h, ['block','rotation','board','seats','actions']) && uint(h.block,1000) && h.block > 0 && uint(h.rotation,6) && h.rotation > 0 && cards(h.board,5) &&
-    players(h.seats) && h.seats.every(s => shape(s,['participant','pos','holeCards','contributed','net']) && uint(s.participant,h.seats.length-1) &&
+  const withStacks = h != null && Object.hasOwn(h,'initial');
+  const fields = ['block','rotation','board','seats','actions'], seatFields = ['participant','pos','holeCards','contributed','net'];
+  if (withStacks) { fields.push('initial'); seatFields.push('startStack','endStack'); }
+  return shape(h, fields) && uint(h.block,1000) && h.block > 0 && uint(h.rotation,6) && h.rotation > 0 && cards(h.board,5) &&
+    players(h.seats) && h.seats.every(s => shape(s,seatFields) && uint(s.participant,h.seats.length-1) &&
+      (!withStacks || (chips(s.startStack) && (s.net === null ? s.endStack === null : chips(s.endStack) && Math.round((s.endStack-s.startStack)*10) === Math.round(s.net*10)))) &&
       pos(s.pos) && cards(s.holeCards,2) && s.holeCards.length === 2 && chips(s.contributed) && (s.net === null || Number.isFinite(s.net))) &&
-    Array.isArray(h.actions) && h.actions.every(a => validAction(a,h.seats));
+    (!withStacks || (shape(h.initial,['stacks','pot']) && validFrame(h.initial,h.seats))) &&
+    Array.isArray(h.actions) && h.actions.every(a => validAction(a,h.seats,withStacks));
 }
 function score(s) {
   return shape(s,['participant','hands','net','profitable','bb100','positions','liveHands','liveNet']) && uint(s.participant,5) &&

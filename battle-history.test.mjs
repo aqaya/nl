@@ -140,7 +140,16 @@ test('socket-only disposable MySQL: replay, retries, pagination, orphan cleanup 
     for (let seq=1; seq<=21; seq++) {
       if (seq<=19) await store.saveBenchmarkRecord({...record,runId:randomUUID()});
       const hand = {...detail,block:Math.ceil(seq/2),rotation:(seq-1)%2+1};
+      if (seq === 21) {
+        hand.initial = {pot:1.5,stacks:{sb:19.5,bb:99}};
+        hand.seats = hand.seats.map((s,i) => { const startStack = i ? 100 : 20; return {...s,startStack,endStack:startStack+s.net}; });
+        hand.actions = hand.actions.map(a => ({...a,...hand.initial}));
+        for (const stacks of [{sb:19.5}, {sb:19.5,bb:99,key:'unexpected'}, {sb:19.5,bb:100}]) {
+          await assert.rejects(store.saveBenchmarkRecord({...paged,kind:'hand',seq,detail:{...hand,actions:[{...hand.actions[0],stacks}]}}),/Invalid benchmark record/);
+        }
+      }
       await store.saveBenchmarkRecord({...paged,kind:'hand',seq,detail:hand});
+      if (seq === 21) assert.deepEqual(await store.getBenchmarkHand(paged.runId,seq),hand);
     }
     const pages = await Promise.all([1,2].map(p=>store.listBenchmarkRuns(p)));
     assert.deepEqual(pages.map(p=>[p.rows.length,p.hasMore]),[[20,true],[1,false]]);

@@ -20,7 +20,7 @@ const api = ['bmMakeSchedule','bmCreateHand','bmObservation','bmApply'];
 const engine = vm.runInNewContext([
   ...['AB_RANK_ORDER','AB_SUITS','abBB'].map(name => html.match(new RegExp(`^const ${name} = [^;]+;`, 'm'))[0]),
   ...['abBuildDeck','abShuffle','abRankIndex','abSuit','abEval5','_abPartialHandDesc','abBestHandFrom7','_calcBattleSidePots',
-    'bmRetryableError','bmPay','bmPrices','bmSettle','bmAdvance', ...api].map(declaration),
+    'bmRetryableError','bmPay','bmStackSnapshot','bmPrices','bmSettle','bmAdvance', ...api].map(declaration),
   `({${api.join(',')}})`,
 ].join('\n'), {Math: math});
 const {bmMakeSchedule, bmCreateHand, bmObservation, bmApply} = engine;
@@ -129,6 +129,16 @@ test('invalid decisions never mutate; decimal raise totals and incremental calls
   act(h,'bet',3.1); act(h,'raise',6.2); act(h,'fold');
   assert.deepEqual(net(h),[8.7,-8.7]); // unmatched part refunded
   assert.equal(h.board.length,3); // no runout on a fold
+});
+
+test('replay frames preserve short blinds, actual payments and zero stacks before refunds/payout', () => {
+  const h = fixture(2,[],[10,3.4]);
+  act(h,'allin'); act(h,'call');
+  assert.deepEqual(plain([h.initial,...h.history.map(({pot,stacks})=>({pot,stacks}))]),[
+    {pot:1.5,stacks:{sb:9.5,bb:2.4}}, {pot:11,stacks:{sb:0,bb:2.4}}, {pot:13.4,stacks:{sb:0,bb:0}}]);
+  assert.equal(h.seats.reduce((n,s)=>n+s.chips,0),134);
+  const short = fixture(2,[],[0.3,0.4]);
+  assert.deepEqual(plain(short.initial),{pot:0.7,stacks:{sb:0,bb:0}}); assert.ok(short.result);
 });
 
 test('multiple short all-ins reopen only for a player now facing a full raise, never reset raise size', () => {

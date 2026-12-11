@@ -418,6 +418,7 @@ test('数据库复盘：按街揭示公共牌，查看未结算快照不会触�
   await click('#bmHistoryHands li button'); await waitFor('!bmHistoryDetail.hidden');
   const boardSize = () => evaluate('bmHistoryDetail.querySelectorAll(".ab-replay-center .ab-replay-card").length');
   assert.match(await evaluate('bmHistoryDetail.querySelector(".bm-review-note").innerText'),/请求模型：openai \/ test（按本手座位配置）/);
+  assert.match(await evaluate('bmHistoryDetail.querySelector(".bm-review-note").innerText'),/本步后手深度未记录/);
   assert.equal(await boardSize(),0);
   await click('#bmHistoryDetail .bm-street-list li:nth-child(2) button');
   assert.equal(await boardSize(),3); assert.match(await evaluate('bmHistoryDetail.querySelector(".bm-review-note").innerText'),/观察对手行动/);
@@ -460,6 +461,8 @@ test('并发评测：乱序归档、暂停恢复、按请求定位失败并从�
   assert.match(await evaluate('bmFailureContext.textContent'),/请求 #4 · 第 1 副 · 轮换 3/);
   assert.equal(await evaluate('calls[4].signal.aborted'),true);
   assert.deepEqual(records.map(r=>[r.kind,r.seq]),[['start',0],['hand',2],['pause',5]]);
+  assert.deepEqual(records.at(-1).detail.current[1].initial,{stacks:{btn:100,sb:99.5,bb:99},pot:1.5});
+  assert.ok(records.at(-1).detail.current.every(h => h.seats.every(s => s.startStack === 100 && s.endStack === null)));
   assert.deepEqual(records.at(-1).detail.current.map(h=>[h.rotation,h.actions.length]),[[1,1],[3,0]]);
   await reload(); await click(tab('benchmark'));
   assert.equal(await evaluate('bmConcurrency.value'),'2');
@@ -489,6 +492,7 @@ test('并发评测：乱序归档、暂停恢复、按请求定位失败并从�
   await click('#bmHistoryHands li button'); await waitFor(`bmHistoryDetail.querySelector('ol')`);
   assert.ok((await evaluate('bmHistoryDetail.querySelector(".bm-review-note").innerText')).includes('请求模型：openai / '+first.decisionBy.model));
   assert.ok((await evaluate('bmHistoryDetail.querySelector(".bm-street-list button").innerText')).includes(first.decisionBy.model));
+  assert.match(await evaluate('bmHistoryDetail.innerText'),/行动前后手 100 BB → 行动后 100 BB · 本次投入 0 BB · 底池 1.5 BB → 1.5 BB/);
   assert.match(await evaluate('bmHistoryDetail.innerText'),/价格不合适 <b>弃牌<\/b>/);
   await click('#bmHistoryDetail .bm-street-list button:nth-of-type(2)');
   assert.equal(await evaluate('bmHistoryDetail.querySelector(".bm-review-note p").textContent'),'未记录');
@@ -664,6 +668,7 @@ async function walkReplay(app, actions, comments) {
   const stacks = { utg:100, hj:100, co:100, btn:100, sb:99.5, bb:99 }, contributed = { sb:0.5, bb:1 };
   for (let step = 0; step <= actions.length; step++) {
     const [street, pos, act, amount] = actions[step - 1] || ['preflop'];
+    const priorStack = stacks[pos], priorPot = pot;
     if (step) {
       await click('#abReplayNext');
       if (step > 1 && actions[step - 2][0] !== street) for (const p in contributed) contributed[p] = 0;
@@ -686,6 +691,8 @@ async function walkReplay(app, actions, comments) {
     for (const c of holes.btn) assert.match(ui.seats.join(' '), cardPattern(c));
     for (const c of [...board.slice(count), ...Object.entries(holes).filter(([p]) => p !== 'btn').flatMap(([,cs]) => cs)]) assert.doesNotMatch(ui.all, cardPattern(c));
     if (!step) { assert.match(ui.action, /盲注/); continue; }
+    assert.ok(ui.action.includes(`行动前后手 ${priorStack} BB → 行动后 ${stacks[pos]} BB`), ui.action);
+    assert.ok(ui.action.includes(`底池 ${priorPot} BB → ${pot} BB`), ui.action);
     assert.ok(ui.action.includes(pos.toUpperCase()) && ui.action.includes(act) && ui.action.includes(`${amount} BB`), ui.action);
     if (pos === 'btn') {
       const comment = comments[coach++];

@@ -18,7 +18,7 @@ function validHand(h) {
     positions.includes(h.heroPos) && Number.isFinite(h.net) && chips(h.pot) && chips(h.blinds?.sb) && chips(h.blinds?.bb) &&
     chips(h.initial?.pot) && cards(h.initial.board, 0) && stacks(h.initial.stacks) && cards(h.board, 5) &&
     Array.isArray(h.seats) && h.seats.length === 6 && new Set(h.seats.map(s => s?.pos)).size === 6 &&
-    h.seats.every(s => positions.includes(s?.pos) && chips(s.startStack) && cards(s.holeCards, 2) && s.holeCards.length === 2) &&
+    h.seats.every(s => positions.includes(s?.pos) && chips(s.startStack) && (!Object.hasOwn(s,'endStack') || chips(s.endStack)) && cards(s.holeCards, 2) && s.holeCards.length === 2) &&
     validActionCount(h) && h.actions.every((a, i) => a?.seq === i + 1 &&
       positions.includes(a.pos) && streets.includes(a.street) && actions.includes(a.action) && chips(a.amount) &&
       cards(a.board, 5) && chips(a.pot) && stacks(a.stacks) && (a.requestId == null || isHistoryId(a.requestId))) &&

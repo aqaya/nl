@@ -1755,6 +1755,7 @@
 #abReplaySeats li:nth-child(4) { grid-area:2/3; } #abReplaySeats li:nth-child(6) { grid-area:2/1; }
 #abReplaySeats li.hero { border-color:#77bee0; } #abReplaySeats li.acting { outline:2px solid #93d9b9; }
 #abReplaySeats li.folded { background:#202a29; color:#b7c6c0; } #abReplaySeats li.winner { border-color:#e8c879; }
+#abReplaySeats li small { display:block; }
 .ab-replay-hole { display:block; color:#c2d4ce; }
 .ab-replay-card { display:inline-block; border-radius:3px; background:#edf3ee; color:#192d31; font-weight:750; margin:1px; padding:1px 3px; line-height:1.35; }
 .ab-replay-card.red { color:#9e253d; } #abReplayBoard .ab-replay-card { padding:3px 5px; font-size:15px; }
@@ -9585,7 +9586,7 @@ function bmCreateHand(deal, rotation = 0) {
   const seats = positions.map((pos, i) => {
     const chips = (deal.stacks?.[i] ?? 100) * 10; // optional fixture stacks in BB, by position
     if (!Number.isSafeInteger(chips) || chips <= 0) throw Error('筹码必须为正的 0.1 BB 整数倍。');
-    return {pos, participant: deal.order[(i + rotation % n) % n], chips, paid: 0,
+    return {pos, participant: deal.order[(i + rotation % n) % n], startStack:chips/10, chips, paid: 0,
       totalContrib: 0, actedAt: null, folded: false, holeCards: []};
   });
   const hand = {seats, deck: [...deal.deck], board: [], street: 'preflop', actor: -1,
@@ -9595,8 +9596,13 @@ function bmCreateHand(deal, rotation = 0) {
   }
   bmPay(seats[0], Math.min(5, seats[0].chips));
   bmPay(seats[1], Math.min(10, seats[1].chips));
+  hand.initial = bmStackSnapshot(seats); // after blinds, before any automatic runout/payout
   bmAdvance(hand, 1);
   return hand;
+}
+
+function bmStackSnapshot(seats) {
+  return {stacks:Object.fromEntries(seats.map(s => [s.pos,s.chips/10])), pot:seats.reduce((sum,s) => sum+s.totalContrib,0)/10};
 }
 
 function bmPay(seat, chips) {
@@ -9668,7 +9674,7 @@ function bmObservation(hand) {
     holeCards: [...hero.holeCards], board: [...hand.board], pot: hand.seats.reduce((sum,s) => sum + s.totalContrib, 0) / 10,
     highBet: hand.high / 10, ...bmPrices(hand), seats: hand.seats.map(s => ({pos: s.pos, stack: s.chips / 10,
       contributed: s.paid / 10, totalContrib: s.totalContrib / 10, folded: s.folded, allIn: !s.chips})),
-    history: hand.history.map(entry => ({...entry}))};
+    history: hand.history.map(({street,pos,action,amount}) => ({street,pos,action,amount}))};
 }
 
 // Strict numeric street-total BB for bet/raise. Other actions ignore amount.
@@ -9697,7 +9703,7 @@ function bmApply(hand, decision) {
   }
   seat.actedAt = hand.high;
   const amount = action === 'call' ? chips / 10 : ['bet','raise','allin'].includes(action) ? seat.paid / 10 : 0;
-  hand.history.push({street: hand.street, pos: seat.pos, action, amount});
+  hand.history.push({street: hand.street, pos: seat.pos, action, amount, ...bmStackSnapshot(hand.seats)});
   bmAdvance(hand, hand.actor);
 }
 
@@ -9986,7 +9992,8 @@ function abEndHand(reason, scores, pots = _calcBattleSidePots(autoBattle.seats))
   document.getElementById('abAgainBtn').disabled = false;
   document.getElementById('abStartBtn').disabled = false;
   void abSaveSettlement({
-    ...autoBattle.capture, endedAt: new Date().toISOString(), net, board: [...autoBattle.board],
+    ...autoBattle.capture, seats:autoBattle.capture.seats.map((s,i) => ({...s,endStack:autoBattle.seats[i].stack})),
+    endedAt: new Date().toISOString(), net, board: [...autoBattle.board],
     payouts: Object.fromEntries(payouts), pot: autoBattle.pot, winners: winnerPositions, reason,
     pots,
   });
@@ -10096,9 +10103,9 @@ function bmRecordedAction(entry, {amount,rationale,decisionBy}) {
   return {...entry, requestedAmount:amount, ...(decisionBy && {decisionBy}), ...(rationale && {rationale})};
 }
 function bmHandDetail(hand, block, rotation, actions) {
-  return {block:block+1, rotation:rotation+1, board:[...hand.board],
-    seats:hand.seats.map(({participant,pos,holeCards,totalContrib},i) => ({participant,pos,holeCards,
-      contributed:totalContrib/10, net:hand.result?.[i].net ?? null})),
+  return {block:block+1, rotation:rotation+1, board:[...hand.board], initial:hand.initial,
+    seats:hand.seats.map(({participant,pos,holeCards,totalContrib,startStack,chips},i) => ({participant,pos,holeCards,startStack,
+      endStack:hand.result ? chips/10 : null, contributed:totalContrib/10, net:hand.result?.[i].net ?? null})),
     actions:hand.history.map((entry,i) => bmRecordedAction(entry,actions[i]))};
 }
 function bmRebuildHand(deal, rotation, actions) {
@@ -12149,6 +12156,19 @@ function abAppendReplayCards(container, values, empty = '') {
     card.textContent = abCardLabel(c); container.append(card);
   }
 }
+const replayBB = n => Number.isFinite(n) ? `${n} BB` : '未记录';
+// Both archives use post-blind and post-action frames. Compare adjacent frames,
+// not action.amount (raises are street totals; calls are incremental).
+function replayDepthLine(hand,index) {
+  const action = hand.actions[index], before = index ? hand.actions[index-1] : hand.initial;
+  const from = before?.stacks?.[action.pos], to = action.stacks?.[action.pos];
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return '本步后手深度未记录';
+  const folded = new Set(hand.actions.slice(0,index).filter(a => a.action === 'fold').map(a => a.pos));
+  const opponents = hand.seats.filter(s => s.pos !== action.pos && !folded.has(s.pos)).map(s => before.stacks[s.pos]);
+  const effective = opponents.length ? Math.min(from,Math.max(...opponents)) : null;
+  const spr = Number.isFinite(effective) && before.pot > 0 ? (effective/before.pot).toFixed(2) : '—';
+  return `行动前后手 ${replayBB(from)} → 行动后 ${replayBB(to)} · 本次投入 ${replayBB(abBB(from-to))} · 底池 ${replayBB(before.pot)} → ${replayBB(action.pot)} · 对最深在局对手的有效后手 ${replayBB(effective)}（行动前 SPR ${spr}）`;
+}
 const openOpportunityReplay = (() => {
   const el = id => document.getElementById(id);
   const panel = el('abSavedHistory'), placeholder = el('abReplayPlaceholder'), replay = el('abHistoryReplay');
@@ -12331,9 +12351,10 @@ const openOpportunityReplay = (() => {
       const seat = hand.seats.find(s => s.pos === AB_POSITIONS_6MAX[(heroIdx + i + 2) % 6]);
       if (!seat) continue;
       let stack = snapshot.stacks?.[seat.pos];
-      if (final) stack = hand.payouts && Number.isFinite(stack) ? abBB(stack + (hand.payouts[seat.pos] ?? 0)) : null;
+      if (final) stack = seat.endStack ?? (hand.payouts && Number.isFinite(stack) ? abBB(stack + (hand.payouts[seat.pos] ?? 0)) : null);
       const hero = seat.pos === hand.heroPos, winner = final && hand.winners?.includes(seat.pos);
-      const row = node('li', `${pos(seat.pos)}${hero ? '（你）' : ''} · ${bb(stack)}`);
+      const row = node('li', `${pos(seat.pos)}${hero ? '（你）' : ''} · ${bb(stack)} ${final ? '结算' : '后手'}`);
+      row.append(node('small',`起始 ${replayBB(seat.startStack)}`));
       row.dataset.pos = seat.pos;
       row.classList.toggle('folded', folded.has(seat.pos)); row.classList.toggle('hero', hero);
       row.classList.toggle('winner', !!winner); row.classList.toggle('acting', action?.pos === seat.pos);
@@ -12345,6 +12366,7 @@ const openOpportunityReplay = (() => {
     }
     el('abReplayAction').textContent = action ? `${pos(action.pos)} · ${text(action.action)}${Number.isFinite(action.amount) ? ' · ' + bb(action.amount) : ''} · 来源：${text(action.source)}` :
       final ? '' : `盲注：SB ${bb(hand.blinds?.sb)} / BB ${bb(hand.blinds?.bb)}`;
+    if (action) el('abReplayAction').append(document.createElement('br'),replayDepthLine(hand,step-1));
     drawFeedback(action, final);
     const winners = final && Array.isArray(hand.winners) ? hand.winners.map(pos).join('、') : '';
     const payouts = final && Object.entries(hand.payouts || {}).map(([p, amount]) => `${pos(p)} ${bb(amount)}`).join('、');
@@ -12807,13 +12829,16 @@ function bmPaint(view) { bmPanel.paint(view); }
         stepLabel.textContent = `${step} / ${last} · ${label}`; prev.disabled = !step; next.disabled = end.disabled = snapshot;
         steps.forEach((b,i) => { if (step===i+1) b.setAttribute('aria-current','step'); else b.removeAttribute('aria-current'); });
         const board = snapshot ? h.board : h.board.slice(0,({preflop:0,flop:3,turn:4,river:5})[street]);
-        center.replaceChildren(node('strong',label),node('p','公共牌'),cards(board,'尚未发出'));
+        const frame = snapshot ? h.actions.at(-1) ?? h.initial : step ? action : h.initial;
+        center.replaceChildren(node('strong',label),node('p',`底池${snapshot && settled ? '（派彩前）' : ''}：${replayBB(frame?.pot)}`), '公共牌：',cards(board,'尚未发出'));
         top.replaceChildren(); bottom.replaceChildren();
         const folded = new Set(h.actions.slice(0,step).filter(a=>a.action==='fold').map(a=>a.pos));
         h.seats.forEach((s,i) => {
           const acting = action?.pos===s.pos, seat = node('div','','bm-review-seat'+(acting?' acting':'')+(folded.has(s.pos)?' folded':''));
           const who = node('strong',`${s.pos.toUpperCase()} · ${name(s)}`); who.title = who.textContent;
-          seat.append(who,cards(s.holeCards,'未记录'),node('small',snapshot && settled ? `${money(s.net)} BB` : acting ? '本步行动者' : folded.has(s.pos) ? '已弃牌' : '在局'));
+          const paidOut = snapshot && settled;
+          seat.append(who,cards(s.holeCards,'未记录'),node('small',`${paidOut ? '结算' : '后手'} ${replayBB(paidOut ? s.endStack : frame?.stacks?.[s.pos])}`),
+            node('small',paidOut ? `净盈亏 ${money(s.net)} BB` : !step ? `起始 ${replayBB(s.startStack)}` : acting ? '本步行动者' : folded.has(s.pos) ? '已弃牌' : '在局'));
           if (i<Math.ceil(h.seats.length/2)) top.append(seat); else bottom.prepend(seat);
         });
         note.replaceChildren();
@@ -12821,12 +12846,12 @@ function bmPaint(view) { bmPanel.paint(view); }
           const by = decisionBy(action);
           note.append(node('small',`行动 ${step} / ${h.actions.length} · ${streets[street]}`),node('h4',`${action.pos.toUpperCase()} · ${by?.name ?? '未知选手'} · ${abActionText(action)}`),
             node('div',by ? `请求模型：${by.provider} / ${by.model}${action.decisionBy ? '' : '（按本手座位配置）'}` : '模型未记录'),
-            node('small',`实际金额 ${action.amount} BB · 请求金额 ${action.requestedAmount} BB`));
+            node('small',`实际金额 ${action.amount} BB · 请求金额 ${action.requestedAmount} BB`),node('div',replayDepthLine(h,step-1)));
           if (action.decisionBy) note.append(node('div',`请求 #${by.request} · 自动重试 ${by.retries} 次`,'bm-muted'));
           note.append(node('h5','AI 决策依据'),node('p',action.rationale?.trim() ? action.rationale : '未记录'));
         } else if (snapshot) {
-          const totals = table(['参赛者','投入 (BB)','净盈亏 (BB)']);
-          for (const s of h.seats) { const row = totals.body.insertRow(); for (const v of [name(s),s.contributed,settled ? money(s.net) : '未结算']) row.insertCell().textContent=v; }
+          const totals = table(['参赛者','起始 (BB)','投入 (BB)',settled ? '结算筹码 (BB)' : '后手 (BB)','净盈亏 (BB)']);
+          for (const s of h.seats) { const row = totals.body.insertRow(); for (const v of [name(s),s.startStack ?? '未记录',s.contributed,(settled ? s.endStack : frame?.stacks?.[s.pos]) ?? '未记录',settled ? money(s.net) : '未结算']) row.insertCell().textContent=v; }
           note.append(node('small',`已归档 ${h.actions.length} 次行动`),node('h4',endLabel),totals.wrap);
         } else note.append(node('h4','开局'),node('p','盲注 0.5 / 1 BB。点击下一步或选择下方行动，查看对应的牌面和决策依据。'));
       }
