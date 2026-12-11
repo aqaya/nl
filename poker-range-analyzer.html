@@ -1964,10 +1964,14 @@
 #benchmarkPage :focus-visible { outline:3px solid #167cc0; outline-offset:1px; }
 #benchmarkPage [hidden] { display:none; }
 #bmError { color:#9e2318; font-weight:600; }
+#bmFailureDialog { margin:auto; padding:18px; width:min(30rem, calc(100% - 32px)); max-height:85vh; overflow:auto; border:1px solid #98aaa4; border-radius:8px; color:inherit; }
+#bmFailureDialog::backdrop { background:rgba(0,0,0,.45); }
+#bmFailureReason { font-weight:600; }
 #benchmarkPage .bm-scroll { overflow-x:auto; }
 #benchmarkPage table { width:100%; border-collapse:collapse; }
 #benchmarkPage th, #benchmarkPage td { padding:7px 10px; text-align:left; border-bottom:1px solid #d7e1dd; }
-#bmRows th, #bmRows td:last-child { overflow-wrap:anywhere; }
+#bmLiveRows th, #bmRows th, #bmRows td:last-child { overflow-wrap:anywhere; }
+#bmLive td, #bmLive thead th:not(:first-child) { text-align:right; font-variant-numeric:tabular-nums; }
 @media (max-width:600px) {
   .page-tabs button { padding-inline:4px; }
   #benchmarkPage input, #benchmarkPage select, #benchmarkPage button { min-height:44px; }
@@ -2046,7 +2050,7 @@
         <option value="minimax">MiniMax（Anthropic 兼容）</option>
         <option value="bailian">阿里百炼 Bailian（Anthropic 兼容）</option>
       </select>
-      <input id="apiKeyInput" type="password" placeholder="MiniMax API Key (sk-cp-...)" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px; margin-bottom:4px;" />
+      <input id="apiKeyInput" type="text" autocomplete="off" spellcheck="false" placeholder="MiniMax API Key (sk-cp-...)" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px; margin-bottom:4px;" />
       <input id="apiModelInput" list="apiModelList" value="MiniMax-M3.1-Flash" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px;" />
       <datalist id="apiModelList"></datalist>
       <input id="apiBaseInput" value="https://api.minimax.cn/anthropic/v1/messages" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px; margin-top:4px;" />
@@ -3292,28 +3296,29 @@
   <form class="bm-card" id="bmForm" autocomplete="off">
     <h2>模型对战评测</h2>
     <p>每手从 100 BB 起步，盲注 0.5 / 1 BB，无抽水。开赛前预发全部牌，每副固定各位置的底牌和公共牌，只轮换模型，让每个模型在每个位置各打一次。单挑时小盲兼任按钮。</p>
-    <p>默认 100 副，3 个模型共打 300 手。每次行动都可能消耗套餐额度或产生 API 费用，建议先用 1 副试跑。</p>
+    <p>默认 100 副，3 个模型共打 300 手。每次行动都可能消耗套餐额度或产生 API 费用，建议先用 1 副试跑。在浏览器控制台筛选「评测 #」可查看每次行动的局面、决策和错误。MiniMax 和 ChatGPT 套餐的模型调用也会打印在启动牌桌服务的终端，前缀为 [benchmark]；浏览器直连的服务商不产生后台调用日志。</p>
     <div class="bm-controls">
       <label>参赛模型数 <select id="bmPlayers"><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></label>
       <label>基础牌数（1–1000） <input id="bmCount" type="number" min="1" max="1000" step="1" value="100" required></label>
+      <label>并发手数上限 <select id="bmConcurrency"><option value="1">1（串行）</option><option selected>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></label>
       <output id="bmEstimate" for="bmPlayers bmCount"></output>
     </div>
-    <p>可为每个座位单独输入密钥，本面板不保存密钥。也可显式使用 AI 设置中的厂商密钥，仅限与已保存的端点完全一致时使用。刷新后继续任务需重新选择或输入密钥。</p>
+    <p>并发手数只影响同一副牌的独立轮换，不改变每手的行动顺序。遇到限流时，可在暂停后改为 1（串行）再继续。</p>
+    <p>MiniMax 评测通过本机牌桌服务器调用官方接口，可使用服务器环境变量 <code>MINIMAX_API_KEY</code>，无需登录 ChatGPT。也可为座位单独输入密钥，或显式使用 AI 设置中与端点匹配的密钥。本面板不保存密钥；刷新后继续任务需重新选择密钥来源。</p>
     <div id="bmSeats"></div>
     <template id="bmSeatTemplate">
       <fieldset><legend></legend>
         <label>参赛名称 <input data-field="name" required></label>
         <label>服务商 <select data-field="provider"></select></label>
-        <label>模型 ID <input data-field="model" required></label>
-        <label>套餐模型 <select data-field="plan" required></select></label>
-        <datalist></datalist>
+        <label>模型 ID <select data-field="model"></select></label>
+        <label>自定义模型 ID <input data-field="customModel" spellcheck="false" required></label>
         <label>接口完整 URL <input data-field="endpoint" type="url" spellcheck="false" required></label>
-        <label>密钥来源 <select data-field="source"><option value="manual">单独输入</option><option value="saved">使用该厂商已保存的密钥</option><option value="none">无密钥（本机兼容接口）</option></select></label>
-        <label>API Key <input data-field="key" type="password" autocomplete="off" spellcheck="false"></label>
+        <label>密钥来源 <select data-field="source"><option value="manual">单独输入</option><option value="saved">使用该厂商已保存的密钥</option><option value="none">无密钥（本机兼容接口）</option><option value="server" hidden disabled>服务器密钥（MINIMAX_API_KEY）</option></select></label>
+        <label>API Key（明文） <input data-field="key" type="text" autocomplete="off" spellcheck="false"></label>
       </fieldset>
     </template>
     <div id="bmChatTools" hidden>
-      <p>从本机牌桌服务打开页面，点击「读取套餐模型」。如尚未登录，请先登录并在系统浏览器中完成授权，再读取一次。</p>
+      <p>GPT-6.2 Sol 和 Terra 需要对应的 ChatGPT 套餐权限。从本机牌桌服务打开页面，可点击「读取套餐模型」查看当前账号可用的模型；如尚未授权，请先登录。</p>
       <div class="bm-controls"><button type="button" id="bmModelsBtn">读取套餐模型</button><button type="button" id="bmLoginBtn">登录并授权 ChatGPT</button></div>
       <p id="bmModelStatus" role="status"></p>
     </div>
@@ -3327,6 +3332,18 @@
   </form>
   <section class="bm-card" aria-labelledby="bmStatusTitle"><h3 id="bmStatusTitle">运行状态</h3>
     <p id="bmStatus" role="status">尚未开始</p><p id="bmProgress"></p>
+    <button type="button" id="bmFailureShow" aria-haspopup="dialog" hidden>查看 AI 错误详情</button>
+    <dialog id="bmFailureDialog" aria-labelledby="bmFailureTitle" aria-describedby="bmFailureContext bmFailureReason bmFailureUpstream bmFailureHint">
+      <h3 id="bmFailureTitle">AI 决策失败</h3>
+      <p id="bmFailureContext"></p><p id="bmFailureReason"></p><p id="bmFailureUpstream" hidden></p><p id="bmFailureHint"></p>
+      <form method="dialog"><button class="bm-primary" autofocus>关闭</button></form>
+    </dialog>
+    <p id="bmArchiveStatus"></p><button type="button" id="bmArchiveRetry" hidden>重试数据库写入</button>
+    <div id="bmLive" hidden>
+      <h3 id="bmLiveTitle">选手实时盈亏</h3>
+      <p>每手结算后更新，包含尚未完成整轮换位的已结算手牌；不计当前手底池。</p>
+      <table aria-labelledby="bmLiveTitle"><thead><tr><th scope="col">参赛者</th><th scope="col">已结算手数</th><th scope="col">累计净盈亏 (BB)</th></tr></thead><tbody id="bmLiveRows"></tbody></table>
+    </div>
   </section>
   <section class="bm-card" aria-labelledby="bmReportTitle"><h3 id="bmReportTitle">对照结果</h3>
     <p>仅统计已完成全部轮换的区块。BB/100 为每百手净盈亏；盈利手率为净盈利手数占全部计入手数的比例。结果只描述本次牌样、对手与配置，不代表长期胜率或模型实力排名。</p>
@@ -3334,6 +3351,11 @@
     <div class="bm-scroll" id="bmReport" role="region" aria-label="模型对照结果（可横向滚动）" tabindex="0" hidden>
       <table aria-labelledby="bmReportTitle"><thead><tr><th scope="col">参赛者</th><th scope="col">手数</th><th scope="col">净盈亏 (BB)</th><th scope="col">BB/100</th><th scope="col">盈利手率</th><th scope="col">各位置净盈亏 (BB)</th></tr></thead><tbody id="bmRows"></tbody></table>
     </div>
+  </section>
+  <section class="bm-card" aria-labelledby="bmHistoryTitle"><h3 id="bmHistoryTitle">数据库评测历史</h3>
+    <p>查询 MySQL 中的场次、已结算手牌和逐步行动，不会调用模型或改变正在运行的评测。</p>
+    <button type="button" id="bmHistoryLoad">查询评测场次</button><p id="bmHistoryStatus" role="status"></p>
+    <div id="bmHistoryRuns"></div><div id="bmHistoryHands"></div><div id="bmHistoryDetail"></div>
   </section>
 </section>
 
@@ -6751,11 +6773,17 @@ async function _abReadSSE(resp, onChunk) {
 }
 
 // Benchmark transport: independent of arena state, editable prompts and stored credentials.
-const BM_TRANSPORT_PROMPT = '你是无限注德州扑克选手。根据给定的局面、自己的底牌和合法动作选择行动。仅输出一个 JSON 对象，恰含 action 和 amount。action 是 fold、check、call、bet、raise、allin 之一；amount 是非负有限数字，单位 BB，bet/raise 为本街下注总额，必须在 minRaiseTo 与 maxRaiseTo 之间，精确到 0.1 BB；其他动作填 0。不得输出解释或 Markdown。';
+const BM_TRANSPORT_PROMPT = '你是无限注德州扑克选手。根据给定的局面、自己的底牌和合法动作选择行动。仅输出一个 JSON 对象，包含 action、amount 和 rationale。action 是 fold、check、call、bet、raise、allin 之一；amount 是非负有限数字，单位 BB，bet/raise 为本街下注总额，必须在 minRaiseTo 与 maxRaiseTo 之间，精确到 0.1 BB；其他动作填 0。rationale 用一两句中文概括影响该行动的牌面、位置或价格因素，供赛后复盘；不要输出思维过程或 Markdown。';
 const bmSlug = s => typeof s === 'string' && /^[\w.:-]{1,200}$/.test(s);
+const BM_GPT_MODELS = new Set(['gpt-6.2-sol', 'gpt-6.2-terra']);
+function bmModelSuggestions(provider) {
+  if (provider === 'openai') return [...BM_GPT_MODELS];
+  const suggestions = LLM_PROVIDERS[provider]?.modelSuggestions || [];
+  return provider === 'minimax' ? [...suggestions, 'MiniMax-M4'] : suggestions;
+}
 
 function bmLocalRoute(route) {
-  if (location.protocol !== 'http:' || !['localhost','127.0.0.1'].includes(location.hostname)) throw Error('请在本机 ChatGPT 牌桌打开评测');
+  if (location.protocol !== 'http:' || !['localhost','127.0.0.1'].includes(location.hostname)) throw Error('请从本机牌桌服务器打开评测页面');
   return location.origin + '/api/benchmark/' + route;
 }
 
@@ -6769,7 +6797,23 @@ function bmTransportEndpoint(value) {
 }
 
 // Bound decompressed bytes as they arrive (Content-Length can be absent or misleading).
-async function bmPost(url, body, headers, signal, timeoutMs) {
+async function bmReadJson(res, signal, limit) {
+  const reader = res.body?.getReader();
+  if (!reader) throw Error('评测接口返回空响应');
+  const decoder = new TextDecoder();
+  let size = 0, text = '';
+  for (;;) {
+    let chunk;
+    try { chunk = await reader.read(); } catch { throw Error('评测响应中断'); }
+    if (chunk.done) break;
+    size += chunk.value.byteLength;
+    if (size > limit) throw Error('评测响应过长');
+    text += decoder.decode(chunk.value, { stream: true });
+  }
+  signal.throwIfAborted();
+  try { return JSON.parse(text + decoder.decode()); } catch { throw Error('评测接口未返回有效 JSON'); }
+}
+async function bmPost(url, body, headers, signal, timeoutMs, {statusHints = {}, readGatewayError = false} = {}) {
   const ctrl = new AbortController();
   const deadline = AbortSignal.timeout(timeoutMs);
   const combined = AbortSignal.any(signal ? [signal, deadline, ctrl.signal] : [deadline, ctrl.signal]);
@@ -6782,21 +6826,22 @@ async function bmPost(url, body, headers, signal, timeoutMs) {
       res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: payload,
         credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store', signal: combined });
     } catch { throw Error('无法连接评测接口（请检查网络、跨域许可和接口地址）'); }
-    if (!res.ok) throw Error(`评测接口 HTTP ${res.status}` + ({403:'：未获授权或模型不可用', 401:'：认证失败', 429:'：用量受限', 504:'：请求超时'}[res.status] || ''));
-    const reader = res.body?.getReader();
-    if (!reader) throw Error('评测接口返回空响应');
-    const decoder = new TextDecoder();
-    let size = 0, text = '';
-    for (;;) {
-      let chunk;
-      try { chunk = await reader.read(); } catch { throw Error('评测响应中断'); }
-      if (chunk.done) break;
-      size += chunk.value.byteLength;
-      if (size > 256 * 1024) throw Error('评测响应过长');
-      text += decoder.decode(chunk.value, { stream: true });
+    if (!res.ok) {
+      let hint = statusHints[res.status] || {403:'：未获授权或模型不可用', 401:'：认证失败', 429:'：用量受限', 504:'：请求超时'}[res.status] || '';
+      let upstreamDetail;
+      // Only a same-origin proxy may supply a sanitized diagnostic for the dialog.
+      if (readGatewayError) {
+        try {
+          const data = await bmReadJson(res, combined, 4096);
+          if (res.status === 502 && typeof data?.error === 'string' && data.error.length <= 200) hint = `：${data.error}`;
+          if (typeof data?.upstreamDetail === 'string' && data.upstreamDetail.length <= 500) upstreamDetail = data.upstreamDetail;
+        } catch { /* A non-JSON gateway error still reports the HTTP status. */ }
+      }
+      const failure = Error(`评测接口 HTTP ${res.status}${hint}`);
+      failure.upstreamDetail = upstreamDetail; // Separate from message: not logged or checkpointed.
+      throw failure;
     }
-    combined.throwIfAborted();
-    try { return JSON.parse(text + decoder.decode()); } catch { throw Error('评测接口未返回有效 JSON'); }
+    return await bmReadJson(res, combined, 256 * 1024);
   } catch (err) {
     if (signal?.aborted) signal.throwIfAborted();
     if (deadline.aborted) throw Error('评测请求超时');
@@ -6811,10 +6856,11 @@ async function bmModels(signal) {
 }
 
 function bmCheckedDecision(reply) {
-  if (!reply || typeof reply !== 'object' || Array.isArray(reply) || Object.keys(reply).length !== 2 ||
+  if (!reply || typeof reply !== 'object' || Array.isArray(reply) || Object.keys(reply).some(k => !['action','amount','rationale'].includes(k)) ||
+      ('rationale' in reply && (typeof reply.rationale !== 'string' || reply.rationale.length > 1000)) ||
       !['fold','check','call','bet','raise','allin'].includes(reply.action) || !Number.isFinite(reply.amount) || reply.amount < 0 ||
       (['bet','raise'].includes(reply.action) && reply.amount === 0)) throw Error('模型决策格式无效');
-  return { action: reply.action, amount: reply.amount };
+  return reply;
 }
 
 async function bmRequest(config, observation, signal) {
@@ -6825,7 +6871,17 @@ async function bmRequest(config, observation, signal) {
     if (!bmSlug(selected)) throw Error('请选择已授权的 ChatGPT 模型');
     return bmCheckedDecision(await bmPost(bmLocalRoute('decision'), { model: selected, observation }, {}, signal, 65000));
   }
-  if (!['openai','minimax','bailian'].includes(provider)) throw Error('未知评测厂商');
+  if (provider === 'minimax') {
+    const p = LLM_PROVIDERS.minimax;
+    if (endpoint && endpoint !== p.defaultBase) throw Error('MiniMax 评测仅支持服务器固定的官方端点');
+    const model = selected?.trim() || p.defaultModel;
+    return bmCheckedDecision(await bmPost(bmLocalRoute('minimax'), { model, observation },
+      key?.trim() ? { 'x-api-key': key.trim() } : {}, signal, 185000, {readGatewayError:true, statusHints:{
+        401: key?.trim() ? '：MiniMax 拒绝了该座位的 API Key，请检查或更换密钥' : '：MiniMax 拒绝了服务器的 API Key，请改用座位密钥，或更新 MINIMAX_API_KEY 后重启服务',
+        503: '：服务器未配置 MINIMAX_API_KEY，请在座位选择密钥，或配置后重启服务',
+      }}));
+  }
+  if (!['openai','bailian'].includes(provider)) throw Error('未知评测厂商');
   const p = LLM_PROVIDERS[provider]; // OpenAI-compatible servers require an explicit endpoint and model.
   const url = bmTransportEndpoint(endpoint?.trim() || p?.defaultBase);
   const model = selected?.trim() || p?.defaultModel;
@@ -6833,7 +6889,8 @@ async function bmRequest(config, observation, signal) {
   const user = { role: 'user', content: JSON.stringify(observation) };
   let data, text;
   if (provider === 'openai') {
-    data = await bmPost(url, { model, messages: [{ role: 'system', content: BM_TRANSPORT_PROMPT }, user], max_tokens: 2048, stream: false },
+    const budget = BM_GPT_MODELS.has(model) ? { max_completion_tokens: 2048 } : { max_tokens: 2048 };
+    data = await bmPost(url, { model, messages: [{ role: 'system', content: BM_TRANSPORT_PROMPT }, user], ...budget, stream: false },
       key?.trim() ? { Authorization: 'Bearer ' + key.trim() } : {}, signal, 60000);
     const choice = data?.choices?.[0];
     if (choice?.finish_reason && choice.finish_reason !== 'stop') throw Error('模型未完成决策');
@@ -7023,7 +7080,7 @@ function promptForApiKey() {
       <p style="margin:0 0 14px;font-size:12px;color:#b2bec3;line-height:1.5;">
         Key 保存在<strong style="color:#ffeaa7;">本机浏览器</strong>。调用 AI 时，浏览器会向设置的 API 地址发送 Key 和本次请求内容。只填写你信任的服务地址；点「稍后」可使用本地对战。
       </p>
-      <input id="apiKeyModalInput" type="password" placeholder="${p.keyPlaceholder}" style="width:100%;padding:8px;font-size:13px;border:1px solid #636e72;border-radius:4px;background:#1e2426;color:#fff;box-sizing:border-box;font-family:monospace;" />
+      <input id="apiKeyModalInput" type="text" autocomplete="off" spellcheck="false" placeholder="${p.keyPlaceholder}" style="width:100%;padding:8px;font-size:13px;border:1px solid #636e72;border-radius:4px;background:#1e2426;color:#fff;box-sizing:border-box;font-family:monospace;" />
       <div style="margin-top:6px;font-size:11px;color:#636e72;">Base URL 和 Model 可在 AI 设置面板里修改</div>
       <div style="margin-top:16px;display:flex;gap:8px;justify-content:flex-end;">
         <button id="apiKeyModalCancel" style="background:#636e72;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:12px;">稍后</button>
@@ -9784,14 +9841,93 @@ function abConfirmStop() {
 const bmCheckpointKey = 'poker_benchmark_v1';
 const bmDealsKey = id => `${bmCheckpointKey}_deals_${id}`;
 let bmRun = null, bmDeals = null, bmController = null;
-let bmPhase = 'idle', bmMessage = '', bmActor = '';
-function bmReadCheckpoint() { return JSON.parse(localStorage.getItem(bmCheckpointKey)); }
+let bmPhase = 'idle', bmMessage = '';
+const bmActors = new Map(); // Active model calls, keyed by rotation within this block.
+function bmReadCheckpoint() {
+  const r = JSON.parse(localStorage.getItem(bmCheckpointKey));
+  if (r && !r.inProgress) { // Import a serial checkpoint; partial already follows rotation order.
+    r.inProgress = r.actions?.length ? {[r.rotation]:r.actions} : {};
+    r.concurrency = 1;
+    delete r.rotation; delete r.actions;
+  }
+  return r;
+}
 function bmCheckpoint() { localStorage.setItem(bmCheckpointKey, JSON.stringify(bmRun)); }
+const bmArchiveEnabled = document.querySelector('meta[name="benchmark-archive"]')?.content === 'true';
+function bmLiveScores(r) {
+  const live = (r?.scores ?? []).map(({hands,net}) => ({hands,net}));
+  for (const hand of r?.partial.filter(Boolean) ?? []) for (const {participant,net} of hand) {
+    live[participant].hands++;
+    live[participant].net = abBB(live[participant].net + net);
+  }
+  return live;
+}
 function bmRender() {
-  const r = bmRun;
-  bmPaint({phase:bmPhase, message:bmMessage, actor:bmActor, configs:r?.configs ?? [], count:r?.count ?? 100,
-    block:r?.block ?? 0, rotation:r?.rotation ?? 0, requests:r?.requests ?? 0,
+  const r = bmRun, live = bmLiveScores(r);
+  bmPaint({phase:bmPhase, message:bmMessage, actor:[...bmActors.values()].join('；'), live, configs:r?.configs ?? [], count:r?.count ?? 100,
+    archived:r ? !!r.outbox : bmArchiveEnabled, unsaved:r?.outbox?.length ?? 0,
+    block:r?.block ?? 0, settled:r?.partial.filter(Boolean).length ?? 0, requests:r?.requests ?? 0,
     rows:(r?.scores ?? []).map((s, participant) => ({...s, participant, bb100:s.hands ? 100*s.net/s.hands : 0})).sort((a,b) => b.bb100-a.bb100)});
+}
+// Append the record and advance the checkpoint together. The MySQL primary key
+// makes replay after a lost acknowledgement safe without re-running the model.
+function bmArchiveRecord(kind, seq, detail) {
+  const queue = bmRun.outbox;
+  if (queue && !queue.some(r => r.kind === kind && r.seq === seq))
+    queue.push({runId:bmRun.id, kind, seq, at:new Date().toISOString(), detail});
+}
+function bmHandDetail(hand, block, rotation, actions) {
+  return {block:block+1, rotation:rotation+1, board:[...hand.board],
+    seats:hand.seats.map(({participant,pos,holeCards,totalContrib},i) => ({participant,pos,holeCards,
+      contributed:totalContrib/10, net:hand.result?.[i].net ?? null})),
+    actions:hand.history.map((a,i) => ({...a, requestedAmount:actions[i].amount, ...(actions[i].rationale && {rationale:actions[i].rationale})}))};
+}
+function bmRebuildHand(deal, rotation, actions) {
+  const hand = bmCreateHand(deal, rotation);
+  for (const action of actions) bmApply(hand, action);
+  return hand;
+}
+function bmArchiveSummary(status) {
+  if (!bmRun.outbox) return;
+  const hands = Object.entries(bmRun.inProgress).map(([key, actions]) => {
+    const rotation = Number(key), block = bmRun.block;
+    const deals = bmDeals ?? JSON.parse(localStorage.getItem(bmDealsKey(bmRun.id)));
+    return bmHandDetail(bmRebuildHand(deals[block], rotation, actions), block, rotation, actions);
+  });
+  const current = hands.length > 1 ? hands : hands[0] ?? null;
+  const live = bmLiveScores(bmRun);
+  const scores = bmRun.scores.map((s,participant) => ({...s, positions:{...s.positions}, participant,
+    bb100:s.hands ? 100*s.net/s.hands : 0, liveHands:live[participant].hands, liveNet:live[participant].net}));
+  const paused = status === 'paused';
+  bmArchiveRecord(paused ? 'pause' : 'finish', paused ? bmRun.requests : 0, {status, blocks:bmRun.block, requests:bmRun.requests, scores, current});
+}
+class BmArchiveError extends Error {}
+let bmArchiveWriter;
+function bmFlushArchive() {
+  // Several rotations can settle before the first acknowledgement arrives.
+  return bmArchiveWriter ??= bmDrainArchive().finally(() => { bmArchiveWriter = null; });
+}
+async function bmDrainArchive() {
+  while (bmRun.outbox?.length) {
+    const record = bmRun.outbox[0];
+    try {
+      const res = await fetch(bmLocalRoute('archive'), {method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(record), credentials:'omit', redirect:'error', signal:AbortSignal.timeout(10000)});
+      if (!res.ok || (await res.json()).saved !== true) throw Error();
+    } catch { throw new BmArchiveError('数据库写入未确认，记录已保留在本机；检查 MySQL 后可重试写入'); }
+    bmRun.outbox.shift(); bmCheckpoint();
+  }
+}
+async function bmRetryArchive() {
+  await bmLocked(async () => {
+    const saved = bmReadCheckpoint();
+    if (saved?.id !== bmRun?.id) throw Error('评测进度已变化，请刷新页面。');
+    bmRun = saved; bmPhase = saved.finished ? 'finished' : 'paused';
+    try {
+      await bmFlushArchive();
+      bmMessage = saved.finished ? '评测已结束，归档已写入。' : '归档已写入；可继续当前评测。';
+    } finally { bmRender(); }
+  });
 }
 function bmPublicConfigs(configs) {
   if (!Array.isArray(configs) || configs.length < 2 || configs.length > 6) throw Error('请选择 2–6 位选手。');
@@ -9805,15 +9941,17 @@ function bmPublicConfigs(configs) {
     return {name, provider, model, endpoint};
   });
 }
-function bmAcceptResult(result) {
-  bmRun.partial.push(result); bmRun.rotation++;
-  if (bmRun.rotation < bmRun.configs.length) return;
+function bmAcceptResult(rotation, result) {
+  bmRun.partial[rotation] = result;
+  delete bmRun.inProgress[rotation];
+  if (bmRun.partial.filter(Boolean).length !== bmRun.configs.length) return;
+  // Credit the complete block in schedule order, not network completion order.
   for (const hand of bmRun.partial) for (const {participant, pos, net} of hand) {
     const s = bmRun.scores[participant];
     s.hands++; s.net = abBB(s.net + net); s.profitable += Number(net > 0);
     s.positions[pos] = abBB((s.positions[pos] ?? 0) + net);
   }
-  bmRun.partial = []; bmRun.rotation = 0; bmRun.block++;
+  bmRun.partial = []; bmRun.block++;
 }
 async function bmLocked(fn) {
   if (!navigator.locks) throw Error('请通过 localhost 牌桌服务或 HTTPS 打开评测。');
@@ -9822,25 +9960,54 @@ async function bmLocked(fn) {
     return fn();
   });
 }
+async function bmPlayRotation(configs, block, rotation, signal) {
+  const actions = bmRun.inProgress[rotation] ??= [];
+  const hand = bmRebuildHand(bmDeals[block], rotation, actions);
+  while (!hand.result && !signal.aborted) {
+    const seat = hand.seats[hand.actor], config = configs[seat.participant];
+    const request = ++bmRun.requests;
+    bmActors.set(rotation, `轮换 ${rotation+1}：${config.name} · ${seat.pos.toUpperCase()}`);
+    bmCheckpoint(); bmRender();
+    const observation = bmObservation(hand);
+    const trace = `[评测 #${request} · 第 ${block+1} 副 / 轮换 ${rotation+1} · ${config.provider}/${config.model} · ${seat.pos.toUpperCase()}]`;
+    console.log(trace, 'input', JSON.stringify(observation));
+    try {
+      const reply = await bmRequest(config, observation, signal);
+      if (signal.aborted) { console.log(trace, 'cancelled'); return; }
+      bmApply(hand, reply); actions.push(reply);
+      console.log(trace, 'output', JSON.stringify(reply));
+    } catch (err) {
+      if (signal.aborted) { console.log(trace, 'cancelled'); return; }
+      console.warn(trace, 'error', err.message);
+      err.seatFailure = {name:config.name, provider:config.provider, model:config.model, pos:seat.pos,
+        request, block:block+1, rotation:rotation+1, reason:err.message, upstreamDetail:err.upstreamDetail};
+      throw err;
+    } finally { bmActors.delete(rotation); }
+  }
+  if (!hand.result) return;
+  if (bmRun.outbox) bmArchiveRecord('hand', block*configs.length+rotation+1, bmHandDetail(hand, block, rotation, actions));
+  bmAcceptResult(rotation, hand.result);
+  if (bmRun.block === bmRun.count) { bmRun.finished = true; bmArchiveSummary('completed'); }
+  bmCheckpoint(); bmRender();
+  await bmFlushArchive();
+}
 async function bmPlay(configs, signal) {
+  await bmFlushArchive();
   while (!signal.aborted && bmRun.block < bmRun.count) {
-    const hand = bmCreateHand(bmDeals[bmRun.block], bmRun.rotation);
-    for (const action of bmRun.actions) bmApply(hand, action);
-    while (!hand.result) {
-      const seat = hand.seats[hand.actor], config = configs[seat.participant];
-      bmActor = `${config.name} · ${seat.pos.toUpperCase()}`; bmRun.requests++;
-      bmCheckpoint(); bmRender();
-      const reply = await bmRequest(config, bmObservation(hand), signal);
-      if (signal.aborted) return;
-      const action = {action:reply.action, amount:reply.amount};
-      bmApply(hand, action); bmRun.actions.push(action);
+    const block = bmRun.block, queue = configs.map((_,i) => i).filter(i => !bmRun.partial[i]);
+    const stop = new AbortController(), combined = AbortSignal.any([signal, stop.signal]);
+    let failure;
+    async function worker() {
+      try {
+        while (!combined.aborted && queue.length) await bmPlayRotation(configs, block, queue.shift(), combined);
+      } catch (err) { failure ??= err; stop.abort(); }
     }
-    bmAcceptResult(hand.result); bmRun.actions = [];
-    if (bmRun.block === bmRun.count) bmRun.finished = true;
-    bmCheckpoint();
+    // Join every worker before releasing the cross-tab lock or replacing the run.
+    await Promise.all(Array.from({length:Math.min(bmRun.concurrency,queue.length)}, worker));
+    if (failure) throw failure;
   }
 }
-async function bmLaunch(configs, count) {
+async function bmLaunch(configs, count, concurrency) {
   if (bmController) throw Error('评测正在运行或正在暂停，请稍后再试。');
   const seats = bmPublicConfigs(configs);
   const controller = new AbortController();
@@ -9848,35 +10015,52 @@ async function bmLaunch(configs, count) {
   try {
     await bmLocked(async () => {
       const saved = bmReadCheckpoint();
+      concurrency ??= count === undefined ? saved?.concurrency : 2;
+      if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 6) throw Error('并发手数应为 1–6。');
       if (count !== undefined) {
         if (!Number.isInteger(count) || count < 1 || count > 1000) throw Error('基础牌数应为 1–1000。');
         if (saved && !saved.finished) throw Error('还有未结束的评测，请先恢复或结束它。');
+        if (saved?.outbox?.length) throw Error('上场评测还有待写入的数据库记录，请先重试写入。');
         const id = abCaptureId();
         const deals = bmMakeSchedule(seats.length, count);
-        const run = {id, configs:seats, count, block:0, rotation:0, requests:0, finished:false, partial:[], actions:[],
+        const run = {id, configs:seats, count, concurrency, block:0, requests:0, finished:false, partial:[], inProgress:{},
           scores:seats.map(() => ({hands:0, net:0, profitable:0, positions:{}}))};
+        if (bmArchiveEnabled) run.outbox = [{runId:id, kind:'start', seq:0, at:new Date().toISOString(),
+          detail:{count, players:seats.map(({name,provider,model}) => ({name,provider,model}))}}];
         localStorage.setItem(bmDealsKey(id), JSON.stringify(deals));
         localStorage.setItem(bmCheckpointKey, JSON.stringify(run));
         if (saved) localStorage.removeItem(bmDealsKey(saved.id));
         bmRun = run; bmDeals = deals;
       } else {
         if (!saved || saved.finished || saved.id !== bmRun?.id || JSON.stringify(saved.configs) !== JSON.stringify(seats)) throw Error('评测配置或进度已变化，请刷新页面。');
-        bmRun = saved; bmDeals = JSON.parse(localStorage.getItem(bmDealsKey(saved.id)));
+        bmRun = saved; bmRun.concurrency = concurrency; bmDeals = JSON.parse(localStorage.getItem(bmDealsKey(saved.id)));
         if (!Array.isArray(bmDeals) || bmDeals.length !== saved.count) throw Error('找不到这次评测的预发牌，不能用新牌代替。');
       }
-      bmPhase = 'running'; bmMessage = '';
+      bmPhase = 'running'; bmMessage = ''; bmRender();
+      let archiveFailed = false;
       try { await bmPlay(configs, controller.signal); }
-      catch (err) { if (!controller.signal.aborted) bmMessage = `已暂停：${err.message}。重试将从当前行动继续。`; }
+      catch (err) {
+        archiveFailed = err instanceof BmArchiveError;
+        if (archiveFailed) bmMessage = err.message;
+        else if (!controller.signal.aborted) {
+          if (err.seatFailure) bmPanel.showFailure(err.seatFailure);
+          bmMessage = `已暂停：${err.message}。已确认的行动保留，继续时仅重试未确认的行动。`;
+        }
+      }
       finally {
-        bmPhase = bmRun.finished ? 'finished' : 'paused'; bmActor = '';
+        if (!bmRun.finished && bmRun.outbox) { bmArchiveSummary('paused'); bmCheckpoint(); }
+        if (bmRun.outbox?.length && !archiveFailed) {
+          try { await bmFlushArchive(); } catch (err) { bmMessage += ` ${err.message}`; }
+        }
+        bmPhase = bmRun.finished ? 'finished' : 'paused'; bmActors.clear();
         if (!bmMessage && bmRun.finished) bmMessage = '全部换位已完成。';
         bmRender();
       }
     });
   } finally { bmController = null; }
 }
-function bmStart(configs, count) { return bmLaunch(configs, count); }
-function bmResume(configs) { return bmLaunch(configs); }
+function bmStart(configs, count, concurrency) { return bmLaunch(configs, count, concurrency); }
+function bmResume(configs, concurrency) { return bmLaunch(configs, undefined, concurrency); }
 function bmPause() {
   if (bmPhase !== 'running') return;
   bmMessage = '已暂停；中断的请求可能已计费，继续时重试当前行动。';
@@ -9885,21 +10069,23 @@ function bmPause() {
 async function bmFinish() {
   if (!bmRun || bmRun.finished) return;
   const finish = () => {
-    bmRun.finished = true; bmCheckpoint(); bmActor = ''; bmPhase = 'finished';
+    bmArchiveSummary('stopped');
+    bmRun.finished = true; bmCheckpoint(); bmActors.clear(); bmPhase = 'finished';
     bmMessage = '已结束；未完成整轮换位的基础牌不计入排名。'; bmRender();
   };
   if (bmPhase === 'running') { bmController.abort(); finish(); }
-  else await bmLocked(() => {
+  else await bmLocked(async () => {
     const saved = bmReadCheckpoint();
     if (saved?.id !== bmRun.id) throw Error('已有另一场评测，请刷新页面。');
     bmRun = saved; finish();
+    try { await bmFlushArchive(); } finally { bmRender(); }
   });
 }
 document.addEventListener('DOMContentLoaded', () => {
   try {
     const saved = bmReadCheckpoint();
     if (saved) {
-      bmRestoreForm(saved.configs, saved.count);
+      bmPanel.restore(saved.configs, saved.count, saved.concurrency);
       bmRun = saved; bmPhase = saved.finished ? 'finished' : 'paused';
       bmMessage = saved.finished ? '已载入上次评测结果。' : '已恢复进度；确认密钥后继续，未确认返回的行动可能需要再次计费。';
     }
@@ -11929,10 +12115,11 @@ const bmPanel = (() => {
   const seats = el('bmSeats'), count = el('bmCount'), players = el('bmPlayers');
   const cards = () => Array.from(seats.children);
   const field = (card, id) => card.querySelector(`[data-field="${id}"]`);
+  const serverKeyConfigured = document.querySelector('meta[name="benchmark-minimax-key-configured"]')?.content === 'true';
   const providers = {chatgpt:'ChatGPT 套餐', minimax:LLM_PROVIDERS.minimax.label,
     bailian:LLM_PROVIDERS.bailian.label, openai:'OpenAI 兼容接口'};
   const pending = new Set();
-  let phase = 'idle', models = [], looking = false;
+  let phase = 'idle', models = null, looking = false;
   const active = () => phase === 'running' || phase === 'paused';
   const locked = () => active() || pending.has('start');
   const saved = (p, prop) => {
@@ -11955,14 +12142,19 @@ const bmPanel = (() => {
     const canOmit = p === 'openai' && localEndpoint(endpoint);
     source.options[1].disabled = !canSave; source.options[2].disabled = !canOmit;
     if (source.selectedOptions[0]?.disabled) source.value = 'manual';
-    get('name').disabled = get('provider').disabled = fixed;
-    showField(get('model'), !chat, fixed); showField(get('plan'), chat, fixed);
+    get('name').disabled = get('provider').disabled = get('model').disabled = fixed;
+    showField(get('customModel'), !chat && !get('model').value, fixed);
     showField(get('endpoint'), !chat, fixed); showField(source, !chat, secretLocked);
-    showField(get('key'), !chat && source.value === 'manual', secretLocked);
-    get('key').required = !canOmit;
+    const key = get('key'), useSaved = !chat && source.value === 'saved';
+    if (useSaved) key.value = saved(p,'apikey');
+    else if (key.readOnly) key.value = '';
+    key.readOnly = useSaved;
+    showField(key, !chat && (source.value === 'manual' || useSaved), secretLocked);
+    key.required = !canOmit;
   }
   function controls() {
     players.disabled = count.disabled = locked();
+    el('bmConcurrency').disabled = phase === 'running' || (!active() && pending.has('start'));
     cards().forEach(syncCard);
     const toggle = (id, visible, busy) => { el(id).hidden = !visible; el(id).disabled = !visible || busy; };
     toggle('bmStartBtn', !active(), pending.has('start'));
@@ -11977,21 +12169,32 @@ const bmPanel = (() => {
     const n = count.valueAsNumber * Number(players.value);
     el('bmEstimate').textContent = Number.isSafeInteger(n) && n > 0 ? `预计 ${players.value} × ${count.value} = ${n} 手` : '请输入正整数基础牌数';
   }
-  function setPlan(card, options, selected) {
-    const plan = field(card,'plan');
-    plan.replaceChildren(new Option('请选择套餐模型',''), ...options.map(id => new Option(id,id)));
-    plan.value = options.includes(selected) ? selected : options[0] || '';
+  function setModelOptions(card, provider, selected) {
+    const select = field(card,'model'), chat = provider === 'chatgpt';
+    const ids = chat ? [...new Set([...(models || []), ...BM_GPT_MODELS, ...(selected ? [selected] : [])])] : bmModelSuggestions(provider);
+    select.replaceChildren(...ids.map(id => {
+      const unavailable = chat && models !== null && !models.includes(id);
+      const option = new Option(unavailable ? `${id}（套餐未提供）` : id, id);
+      option.disabled = unavailable;
+      return option;
+    }));
+    if (chat) select.prepend(new Option('请选择套餐模型', ''));
+    else select.add(new Option('自定义模型 ID…', ''));
+    select.required = chat;
+    select.value = ids.includes(selected) ? selected : (chat && models?.[0]) || '';
+    if (!chat) field(card,'customModel').value = select.value ? '' : selected;
   }
   function configure(card, config) {
     const get = id => field(card,id), p = get('provider').value, meta = LLM_PROVIDERS[p];
-    get('endpoint').value = config?.endpoint ?? (meta ? saved(p,'base') || meta.defaultBase : p === 'openai' ? 'http://localhost:11434/v1/chat/completions' : '');
-    get('model').value = config?.model ?? (meta ? saved(p,'model') || meta.defaultModel : '');
-    get('model').placeholder = p === 'openai' ? '填写服务端的模型 ID' : '';
-    card.querySelector('datalist').replaceChildren(...(meta?.modelSuggestions || []).map(id => new Option(id,id)));
-    const planId = p === 'chatgpt' ? config?.model || battleChatGPTModel : '';
-    setPlan(card, [...new Set([...models, ...(planId ? [planId] : [])])], planId);
+    get('endpoint').readOnly = p === 'minimax';
+    get('endpoint').value = config?.endpoint ?? (p === 'minimax' ? meta.defaultBase : meta ? saved(p,'base') || meta.defaultBase : p === 'openai' ? 'http://localhost:11434/v1/chat/completions' : '');
+    setModelOptions(card, p, config?.model ?? (meta ? saved(p,'model') || meta.defaultModel : p === 'chatgpt' ? battleChatGPTModel : ''));
     get('key').value = ''; get('key').placeholder = meta?.keyPlaceholder || '本机接口可留空';
-    get('source').value = 'manual';
+    const serverKey = get('source').querySelector('[value="server"]');
+    serverKey.hidden = p !== 'minimax';
+    serverKey.disabled = serverKey.hidden || !serverKeyConfigured;
+    serverKey.textContent = serverKeyConfigured ? '服务器密钥（MINIMAX_API_KEY）' : '服务器密钥（未配置 MINIMAX_API_KEY）';
+    get('source').value = !serverKey.disabled && !config ? 'server' : 'manual';
   }
   function addCard(i, config) {
     const card = el('bmSeatTemplate').content.firstElementChild.cloneNode(true);
@@ -12000,10 +12203,9 @@ const bmPanel = (() => {
     const provider = field(card,'provider');
     provider.append(...Object.entries(providers).map(([value,label]) => new Option(label,value)));
     provider.value = config?.provider ?? (i % 2 ? 'bailian' : 'minimax');
-    card.querySelector('datalist').id = `bmSuggestions${i}`;
-    field(card,'model').setAttribute('list', `bmSuggestions${i}`);
     configure(card, config); seats.append(card);
     provider.onchange = () => { configure(card); controls(); };
+    field(card,'model').onchange = () => syncCard(card);
     field(card,'endpoint').oninput = () => { field(card,'key').value = ''; syncCard(card); };
     field(card,'source').onchange = () => { field(card,'key').value = ''; syncCard(card); };
   }
@@ -12014,7 +12216,8 @@ const bmPanel = (() => {
     controls(); estimate();
   }
   players.onchange = resize; count.oninput = estimate;
-  function restore(configs, total) {
+  function restore(configs, total, concurrency) {
+    el('bmConcurrency').value = String(concurrency);
     if (!configs?.length) return;
     seats.replaceChildren(); configs.forEach((config,i) => addCard(i,config));
     players.value = String(configs.length); count.value = total; controls(); estimate();
@@ -12032,9 +12235,11 @@ const bmPanel = (() => {
       } else {
         status.textContent = '正在读取可用模型…';
         models = [...new Set(await bmModels(AbortSignal.timeout(30000)))];
+        const chatCards = cards().filter(c => field(c,'provider').value === 'chatgpt');
+        if (!locked()) chatCards.forEach(c => setModelOptions(c, 'chatgpt', field(c,'model').value));
         if (!models.length) throw Error('未找到套餐模型。');
-        if (!locked()) cards().filter(c => field(c,'provider').value === 'chatgpt').forEach(c => setPlan(c, models, field(c,'plan').value));
-        status.textContent = `已读取 ${models.length} 个套餐模型。`;
+        const missing = [...new Set(chatCards.map(c => field(c,'model').value).filter(id => id && !models.includes(id)))];
+        status.textContent = `已读取 ${models.length} 个套餐模型。` + (missing.length ? `当前套餐不提供：${missing.join('、')}。` : '');
       }
     } catch (e) { status.textContent = `${e?.message || e} 如未授权，请先登录，再读取套餐模型。`; }
     finally { looking = false; controls(); }
@@ -12043,8 +12248,9 @@ const bmPanel = (() => {
   function configs() {
     return cards().map((card,i) => {
       const val = id => field(card,id).value.trim(), provider = val('provider'), name = val('name');
-      const chat = provider === 'chatgpt', model = val(chat ? 'plan' : 'model'), endpoint = chat ? bmLocalRoute('decision') : val('endpoint');
+      const chat = provider === 'chatgpt', model = val('model') || (!chat ? val('customModel') : ''), endpoint = chat ? bmLocalRoute('decision') : val('endpoint');
       const fail = msg => { throw Error(`参赛者 ${i+1}：${msg}`); };
+      if (chat && models && !models.includes(model)) fail(`当前套餐不提供 ${model}，请重新读取套餐模型或改选。`);
       if (!model || !name) fail('请填写参赛名称并选择或输入模型 ID。');
       if (!chat) {
         try { bmTransportEndpoint(endpoint); } catch (e) { fail(e.message); }
@@ -12056,7 +12262,13 @@ const bmPanel = (() => {
         if (!meta || endpoint !== (saved(provider,'base') || meta.defaultBase)) fail('接口与保存的端点不一致，请单独输入密钥。');
         key = saved(provider,'apikey');
       } else if (!chat && val('source') === 'manual') key = val('key');
-      if (!chat && !key && !(provider === 'openai' && localEndpoint(endpoint))) fail('请输入此参赛者的 API Key。');
+      if (provider === 'minimax') {
+        bmLocalRoute('minimax');
+        if (endpoint !== LLM_PROVIDERS.minimax.defaultBase) fail('MiniMax 评测仅支持服务器固定的官方端点，请重新配置评测。');
+        if (!bmSlug(model)) fail('MiniMax 模型 ID 无效。');
+      }
+      const serverKey = provider === 'minimax' && val('source') === 'server';
+      if (!chat && !key && !serverKey && !(provider === 'openai' && localEndpoint(endpoint))) fail('请输入此参赛者的 API Key。');
       return {name,provider,model,endpoint,key};
     });
   }
@@ -12068,43 +12280,155 @@ const bmPanel = (() => {
       const n = count.valueAsNumber;
       if (action === 'start' && (!Number.isSafeInteger(n * cs.length) || !Number.isInteger(n) || n < 1)) throw Error('基础牌数必须为有效正整数。');
       pending.add(action); controls();
-      if (action === 'start') await bmStart(cs,n);
-      else if (action === 'resume') await bmResume(cs);
+      const concurrency = Number(el('bmConcurrency').value);
+      if (action === 'start') await bmStart(cs,n,concurrency);
+      else if (action === 'resume') await bmResume(cs,concurrency);
+      else if (action === 'archive') await bmRetryArchive();
       else if (action === 'pause') await bmPause();
       else await bmFinish();
     } catch (e) { error.textContent = e?.message || String(e); }
     finally { pending.delete(action); controls(); }
   }
   el('bmForm').onsubmit = e => { e.preventDefault(); if (phase !== 'running') invoke(phase === 'paused' ? 'resume' : 'start'); };
+  el('bmArchiveRetry').onclick = () => invoke('archive');
   el('bmPauseBtn').onclick = () => invoke('pause'); el('bmFinishBtn').onclick = () => invoke('finish');
   const num = (value, signed = false) => Number.isFinite(value) ? (signed && value > 0 ? '+' : '') + value.toLocaleString('zh-CN',{maximumFractionDigits:2}) : '—';
+  function participantRow(config) {
+    const tr = document.createElement('tr'), heading = document.createElement('th'); heading.scope = 'row';
+    heading.textContent = config.name;
+    const model = document.createElement('small'); model.textContent = `${providers[config.provider]} · ${config.model}`;
+    heading.append(document.createElement('br'), model); tr.append(heading);
+    return tr;
+  }
+  const failureDialog = el('bmFailureDialog'), failureShow = el('bmFailureShow');
+  failureShow.onclick = () => { if (!failureDialog.open) failureDialog.showModal(); };
+  function showFailure({name, provider, model, pos, request, block, rotation, reason, upstreamDetail}) {
+    el('bmFailureContext').textContent = `${name}（${pos.toUpperCase()}） · ${providers[provider]} / ${model} ｜ 请求 #${request} · 第 ${block} 副 · 轮换 ${rotation}`;
+    el('bmFailureReason').textContent = reason;
+    const upstream = el('bmFailureUpstream');
+    upstream.hidden = provider !== 'minimax';
+    upstream.textContent = upstream.hidden ? '' : upstreamDetail ? `MiniMax 错误详情：${upstreamDetail}` : '未获取到更多 MiniMax 错误说明。';
+    const billing = /\bHTTP 402\b/.test(reason) ? '请检查该密钥的余额、套餐额度及所选模型的使用权限。' : '';
+    el('bmFailureHint').textContent = `${billing}评测已暂停。关闭弹框不会重试；处理后可点「继续测试」重试当前行动。`;
+    failureShow.hidden = false;
+    if (!el('benchmarkPage').hidden) failureShow.onclick();
+  }
   function paint(view) {
-    if (phase !== view.phase) { phase = view.phase; controls(); }
+    if (phase !== view.phase) {
+      phase = view.phase; controls();
+      if (phase === 'running') { failureShow.hidden = true; if (failureDialog.open) failureDialog.close(); }
+    }
     const stateText = {idle:'尚未开始', running:'运行中', paused:'已暂停', finished:'已结束'}[phase];
     const status = [stateText, view.message].filter(Boolean).join(' · ');
     if (el('bmStatus').textContent !== status) el('bmStatus').textContent = status;
     const n = view.configs.length, progress = [`已完成区块 ${view.block} / ${view.count}`, `模型请求 ${view.requests} 次`];
-    if (active() && n && view.block < view.count) progress.push(`区块 ${view.block+1} · 轮换 ${view.rotation+1} / ${n}`);
+    if (active() && n && view.block < view.count) progress.push(`区块 ${view.block+1} · 已结算轮换 ${view.settled} / ${n}`);
     if (view.actor) progress.push(`行动者：${view.actor}`);
     el('bmProgress').textContent = phase === 'idle' ? '' : progress.join(' ｜ ');
+    el('bmArchiveStatus').textContent = !view.archived ? '数据库归档未开启：本场仅保留浏览器进度。' : phase === 'idle' ? '已启用 MySQL 归档。' :
+      view.unsaved ? `待写入 MySQL：${view.unsaved} 条记录。` : '评测记录已写入 MySQL。';
+    el('bmArchiveRetry').hidden = !view.unsaved || phase === 'running';
+    el('bmLive').hidden = !view.live.length;
+    el('bmLiveRows').replaceChildren(...view.live.map(({hands,net}, i) => {
+      const tr = participantRow(view.configs[i]);
+      tr.insertCell().textContent = num(hands);
+      tr.insertCell().textContent = num(net,true);
+      return tr;
+    }));
     const rows = view.rows.filter(row => row.hands > 0);
     el('bmEmpty').hidden = !!rows.length; el('bmReport').hidden = !rows.length;
     el('bmRows').replaceChildren(...rows.map(row => {
-      const tr = document.createElement('tr'), heading = document.createElement('th'); heading.scope = 'row';
-      const config = view.configs[row.participant];
-      heading.textContent = config.name;
-      const model = document.createElement('small'); model.textContent = `${providers[config.provider]} · ${config.model}`;
-      heading.append(document.createElement('br'), model); tr.append(heading);
+      const tr = participantRow(view.configs[row.participant]);
       const positions = Object.entries(row.positions || {}).map(([pos,v]) => `${pos.toUpperCase()} ${num(v,true)}`).join(' · ');
       [num(row.hands),num(row.net,true),num(row.bb100,true),`${num(row.profitable/row.hands*100)}% (${row.profitable}/${row.hands})`,positions || '—'].forEach(text => { tr.insertCell().textContent = text; });
       return tr;
     }));
   }
   resize();
-  return {restore,paint};
+  return {restore,paint,showFailure};
 })();
 function bmPaint(view) { bmPanel.paint(view); }
-function bmRestoreForm(configs,count) { bmPanel.restore(configs,count); }
+// Read-only archive browser; never read the live run or send a model request.
+(() => {
+  const el = id => document.getElementById(id), runs = el('bmHistoryRuns'), hands = el('bmHistoryHands'), detail = el('bmHistoryDetail');
+  const status = el('bmHistoryStatus'), load = el('bmHistoryLoad');
+  const node = (tag, text) => { const n = document.createElement(tag); n.textContent = text; return n; };
+  function button(text, fn) { const b = node('button',text); b.type = 'button'; b.onclick = fn; return b; }
+  function pager(box, page, more, go) {
+    const nav = node('div',''); nav.className = 'bm-controls';
+    if (page > 1) nav.append(button('上一页',() => go(page-1)));
+    nav.append(node('span',`第 ${page} 页`));
+    if (more) nav.append(button('下一页',() => go(page+1)));
+    box.append(nav);
+  }
+  const date = s => new Date(s).toLocaleString('zh-CN'), board = cards => cards.join(' ') || '无公共牌';
+  let pending;
+  async function query(route, input, paint) {
+    pending?.abort();
+    const ctrl = pending = new AbortController(); status.textContent = '正在读取 MySQL…';
+    try {
+      const res = await fetch(bmLocalRoute(route), {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(input),
+        credentials:'omit', redirect:'error', cache:'no-store', signal:AbortSignal.any([ctrl.signal,AbortSignal.timeout(10000)])});
+      if (!res.ok) throw Error(res.status === 503 ? 'MySQL 不可用，请检查本地数据库配置和服务。' : `评测查询失败（HTTP ${res.status}）。`);
+      const data = await res.json();
+      if (!ctrl.signal.aborted) { status.textContent = ''; paint(data); }
+    } catch (err) { if (!ctrl.signal.aborted) status.textContent = err.message || '无法读取评测记录。'; }
+  }
+  function showRuns(page) {
+    hands.replaceChildren(); detail.replaceChildren(); runs.replaceChildren();
+    return query('runs',{page},({rows,hasMore}) => {
+      if (!rows.length) { runs.append(node('p','没有已归档的评测场次。')); return; }
+      const list = node('ul',''); runs.append(list);
+      for (const run of rows) {
+        const {players,count} = run.config;
+        const state = {completed:'已完成', stopped:'提前结束', paused:'最近快照：暂停'}[run.lastStatus] || '未归档结束记录';
+        const li = node('li',''); list.append(li);
+        li.append(button(`${date(run.startedAt)} · ${players.map(p => p.name).join(' / ')}`,() => showHands(run,1)),
+          node('span',` ｜ ${state} · 已归档 ${run.settled} / ${count*players.length} 手`));
+      }
+      pager(runs,page,hasMore,showRuns);
+    });
+  }
+  function showHands(run, page) {
+    const {players,count} = run.config;
+    hands.replaceChildren(node('h4','场次概览'),node('p',`${date(run.startedAt)} · ${run.runId} · ${count} 副基础牌`)); detail.replaceChildren();
+    for (const [i,p] of players.entries()) {
+      const s = run.scores?.find(s => s.participant === i);
+      hands.append(node('p',`${p.name} · ${p.provider}/${p.model} ｜ ${s ? `快照正式成绩 ${s.hands} 手，${s.net} BB，${Number(s.bb100.toFixed(2))} BB/100；含未完整轮换 ${s.liveNet} BB` : '暂无成绩快照'}`));
+    }
+    hands.append(node('h4','已结算手牌'));
+    return query('hands',{runId:run.runId,page},({rows,hasMore,pending = []}) => {
+      const handButton = h => button(`第 ${h.block} 副 · 轮换 ${h.rotation} ｜ ${board(h.board)} ｜ ${h.actionCount} 次行动`,() => showHand(run,h.seq));
+      const list = node('ol',''); hands.append(list);
+      for (const h of rows) {
+        const li = node('li',''); list.append(li); li.append(handButton(h));
+      }
+      if (!rows.length) hands.append(node('p','本场暂无已结算手牌。'));
+      pager(hands,page,hasMore,n => showHands(run,n));
+      if (pending.length) hands.append(node('h4','未结算手牌（最近归档快照）'), ...pending.map(handButton));
+    });
+  }
+  function showHand(run, seq) {
+    detail.replaceChildren();
+    return query('hand',{runId:run.runId,seq}, h => {
+      detail.append(node('h4',`第 ${h.block} 副 · 轮换 ${h.rotation} · 单手详情`),node('p',`公共牌：${board(h.board)}`));
+      const who = s => `${s.pos.toUpperCase()} · ${run.config.players[s.participant].name}`;
+      for (const s of h.seats) detail.append(node('p',`${who(s)} ｜ 底牌 ${s.holeCards.join(' ')} ｜ 投入 ${s.contributed} BB ｜ 净盈亏 ${s.net === null ? '未结算' : `${s.net} BB`}`));
+      detail.append(node('h4','逐步行动与 AI 决策依据'));
+      const list = node('ol',''); detail.append(list);
+      const streets = {preflop:'翻前',flop:'翻牌',turn:'转牌',river:'河牌'};
+      const moves = {fold:'弃牌',check:'过牌',call:'跟注',bet:'下注',raise:'加注',allin:'全下'};
+      for (const a of h.actions) {
+        const li = node('li',`${streets[a.street]} · ${who(h.seats.find(s => s.pos === a.pos))} · ${moves[a.action]} ${a.amount} BB（请求金额 ${a.requestedAmount} BB）`);
+        li.append(node('p',`决策依据：${a.rationale || '未记录'}`)); list.append(li);
+      }
+      detail.scrollIntoView({block:'start'});
+    });
+  }
+  load.disabled = !bmArchiveEnabled;
+  if (!bmArchiveEnabled) status.textContent = '请从已配置 MySQL 的本机牌桌服务打开。';
+  load.onclick = () => showRuns(1);
+})();
 </script>
 
 </body>

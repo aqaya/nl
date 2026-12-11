@@ -8,18 +8,18 @@ import { battleServer } from './battle-server.mjs';
 
 const html = await readFile(new URL('./poker-range-analyzer.html', import.meta.url), 'utf8');
 const transport = html.slice(html.indexOf('const LLM_EFFORT_SIMPLE'), html.indexOf('let llmRequestId'));
-const browser = (fetch, origin = 'http://127.0.0.1:8787', extras = {}) => runInNewContext(transport + '\n;({ bmModels, bmRequest })', {
+const browser = (fetch, origin = 'http://127.0.0.1:8787', extras = {}) => runInNewContext(transport + '\n;({ bmModels, bmRequest, bmModelSuggestions })', {
   fetch, location: new URL(origin), URL, TextDecoder, TextEncoder, AbortController, AbortSignal,
   console: { log: assert.fail, warn: assert.fail, error: assert.fail }, ...extras,
 });
-const decision = { action: 'raise', amount: 3.5 };
+const decision = { action: 'raise', amount: 3.5, rationale:'用加注向听牌收取价格。' };
 const observation = Object.freeze({ seat: 'btn', legalActions: ['raise', 'fold'] });
 const local = Object.freeze({ name: 'local', provider: 'openai', model: 'served-name', endpoint: 'http://127.0.0.1:5000/exact/path' });
 const json = value => new Response(JSON.stringify(value));
 const completion = text => json({ choices: [{ message: { content: text }, finish_reason: 'stop' }] });
 const plain = value => JSON.parse(JSON.stringify(value)); // compare across VM realms
 
-async function serve(t) {
+async function serve(t, mini = {}) {
   const calls = [], logs = [];
   const state = { sharing: true, slugs: ['arena', 'second', 'second'], text: JSON.stringify(decision), lists: 0 };
   const client = {
@@ -27,7 +27,7 @@ async function serve(t) {
     listModels: async ({ signal }) => { signal.throwIfAborted(); state.lists++; return state.slugs.map(slug => ({ slug, displayName: 'private' })); },
     streamResponse: async opts => { calls.push(opts); return state.respond ? state.respond(opts) : { text: state.text }; },
   };
-  const server = battleServer({ client, logger: record => logs.push(record), history: { close: async () => {} } });
+  const server = battleServer({ client, logger: record => logs.push(record), history: { close: async () => {} }, minimaxApiKey: '', minimaxFetch: assert.fail, ...mini });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
@@ -66,7 +66,11 @@ test('loopback catalog, per-request authorization and isolation from normal batt
   assert.equal((await post('decision', { model: 'second', observation })).status, 403);
   assert.equal(state.lists, lists);
   assert.equal(calls.length, 1);
-  assert.deepEqual(logs, []);
+  assert.deepEqual(logs.map(r => [r.route,r.provider,r.event]), [['benchmark','chatgpt','model_call'],['benchmark','chatgpt','model_output']]);
+  assert.equal(logs[0].requestId, logs[1].requestId);
+  assert.deepEqual(logs[0].input, {model:'second', instructions:calls[0].instructions, input:calls[0].input});
+  assert.deepEqual(JSON.parse(logs[1].output), decision);
+  assert.doesNotMatch(JSON.stringify(logs), /secret|private|other\.invalid/);
   await fetch(origin + '/api/battle', { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
     body: JSON.stringify({ kind: 'decision', prompt: 'ordinary' }) });
   assert.equal(calls[1].model, 'arena');
@@ -74,7 +78,7 @@ test('loopback catalog, per-request authorization and isolation from normal batt
 
 test('reject nonlocal host, wrong origin/method, extra credentials, URLs or history fields before SDK lookup', async t => {
   const { origin, post, state, calls } = await serve(t);
-  for (const route of ['models', 'decision']) {
+  for (const route of ['models', 'decision', 'minimax']) {
     assert.equal((await fetch(`${origin}/api/benchmark/${route}`)).status, 404);
     const forged = request(`${origin}/api/benchmark/${route}`, { method: 'POST', headers: { Host: 'evil.invalid', Origin: 'http://evil.invalid', 'Content-Type': 'application/json' } });
     forged.end('{}');
@@ -94,6 +98,20 @@ test('reject nonlocal host, wrong origin/method, extra credentials, URLs or hist
   assert.equal(calls.length, 0);
 });
 
+test('benchmark history reads validate local requests and never call a model', async t => {
+  const {post,logs} = await serve(t);
+  const runId='00000000-0000-4000-8000-000000000001';
+  for (const [route,payload] of [['runs',{page:1}],['hands',{runId,page:1}],['hand',{runId,seq:6000}]]) {
+    assert.equal((await post(route,payload,{Origin:'https://other.invalid'})).status,403);
+    assert.equal((await post(route,{...payload,other:1})).status,400);
+    assert.equal((await post(route,payload)).status,503);
+  }
+  assert.equal((await post('hand',{runId,seq:6001})).status,400);
+  assert.equal((await post('hands',{runId:'not-a-uuid',page:1})).status,400);
+  assert.equal((await post('runs',{page:0})).status,400);
+  assert.deepEqual(logs,[]);
+});
+
 test('direct provider envelopes, defaults and credentials stay confined to the chosen full endpoint', async () => {
   const results = [];
   const b = browser((url, opts) => {
@@ -105,23 +123,162 @@ test('direct provider envelopes, defaults and credentials stay confined to the c
   });
   const custom = 'https://custom.invalid/provider/full?api-version=1';
   for (const profile of [local, { ...local, endpoint: custom, key: 'openai-key' },
-    { provider: 'bailian', endpoint: custom, key: 'bailian-key' }, { provider: 'minimax', key: 'minimax-key' }]) {
+    { provider: 'bailian', endpoint: custom, key: 'bailian-key' }]) {
     assert.deepEqual(plain(await b.bmRequest(Object.freeze(profile), observation)), decision);
   }
-  assert.deepEqual(results.map(r => r.url), [local.endpoint, custom, custom, 'https://api.minimax.cn/anthropic/v1/messages']);
+  assert.deepEqual(results.map(r => r.url), [local.endpoint, custom, custom]);
   assert.deepEqual(results.map(r => [r.headers.Authorization, r.headers['x-api-key']]), [[undefined, undefined], ['Bearer openai-key', undefined],
-    [undefined, 'bailian-key'], [undefined, 'minimax-key']]);
+    [undefined, 'bailian-key']]);
   for (const { payload } of results) {
     assert.equal(payload.system || payload.messages[0].content, results[0].payload.messages[0].content);
     assert.equal(payload.messages.at(-1).content, JSON.stringify(observation));
     assert.doesNotMatch(JSON.stringify(payload), /-key/);
   }
-  assert.equal(results[2].payload.thinking.type, 'enabled'); assert.equal(results[3].payload.thinking.type, 'adaptive');
+  assert.equal(results[2].payload.thinking.type, 'enabled');
   for (const endpoint of ['http://127.0.0.1.invalid/x', 'http://192.168.1.1/x', '/relative', 'https://user@remote.invalid/x', 'ftp://localhost/a']) {
     await assert.rejects(b.bmRequest({ ...local, endpoint }, observation));
   }
   await assert.rejects(browser(assert.fail, 'https://remote.invalid').bmModels(), /本机/);
-  assert.equal(results.length, 4);
+  assert.equal(results.length, 3);
+});
+
+test('GPT presets send distinct model IDs through their selected providers', async t => {
+  const { state, origin, calls } = await serve(t);
+  const gpt = ['gpt-6.2-sol', 'gpt-6.2-terra'];
+  state.slugs = [...gpt];
+  const plan = browser((url, opts) => fetch(url, { ...opts, headers: { ...opts.headers, Origin: origin } }), origin);
+  assert.deepEqual(plain(await plan.bmModels()), gpt);
+  for (const model of gpt) await plan.bmRequest({ provider: 'chatgpt', model }, observation);
+  state.slugs = [gpt[0]];
+  await assert.rejects(plan.bmRequest({ provider: 'chatgpt', model: gpt[1] }, observation), /403/);
+  assert.deepEqual(calls.map(c => c.model), gpt);
+
+  for (const model of gpt) {
+    const b = browser((url, opts) => {
+      const body = JSON.parse(opts.body);
+      assert.equal(body.model, model);
+      assert.equal(url, local.endpoint);
+      assert.equal(opts.headers.Authorization, 'Bearer test-key');
+      assert.equal(body.max_completion_tokens, 2048);
+      assert.ok(!('max_tokens' in body));
+      return completion(JSON.stringify(decision));
+    });
+    assert.ok(b.bmModelSuggestions('openai').includes(model));
+    assert.deepEqual(plain(await b.bmRequest({ ...local, model, key: 'test-key' }, observation)), decision);
+  }
+});
+
+test('MiniMax calls go through the local server, with server or seat credentials and no ChatGPT session', async t => {
+  const upstream = [];
+  const ok = () => json({content:[{type:'thinking',thinking:'private'}, {type:'text',text:JSON.stringify(decision)}]});
+  let respond = ok;
+  const {state, origin, logs, post} = await serve(t, { minimaxApiKey: 'server-secret', minimaxFetch: (url, opts) => {
+    upstream.push([url, opts]); return respond();
+  }});
+  state.sharing = false;
+  const wires = [];
+  const b = browser((url, opts) => {
+    wires.push([url, opts.headers, JSON.parse(opts.body)]);
+    return fetch(url, {...opts, headers:{...opts.headers, Origin:origin}});
+  }, origin);
+  for (const [model, key] of [['MiniMax-M3', undefined], ['MiniMax-M4', 'seat-secret'], ['MiniMax-M3.1-Flash', undefined]]) {
+    assert.ok(b.bmModelSuggestions('minimax').includes(model));
+    assert.deepEqual(plain(await b.bmRequest({provider:'minimax', model, key}, observation)), decision);
+    const [url, headers, payload] = wires.at(-1);
+    assert.equal(url, origin+'/api/benchmark/minimax');
+    assert.equal(headers['x-api-key'], key);
+    assert.deepEqual(payload, {model, observation});
+    const [dest, opts] = upstream.at(-1), body = JSON.parse(opts.body);
+    assert.equal(dest, 'https://api.minimax.cn/anthropic/v1/messages');
+    assert.equal(opts.headers['x-api-key'], key || 'server-secret');
+    assert.equal(opts.redirect, 'error'); assert.equal(body.model, model);
+    assert.deepEqual(body.messages, [{role:'user',content:JSON.stringify(observation)}]);
+    assert.deepEqual(body.thinking, {type:'adaptive'});
+    assert.equal(body.max_tokens, 8192);
+    assert.equal(body.output_config?.effort, model.endsWith('Flash') ? 'low' : undefined);
+  }
+  assert.doesNotMatch(JSON.stringify(wires), /server-secret/);
+  const payload = {model:'MiniMax-M3', observation};
+  await assert.rejects(browser(assert.fail, 'https://remote.invalid').bmRequest({provider:'minimax'}, observation), /本机/);
+  for (const extra of [{ endpoint:'https://other.invalid' }, {key:'private'}, {instructions:'private'}]) {
+    assert.equal((await post('minimax', {...payload, ...extra})).status, 400);
+  }
+  assert.equal(upstream.length, 3);
+  for (const [status, makeResponse] of [[429, () => new Response('private', {status:429})], [502, () => json({content:[]})],
+    [502, () => new Response('x'.repeat(300000))]]) {
+    respond = makeResponse;
+    const res = await post('minimax', payload);
+    assert.equal(res.status, status); assert.doesNotMatch(await res.text(), /private|secret/);
+  }
+  const page = await (await fetch(origin)).text();
+  assert.match(page, /benchmark-minimax-key-configured" content="true"/);
+  assert.doesNotMatch(page, /server-secret/);
+  respond = () => new Response('private upstream error', {status:401});
+  for (const [key, message] of [[undefined, /401：MiniMax 拒绝了服务器的 API Key/], ['seat-secret', /401：MiniMax 拒绝了该座位的 API Key/]]) {
+    await assert.rejects(b.bmRequest({provider:'minimax', model:payload.model, key}, observation), message);
+  }
+  const noKey = await serve(t);
+  assert.match(await (await fetch(noKey.origin)).text(), /benchmark-minimax-key-configured" content="false"/);
+  const missing = browser((url, opts) => fetch(url, {...opts, headers:{...opts.headers, Origin:noKey.origin}}), noKey.origin);
+  await assert.rejects(missing.bmRequest({provider:'minimax', model:payload.model}, observation), /503：服务器未配置 MINIMAX_API_KEY/);
+  assert.equal(state.lists, 0);
+  assert.deepEqual(logs.filter(r => r.event === 'model_call').map(r => r.input), upstream.map(([,opts]) => JSON.parse(opts.body)));
+  assert.deepEqual(logs.slice(0,2).map(r => r.event), ['model_call','model_output']);
+  assert.equal(logs.at(-1).event, 'model_error'); assert.equal(logs.at(-1).status, 401);
+  assert.equal(logs.at(-1).requestId, logs.at(-2).requestId);
+  const {request, response} = logs[1].exchange;
+  assert.deepEqual(request, {method:'POST',url:upstream[0][0],headers:{...upstream[0][1].headers,'x-api-key':'[已隐藏]'},body:JSON.parse(upstream[0][1].body)});
+  assert.equal(response.body, await ok().text()); assert.equal(response.complete, true);
+  assert.equal(response.status, 200); assert.equal(response.headers['content-type'],ok().headers.get('content-type'));
+  assert.equal(logs.at(-1).exchange.response.body, 'private upstream error');
+  const oversized = logs.find(r => r.exchange?.response?.complete === false);
+  assert.equal(oversized.exchange.response.body.length, 256 * 1024);
+  assert.doesNotMatch(JSON.stringify(logs), /seat-secret|server-secret|upstreamDetail/);
+});
+
+test('MiniMax 502 reports the failing stage to the browser without exposing upstream data or retrying', async t => {
+  let respond, calls = 0;
+  const {origin} = await serve(t, {minimaxApiKey:'server-secret', minimaxFetch: () => { calls++; return respond(); }});
+  const b = browser((url, opts) => fetch(url, {...opts, headers:{...opts.headers, Origin:origin}}), origin);
+  const cases = [
+    [() => new Response('private', {status:400}), /上游返回 HTTP 400/],
+    [() => { throw new TypeError('private', {cause:{code:'ENOTFOUND'}}); }, /传输中断（ENOTFOUND）/],
+    [() => new Response('private'), /上游响应不是有效 JSON/],
+    [() => json({base_resp:{status_code:2013,status_msg:'private'}}), /上游业务错误，错误码 2013/],
+    [() => json({type:'error', error:{message:'private'}}), /上游返回错误/],
+    [() => json({stop_reason:'max_tokens',content:[{type:'text',text:'private'}]}), /max_tokens 上限/],
+    [() => json({content:[{type:'thinking',thinking:'private'}]}), /未返回决策文本/],
+    [() => json({content:[{type:'text',text:'private'}]}), /决策格式无效/],
+  ];
+  for (const [makeResponse, reason] of cases) {
+    respond = makeResponse;
+    await assert.rejects(b.bmRequest({provider:'minimax', model:'MiniMax-M4'}, observation), err => {
+      assert.match(err.message, /评测接口 HTTP 502/); assert.match(err.message, reason);
+      assert.doesNotMatch(err.message, /private|server-secret/); return true;
+    });
+  }
+  assert.equal(calls, cases.length);
+});
+
+test('MiniMax diagnostics expose only a bounded, redacted vendor explanation to the dialog', async t => {
+  let response;
+  const {origin, logs} = await serve(t, {minimaxApiKey:'server-secret', minimaxFetch: () => response});
+  const b = browser((url, opts) => fetch(url,{...opts, headers:{...opts.headers, Origin:origin}}), origin);
+  for (const [status, body, detail] of [
+    [402, {error:{type:'billing_error', message:'余额不足 server-secret'}, input:'raw-prompt'}, 'billing_error · 余额不足 [已隐藏]'],
+    [429, {error:{code:'rate_limited', message:'Wait before retrying'}}, 'rate_limited · Wait before retrying'],
+    [200, {base_resp:{status_code:2013, status_msg:'参数不支持'}}, '2013 · 参数不支持'],
+    [402, {message:'x'.repeat(18000)}, undefined],
+    [402, {content:[{type:'thinking',thinking:'private'}]}, undefined],
+  ]) {
+    response = new Response(JSON.stringify(body), {status, headers:{'set-cookie':'private-cookie'}});
+    await assert.rejects(b.bmRequest({provider:'minimax', model:'MiniMax-M4'}, observation), err => {
+      assert.equal(err.upstreamDetail, detail);
+      assert.doesNotMatch(err.message, /billing_error|余额不足|参数不支持|server-secret|raw-prompt/); return true;
+    });
+    assert.equal(logs.at(-1).exchange.response.status, status);
+    assert.doesNotMatch(JSON.stringify(logs.at(-1)), /server-secret|private-cookie/);
+  }
 });
 
 test('malformed, oversized and unsuccessful responses are errors, not repairs or retries', async t => {

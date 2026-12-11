@@ -92,6 +92,41 @@ test('socket-only disposable MySQL: replay, retries, pagination, orphan cleanup 
     Object.assign(env, { BATTLE_MYSQL_USER: 'battle_test', BATTLE_MYSQL_PASSWORD: 'isolated-test-only' });
     store = createHistoryStore(env);
     const h = snapshot();
+    const record = {runId:randomUUID(),kind:'start',seq:0,at:h.startedAt,detail:{count:1,players:
+      ['MiniMax-M3','MiniMax-M4'].map(model => ({name:model,provider:'minimax',model}))}};
+    await store.saveBenchmarkRecord(record);
+    await store.saveBenchmarkRecord(record);
+    await assert.rejects(store.saveBenchmarkRecord({...record,detail:{...record.detail,players:record.detail.players.map(p => ({...p,key:'never persist'}))}}), /Invalid benchmark record/);
+    const [archived] = await db.execute('SELECT kind, seq, detail FROM battle_benchmark_records WHERE run_id=?',[record.runId]);
+    assert.deepEqual(archived, [{kind:'start',seq:0,detail:record.detail}]);
+    const detail = {block:1, rotation:1, board:[], actions:[{pos:'sb',street:'preflop',action:'fold',amount:0,requestedAmount:0,rationale:'牌力不足，弃牌。'}],
+      seats:[{participant:0,pos:'sb',holeCards:['7s','2c'],contributed:0.5,net:-0.5},{participant:1,pos:'bb',holeCards:['Ah','Qh'],contributed:1,net:0.5}]};
+    await store.saveBenchmarkRecord({...record,kind:'hand',seq:1,detail});
+    const stopped = {status:'stopped',blocks:0,requests:1,current:null,scores:detail.seats.map(({participant,net}) =>
+      ({participant,hands:0,net:0,bb100:0,profitable:0,positions:{},liveHands:1,liveNet:net}))};
+    const unfinished = {...detail, rotation:2, seats:detail.seats.map(s=>({...s,net:null})), actions:[]};
+    await store.saveBenchmarkRecord({...record,kind:'pause',seq:2,detail:{...stopped,requests:2,status:'paused',current:unfinished}});
+    assert.deepEqual((await store.listBenchmarkHands(record.runId,1)).pending,[{seq:2,block:1,rotation:2,board:[],actionCount:0}]);
+    assert.deepEqual(await store.getBenchmarkHand(record.runId,2),unfinished);
+    assert.equal((await store.listBenchmarkRuns(1)).rows[0].lastStatus,'paused');
+    await store.saveBenchmarkRecord({...record,kind:'finish',detail:stopped});
+    const [stored] = await db.execute("SELECT kind,detail FROM battle_benchmark_records WHERE run_id=? AND kind IN ('finish','hand') ORDER BY kind",[record.runId]);
+    assert.deepEqual(stored,[{kind:'finish',detail:stopped},{kind:'hand',detail}]);
+    assert.deepEqual(await store.listBenchmarkRuns(1), {rows:[{runId:record.runId,startedAt:record.at,config:record.detail,lastStatus:'stopped',scores:stopped.scores,settled:1}],hasMore:false});
+    assert.deepEqual(await store.listBenchmarkHands(record.runId,1), {rows:[{seq:1,at:record.at,block:1,rotation:1,board:[],actionCount:1}],hasMore:false,pending:[]});
+    assert.deepEqual(await store.getBenchmarkHand(record.runId,1), detail);
+    assert.equal(await store.getBenchmarkHand(randomUUID(),1), null);
+    const paged = {...record,runId:randomUUID(),detail:{...record.detail,count:11}};
+    await store.saveBenchmarkRecord(paged);
+    for (let seq=1; seq<=21; seq++) {
+      if (seq<=19) await store.saveBenchmarkRecord({...record,runId:randomUUID()});
+      const hand = {...detail,block:Math.ceil(seq/2),rotation:(seq-1)%2+1};
+      await store.saveBenchmarkRecord({...paged,kind:'hand',seq,detail:hand});
+    }
+    const pages = await Promise.all([1,2].map(p=>store.listBenchmarkRuns(p)));
+    assert.deepEqual(pages.map(p=>[p.rows.length,p.hasMore]),[[20,true],[1,false]]);
+    assert.equal(new Set(pages.flatMap(p=>p.rows.map(r=>r.runId))).size,21);
+    assert.deepEqual((await store.listBenchmarkHands(paged.runId,2)).rows.map(r=>r.seq),[21]);
     const feedback = { handId: h.handId, seq: 1, requestId: randomUUID(), kind: 'coach',
       rationale: "一个包含 ' 的理由", comment: '弃牌合理', status: 'ok' };
     await store.saveFeedback(feedback);

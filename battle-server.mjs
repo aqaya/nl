@@ -6,7 +6,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import { releaseBattlePort } from './battle-port.mjs';
 import { createRequire } from 'node:module';
-import { createHistoryStore } from './battle-history.mjs';
+import { validBenchmarkRecord } from './battle-benchmark-archive.mjs';
+import { createHistoryStore, isHistoryPage } from './battle-history.mjs';
 import { handleHistory, isHistoryId, isSequence } from './battle-history-api.mjs';
 
 const page = new URL('./poker-range-analyzer.html', import.meta.url);
@@ -19,7 +20,7 @@ const instructions = {
 };
 
 // Kept identical to the standalone HTML transport; the parity test exercises both wires.
-const benchmarkPrompt = '你是无限注德州扑克选手。根据给定的局面、自己的底牌和合法动作选择行动。仅输出一个 JSON 对象，恰含 action 和 amount。action 是 fold、check、call、bet、raise、allin 之一；amount 是非负有限数字，单位 BB，bet/raise 为本街下注总额，必须在 minRaiseTo 与 maxRaiseTo 之间，精确到 0.1 BB；其他动作填 0。不得输出解释或 Markdown。';
+const benchmarkPrompt = '你是无限注德州扑克选手。根据给定的局面、自己的底牌和合法动作选择行动。仅输出一个 JSON 对象，包含 action、amount 和 rationale。action 是 fold、check、call、bet、raise、allin 之一；amount 是非负有限数字，单位 BB，bet/raise 为本街下注总额，必须在 minRaiseTo 与 maxRaiseTo 之间，精确到 0.1 BB；其他动作填 0。rationale 用一两句中文概括影响该行动的牌面、位置或价格因素，供赛后复盘；不要输出思维过程或 Markdown。';
 const benchmarkSlug = s => typeof s === 'string' && /^[\w.:-]{1,200}$/.test(s);
 const jsonObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -27,20 +28,106 @@ function benchmarkReply(text) {
   if (typeof text !== 'string' || text.length > 4096) return null;
   let reply;
   try { reply = JSON.parse(text); } catch { return null; }
-  if (!jsonObject(reply) || Object.keys(reply).length !== 2) return null;
+  if (!jsonObject(reply) || Object.keys(reply).some(k => !['action','amount','rationale'].includes(k)) ||
+      ('rationale' in reply && (typeof reply.rationale !== 'string' || reply.rationale.length > 1000))) return null;
   const { action, amount } = reply;
   if (!['fold','check','call','bet','raise','allin'].includes(action) || !Number.isFinite(amount) || amount < 0 || (['bet','raise'].includes(action) && amount === 0)) return null;
-  return { action, amount };
+  return reply;
 }
 
-async function handleBenchmark(route, input, client, res, json) {
+// Extract only documented error fields; never forward the envelope, prompts or headers.
+function minimaxErrorDetail(data, key) {
+  const vendor = data?.error, base = data?.base_resp;
+  const message = [vendor?.message, base?.status_msg, data?.message, vendor].find(s => typeof s === 'string' && s.trim());
+  const codes = [vendor?.type, vendor?.code, base?.status_code].filter(v =>
+    Number.isSafeInteger(v) || (typeof v === 'string' && /^[\w.:-]{1,64}$/.test(v)));
+  const text = [...new Set(codes), message].filter(v => v !== undefined).join(' · ');
+  return text.replaceAll(key.trim(), '[已隐藏]').replace(/\bBearer\s+[^\s,;]+|\bsk-[\w.-]+/gi, '[已隐藏]')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 500);
+}
+async function readMinimaxJson(response, limit, capture, key) {
+  const chunks = [];
+  let size = 0, text;
+  capture.complete = false;
+  try {
+    for await (const chunk of response.body) {
+      const n = Math.min(limit - size, chunk.byteLength);
+      chunks.push(chunk.subarray(0,n)); size += n;
+      if (n < chunk.byteLength) throw new RangeError('response_too_large');
+    }
+    capture.complete = true;
+  } finally {
+    text = Buffer.concat(chunks).toString();
+    capture.body = text.replaceAll(key, '[已隐藏]');
+  }
+  return JSON.parse(text);
+}
+
+async function minimaxDecision(input, key, send, signal, json, logCall) {
+  if (!key?.trim()) return json(503, { error: '服务器未配置 MINIMAX_API_KEY，请为座位填写 API Key 或配置后重启服务' });
+  const { model, observation } = input;
+  const payload = { model, system: benchmarkPrompt, messages: [{ role: 'user', content: JSON.stringify(observation) }],
+    thinking: { type: 'adaptive' }, ...(/M3\.1-Flash/i.test(model) ? { output_config: { effort: 'low' } } : {}), max_tokens: 8192, stream: false };
+  const url = 'https://api.minimax.cn/anthropic/v1/messages';
+  const headers = { 'Content-Type': 'application/json', 'anthropic-version': '2023-06-01', 'x-api-key': key.trim() };
+  const exchange = {request:{method:'POST', url, headers:{...headers, 'x-api-key':'[已隐藏]'}, body:payload}, response:null};
+  logCall(payload, exchange);
+  const response = await send(url, {method:'POST', redirect:'error', signal, headers, body:JSON.stringify(payload)});
+  exchange.response = {status:response.status, headers:Object.fromEntries(Array.from(response.headers, ([name,value]) =>
+    [name, /cookie|authorization|api-key|token/i.test(name) ? '[已隐藏]' : value.replaceAll(key.trim(), '[已隐藏]')])), body:'', complete:!response.body};
+  const fail = (status, error, envelope) => {
+    const upstreamDetail = minimaxErrorDetail(envelope, key);
+    return json(status, upstreamDetail ? {error, upstreamDetail} : {error});
+  };
+  if (!response.ok) {
+    let envelope;
+    try { if (response.body) envelope = await readMinimaxJson(response, 16 * 1024, exchange.response, key.trim()); }
+    catch { signal.throwIfAborted(); /* Missing, oversized or non-JSON diagnostic: keep the HTTP status. */ }
+    if (response.status === 401) return fail(401, 'MiniMax 拒绝了本次使用的 API Key，请检查密钥来源和有效性', envelope);
+    return fail([403,429,504].includes(response.status) ? response.status : 502, `MiniMax 上游返回 HTTP ${response.status}`, envelope);
+  }
+  if (!response.body) return json(502, { error: 'MiniMax 上游未返回响应正文' });
+  let data;
+  try { data = await readMinimaxJson(response, 256 * 1024, exchange.response, key.trim()); }
+  catch (err) {
+    if (err instanceof RangeError) return json(502, { error: 'MiniMax 响应过长' });
+    if (err instanceof SyntaxError) return json(502, { error: 'MiniMax 上游响应不是有效 JSON' });
+    throw err;
+  }
+  const code = data?.base_resp?.status_code;
+  if (Number.isSafeInteger(code) && code !== 0) return fail(502, `MiniMax 上游业务错误，错误码 ${code}`, data);
+  if (data?.type === 'error' || data?.error) return fail(502, 'MiniMax 上游返回错误而非模型决策', data);
+  if (data?.stop_reason === 'max_tokens') return json(502, { error: 'MiniMax 输出达到 max_tokens 上限，决策未完成' });
+  if (data?.stop_reason && !['end_turn','stop_sequence'].includes(data.stop_reason)) return json(502, { error: 'MiniMax 在决策完成前停止了生成' });
+  const text = Array.isArray(data?.content) && data.content.filter(c => c?.type === 'text' && typeof c.text === 'string').map(c => c.text).join('');
+  if (!text || !text.trim()) return json(502, { error: 'MiniMax 未返回决策文本' });
+  const reply = benchmarkReply(text);
+  return reply ? json(200, reply) : json(502, { error: 'MiniMax 决策格式无效：需要包含 action 和 amount 的 JSON 对象' });
+}
+
+async function handleBenchmark(route, input, client, res, writeJson, mini, logger) {
+  let trace, started, exchange;
+  function logCall(payload, upstreamExchange) {
+    exchange = upstreamExchange;
+    started = performance.now();
+    trace = {route:'benchmark', requestId:randomUUID(), provider:route === 'minimax' ? 'minimax' : 'chatgpt', model:input.model};
+    logger({...trace, timestamp:new Date().toISOString(), event:'model_call', input:payload});
+  }
+  function logResult(status, value) {
+    if (!trace) return;
+    const result = status === 200 ? {event:'model_output', output:JSON.stringify(value)} : {event:'model_error', error:value.error};
+    logger({...trace, timestamp:new Date().toISOString(), ...result, status, durationMs:Math.round(performance.now()-started), ...(exchange && {exchange})});
+    trace = null;
+  }
+  function json(status, value) { logResult(status, value); return writeJson(status, value); }
   const listing = route === 'models';
   if (!jsonObject(input) || (listing ? Object.keys(input).length !== 0 :
     Object.keys(input).length !== 2 || !benchmarkSlug(input.model) || !jsonObject(input.observation))) return json(400, { error: '评测请求无效' });
 
   const ctrl = new AbortController();
   const closed = () => ctrl.abort();
-  const signal = AbortSignal.any([ctrl.signal, AbortSignal.timeout(listing ? 15000 : 60000)]);
+  const deadline = listing ? 15000 : route === 'minimax' ? 180000 : 60000;
+  const signal = AbortSignal.any([ctrl.signal, AbortSignal.timeout(deadline)]);
   res.once('close', closed);
   if (res.destroyed) closed();
   let onAbort;
@@ -50,6 +137,7 @@ async function handleBenchmark(route, input, client, res, json) {
   });
   async function run() {
     signal.throwIfAborted();
+    if (route === 'minimax') return minimaxDecision(input, mini.key, mini.send, signal, json, logCall);
     const session = await client.getSession(); // SDK has no signal for this local lookup.
     signal.throwIfAborted();
     if (!session.sharing || session.status !== 'connected') return json(403, { error: '尚未授权使用 ChatGPT 套餐' });
@@ -62,8 +150,9 @@ async function handleBenchmark(route, input, client, res, json) {
     }
     if (!models.includes(input.model)) return json(403, { error: '套餐未授权所选模型' });
     let length = 0;
-    const { text } = await client.streamResponse({ model: input.model, signal, instructions: benchmarkPrompt,
-      input: [{ role: 'user', content: JSON.stringify(input.observation) }],
+    const payload = { model:input.model, instructions:benchmarkPrompt, input:[{ role:'user', content:JSON.stringify(input.observation) }] };
+    logCall(payload);
+    const { text } = await client.streamResponse({ ...payload, signal,
       onDelta(delta) { if ((length += delta.length) > 4096) ctrl.abort(new RangeError('response_too_large')); },
     });
     signal.throwIfAborted();
@@ -72,8 +161,13 @@ async function handleBenchmark(route, input, client, res, json) {
   }
   try { await Promise.race([run(), aborted]); }
   catch (err) {
-    if (res.destroyed) return;
-    if (signal.reason?.name === 'TimeoutError') return json(504, { error: 'ChatGPT 评测请求超时' });
+    if (res.destroyed) { logResult(499, {error:'客户端已断开'}); return; }
+    if (signal.reason?.name === 'TimeoutError') return json(504, { error: '评测请求超时' });
+    if (route === 'minimax') {
+      const code = err?.cause?.code ?? err?.code;
+      const suffix = ['ENOTFOUND','EAI_AGAIN','ECONNREFUSED','ECONNRESET','ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT','UND_ERR_SOCKET','CERT_HAS_EXPIRED','UNABLE_TO_VERIFY_LEAF_SIGNATURE'].includes(code) ? `（${code}）` : '';
+      return json(502, { error: `本机牌桌连接 MiniMax 上游失败或响应传输中断${suffix}` });
+    }
     if (signal.reason instanceof RangeError) return json(502, { error: 'ChatGPT 决策过长' });
     const [status, error] = problem(err);
     return json(status, { error });
@@ -99,6 +193,7 @@ function problem(err) {
 }
 
 function stdoutLogger(record) {
+  if (record.route === 'benchmark') return console.log('[benchmark]', JSON.stringify(record));
   console.log('[battle]', Object.entries(record).map(([key, value]) => `${key}=${['instructions', 'prompt', 'output'].includes(key) ? JSON.stringify(value) : value}`).join(' '));
 }
 
@@ -135,7 +230,7 @@ function observe(res, route, logger) {
   };
 }
 
-export function battleServer({ client, logger = stdoutLogger, history = createHistoryStore() } = {}) {
+export function battleServer({ client, logger = stdoutLogger, history = createHistoryStore(), minimaxFetch = fetch, minimaxApiKey = process.env.MINIMAX_API_KEY } = {}) {
   let model = '';
   async function connection() {
     model = '';
@@ -152,7 +247,7 @@ export function battleServer({ client, logger = stdoutLogger, history = createHi
     const path = req.url.split('?', 1)[0];
     const route = path === '/api/battle' ? 'battle' : path === '/api/battle/login' ? 'login' : null;
     const historyRoute = /^\/api\/history\/(save|list|get|stats|opportunities|notebook-(?:add|remove|list|prompt|reveal)|drill-(?:list|prompt|reveal))$/.exec(path)?.[1];
-    const benchmarkRoute = /^\/api\/benchmark\/(models|decision)$/.exec(path)?.[1];
+    const benchmarkRoute = /^\/api\/benchmark\/(models|decision|minimax|archive|runs|hands|hand)$/.exec(path)?.[1];
     const trace = route && observe(res, route, logger);
     let feedbackRef;
     function recordFeedback(status, reply) {
@@ -173,7 +268,7 @@ export function battleServer({ client, logger = stdoutLogger, history = createHi
         const html = await readFile(page, 'utf8');
         const state = await connection().catch(err => problem(err)[1]);
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' });
-        return res.end(html.replace('<head>', `<head><meta name="battle-chatgpt-model" content="${model}"><meta name="battle-chatgpt-status" content="${state}">`));
+        return res.end(html.replace('<head>', `<head><meta name="battle-chatgpt-model" content="${model}"><meta name="battle-chatgpt-status" content="${state}"><meta name="benchmark-archive" content="${Boolean(history?.saveBenchmarkRecord)}"><meta name="benchmark-minimax-key-configured" content="${Boolean(minimaxApiKey?.trim())}">`));
       }
       if (benchmarkRoute && !/^(?:127\.|::ffff:127\.|::1$)/.test(req.socket.remoteAddress)) return json(403, { error: '仅允许本机访问' });
       if ((!route && !historyRoute && !benchmarkRoute) || req.url !== path || req.method !== 'POST') return json(404, { error: '未找到接口' }, 'invalid_route_or_method');
@@ -187,13 +282,31 @@ export function battleServer({ client, logger = stdoutLogger, history = createHi
       let length = 0;
       for await (const chunk of req) {
         length += chunk.length;
-        if (length > (historyRoute === 'save' ? 1024 * 1024 : 65536)) return json(413, { error: '请求过长' }, 'body_too_large');
+        if (length > (historyRoute === 'save' || benchmarkRoute === 'archive' ? 1024 * 1024 : 65536)) return json(413, { error: '请求过长' }, 'body_too_large');
         chunks.push(chunk);
       }
       let input;
       try { input = JSON.parse(Buffer.concat(chunks).toString()); }
       catch { return json(400, { error: '请求不是有效 JSON' }, 'invalid_json'); }
-      if (benchmarkRoute) return await handleBenchmark(benchmarkRoute, input, client, res, json);
+      if (benchmarkRoute === 'archive') {
+        if (!validBenchmarkRecord(input)) return json(400, { error: '评测记录格式无效' });
+        if (!history?.saveBenchmarkRecord) return json(503, { error: '未配置本地 MySQL' });
+        try { await history.saveBenchmarkRecord(input); }
+        catch { return json(503, { error: '本地 MySQL 暂不可用' }); }
+        return json(200, { saved: true });
+      }
+      if (['runs','hands','hand'].includes(benchmarkRoute)) {
+        const listRuns = benchmarkRoute === 'runs', detail = benchmarkRoute === 'hand';
+        if (!jsonObject(input) || Object.keys(input).length !== (listRuns ? 1 : 2) || (!listRuns && !isHistoryId(input.runId)) ||
+            (detail ? !Number.isInteger(input.seq) || input.seq < 1 || input.seq > 6000 : !isHistoryPage(input.page))) return json(400, {error:'评测查询条件无效'});
+        if (!history?.listBenchmarkRuns) return json(503, {error:'未配置本地 MySQL'});
+        try {
+          const result = listRuns ? await history.listBenchmarkRuns(input.page) : detail ? await history.getBenchmarkHand(input.runId,input.seq) : await history.listBenchmarkHands(input.runId,input.page);
+          return result ? json(200,result) : json(404,{error:'未找到该手评测记录'});
+        } catch { return json(503,{error:'无法读取本地 MySQL 评测归档'}); }
+      }
+      if (benchmarkRoute) return await handleBenchmark(benchmarkRoute, input, client, res, json,
+        { key: req.headers['x-api-key'] || minimaxApiKey, send: minimaxFetch }, logger);
       if (historyRoute) return await handleHistory(historyRoute, input, history, json);
       if (!input || typeof input.kind !== 'string' || !Object.hasOwn(instructions, input.kind)) return json(400, { error: '对战请求无效' }, 'invalid_kind');
       trace.setKind(input.kind);

@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
+import { benchmarkDDL, validBenchmarkRecord } from './battle-benchmark-archive.mjs';
 import { isIP } from 'node:net';
 import { createStatsAccumulator, handOpportunities, handScenarios, handStats, metrics, packStats, periodKey, unpackStats } from './battle-stats.mjs';
 
@@ -181,6 +182,7 @@ export function createHistoryStore(env = process.env) {
       await conn.execute(handsDDL);
       await conn.execute(feedbackDDL);
       await conn.execute(notebookDDL);
+      await conn.execute(benchmarkDDL);
     }).catch(err => { setup = undefined; throw err; });
     await setup;
     // Opportunistic and bounded: no background timer keeps the app or pool alive.
@@ -192,6 +194,18 @@ export function createHistoryStore(env = process.env) {
       } catch (err) { nextSweep = 0; throw err; }
     }
   }
+
+  // A pause/early finish can contain unawarded pots. Keep these snapshots
+  // separate from settled hands. A later settled record always wins on lookup.
+  async function unfinishedSnapshots(conn, runId) {
+    let [[row]] = await conn.execute(`SELECT detail->'$.current' AS hands FROM battle_benchmark_records
+      WHERE run_id=? AND kind='finish' AND seq=0`, [runId]);
+    if (!row) [[row]] = await conn.execute(`SELECT detail->'$.current' AS hands FROM battle_benchmark_records
+      WHERE run_id=? AND kind='pause' ORDER BY seq DESC LIMIT 1`, [runId]);
+    const current = row?.hands;
+    return Array.isArray(current) ? current : current ? [current] : [];
+  }
+  const handNumber = h => (h.block-1)*h.seats.length+h.rotation;
 
   async function withHeroDecision(ref, bookmarked, operation) {
     if (!isNotebookRef(ref)) throw TypeError('Invalid notebook reference');
@@ -251,6 +265,55 @@ export function createHistoryStore(env = process.env) {
           }
         }
         return { scenarios };
+      });
+    },
+    async saveBenchmarkRecord(record) {
+      if (!validBenchmarkRecord(record)) throw TypeError('Invalid benchmark record');
+      await ready();
+      await run(conn => insert(conn, `INSERT INTO battle_benchmark_records
+        (run_id, kind, seq, recorded_at, detail) VALUES (?, ?, ?, ?, ?)`,
+        [record.runId, record.kind, record.seq, instant(record.at), JSON.stringify(record.detail)]));
+    },
+    async listBenchmarkRuns(page) {
+      if (!isHistoryPage(page)) throw RangeError('Invalid benchmark page');
+      await ready();
+      const [rows] = await run(conn => conn.execute(`SELECT s.run_id AS runId, s.recorded_at AS startedAt,
+        s.detail AS config, COALESCE(f.detail->>'$.status', p.detail->>'$.status') AS lastStatus,
+        COALESCE(f.detail->'$.scores', p.detail->'$.scores') AS scores,
+        (SELECT COUNT(*) FROM battle_benchmark_records h WHERE h.run_id=s.run_id AND h.kind='hand') AS settled
+        FROM battle_benchmark_records s
+        LEFT JOIN battle_benchmark_records f ON f.run_id=s.run_id AND f.kind='finish' AND f.seq=0
+        LEFT JOIN battle_benchmark_records p ON f.run_id IS NULL AND p.run_id=s.run_id AND p.kind='pause' AND p.seq=(
+          SELECT MAX(x.seq) FROM battle_benchmark_records x WHERE x.run_id=s.run_id AND x.kind='pause')
+        WHERE s.kind='start' ORDER BY s.recorded_at DESC, s.run_id DESC LIMIT ${pageSize+1} OFFSET ?`, [String((page-1)*pageSize)]));
+      return {rows:rows.slice(0,pageSize), hasMore:rows.length > pageSize};
+    },
+    async listBenchmarkHands(runId, page) {
+      if (!isHistoryId(runId) || !isHistoryPage(page)) throw RangeError('Invalid benchmark hand list');
+      await ready();
+      return run(async conn => {
+        const [rows] = await conn.execute(`SELECT seq, recorded_at AS at, detail->'$.block' AS block,
+          detail->'$.rotation' AS rotation, detail->'$.board' AS board, JSON_LENGTH(detail,'$.actions') AS actionCount
+          FROM battle_benchmark_records WHERE run_id=? AND kind='hand' ORDER BY seq LIMIT ${pageSize+1} OFFSET ?`,
+          [runId,String((page-1)*pageSize)]);
+        const pending = [];
+        if (page === 1) {
+          const snapshots = await unfinishedSnapshots(conn,runId);
+          if (snapshots.length) {
+            const ids = snapshots.map(handNumber);
+            const [settled] = await conn.execute(`SELECT seq FROM battle_benchmark_records WHERE run_id=? AND kind='hand' AND seq IN (${ids.map(()=>'?').join(',')})`, [runId,...ids]);
+            for (const h of snapshots) if (!settled.some(r => r.seq === handNumber(h))) pending.push({seq:handNumber(h),block:h.block,rotation:h.rotation,board:h.board,actionCount:h.actions.length});
+          }
+        }
+        return {rows:rows.slice(0,pageSize), hasMore:rows.length > pageSize, pending};
+      });
+    },
+    async getBenchmarkHand(runId, seq) {
+      if (!isHistoryId(runId) || !Number.isInteger(seq) || seq < 1 || seq > 6000) throw RangeError('Invalid benchmark hand');
+      await ready();
+      return run(async conn => {
+        const [[row]] = await conn.execute(`SELECT detail FROM battle_benchmark_records WHERE run_id=? AND kind='hand' AND seq=?`, [runId,seq]);
+        return row?.detail ?? (await unfinishedSnapshots(conn,runId)).find(h => handNumber(h) === seq) ?? null;
       });
     },
     async saveHand(snapshot) {
