@@ -10,19 +10,11 @@ import { createHistoryStore } from './battle-history.mjs';
 import { handleHistory, isHistoryId, isSequence } from './battle-history-api.mjs';
 
 const page = new URL('./poker-range-analyzer.html', import.meta.url);
-const rangeAssessment = 'rationale 是仅供后台复盘的一段中文策略摘要。用三到五句说明本局最影响选择的因素：结合自己和主要对手的位置、有效筹码、各街行动及尺度，估计双方合理范围，并说明自己的底牌在己方范围中的作用。' +
+const rangeAssessment = 'rationale 是供玩家查看和复盘的一段中文策略摘要。用三到五句说明本局最影响选择的因素：结合自己和主要对手的位置、有效筹码、各街行动及尺度，估计双方合理范围，并说明自己的底牌在己方范围中的作用。' +
   '区分已入池与尚待行动的对手；多人底池不要把不同位置的范围混为一谈。翻后结合实际牌面说明哪些价值牌、听牌或诈唬组合仍合理。' +
   '结合跟注价格或下注目标，比较所选行动与一个可行替代的取舍。范围是推测，不指定对手底牌，不虚构精确频率或权益；信息不足时指出会改变结论的条件。';
-const decisionReasons = {
-  price: '按当前跟注价格继续，无需再加注。',
-  decline: '当前价格不值得继续投入，选择弃牌。',
-  control: '控制底池大小，避免在这一街投入更多筹码。',
-  pressure: '提高对手继续的代价，争取让对手弃牌。',
-  build: '主动做大底池，争取从对手的继续范围中获得价值。',
-  initiative: '主动下注或加注，不把决定下注尺度的机会留给对手。',
-};
 const instructions = {
-  decision: '你是无限注德州扑克训练对手。仅根据所给公开行动史、自己的底牌和可选动作决策，只输出一个 JSON 对象：action 是可选动作名，amount 是以 BB 为单位的数字（无需下注时可省略），另附 rationale 字符串。' + rangeAssessment + ` 另选一项最符合本次行动的公开策略理由，字段 reasonCode：${Object.entries(decisionReasons).map(([k, v]) => `${k}（${v}）`).join('、')}。`,
+  decision: '你是无限注德州扑克训练对手。仅根据所给公开行动史、自己的底牌和可选动作决策，只输出一个 JSON 对象：action 是可选动作名，amount 是以 BB 为单位的数字（无需下注时可省略），另附 rationale 字符串。' + rangeAssessment,
   coach: '你是无限注德州扑克教练。只依据玩家行动当时的公开局面、行动史和玩家自己的底牌，公平点评玩家实际提交的动作和尺度，不要替玩家重新决策。合理打法应予肯定；有更好的选择时简述取舍。不得使用对手底牌、后续公共牌、摊牌结果等事后信息。只输出一个 JSON 对象：comment 是展示给玩家的两三句简明中文纯文本点评，另附 rationale 字符串。' + rangeAssessment,
 };
 
@@ -31,8 +23,7 @@ function publicReply(kind, reply) {
   if (!['fold', 'call', 'check', 'raise', 'bet', 'allin'].includes(reply?.action)) return null;
   const { action, amount } = reply;
   if (amount !== undefined && !Number.isFinite(amount)) return null;
-  const summary = typeof reply.reasonCode === 'string' && Object.hasOwn(decisionReasons, reply.reasonCode) ? decisionReasons[reply.reasonCode] : undefined;
-  return JSON.stringify({ action, amount, summary });
+  return JSON.stringify({ action, amount, rationale: typeof reply.rationale === 'string' ? reply.rationale : undefined });
 }
 
 function problem(err) {

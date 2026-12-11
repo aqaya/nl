@@ -1851,7 +1851,7 @@
 }
 .auto-battle-log .log-line { padding: 1px 0; }
 .auto-battle-log .reason-toggle { margin-inline-start: .6em; border: 0; background: transparent; color: #92e2cd; text-decoration: underline; cursor: pointer; font: inherit; }
-.auto-battle-log .decision-reason { margin: 3px 0 6px; padding-inline-start: .7em; border-inline-start: 2px solid #638e80; }
+.auto-battle-log .decision-reason { white-space: pre-wrap; overflow-wrap: anywhere; margin: 3px 0 6px; padding-inline-start: .7em; border-inline-start: 2px solid #638e80; }
 .auto-battle-log .log-line.street { color: #ffeaa7; font-weight: 700; margin-top: 6px; }
 .auto-battle-log .log-line.fold { color: #636e72; }
 .auto-battle-log .log-line.call { color: #fdcb6e; }
@@ -8432,7 +8432,8 @@ async function abRunNext() {
   const price = abBetLimits(actor).call;
   const context = `行动前底池 ${autoBattle.pot.toFixed(1)} BB，${price ? `需跟注 ${price.toFixed(1)} BB` : '无需跟注'}。`;
   const applied = abApplyAction(actor, action);
-  if (applied) abLogAction(actor, applied, action.source, context + (action.summary || '这次行动没有附带公开决策依据。'));
+  if (applied) abLogAction(actor, applied, action.source, action.rationale?.trim() ? action.rationale :
+    action.summary ? context + action.summary : '本次决策未记录 rationale。');
   abUpdateUI();
   abScheduleNext(350);
 }
@@ -8647,6 +8648,7 @@ function abLogAction(seat, action, source, summary) {
     button.type = 'button';
     button.className = 'reason-toggle';
     button.textContent = '查看思考过程';
+    button.title = '展开本次决策依据，内容可能透露对手底牌';
     button.setAttribute('aria-expanded', 'false');
     button.setAttribute('aria-controls', note.id);
     button.onclick = () => {
@@ -8955,7 +8957,7 @@ async function abAskAI(seat) {
 【关键】只输出一个 JSON 对象，不要在对象之外写文字或 Markdown。
 
 格式：
-{"action":"<fold|call|check|raise|bet|allin>","amount":<数字>,"reasonCode":"公开策略理由代码","rationale":"结合位置和范围的策略摘要"}
+{"action":"<fold|call|check|raise|bet|allin>","amount":<数字>,"rationale":"结合位置和范围的策略摘要"}
 
 其中 amount 字段：
 - fold / check：不填 amount 或填 0
@@ -8980,7 +8982,7 @@ ${validActions}
 
 直接输出 JSON：`;
 
-  const fallbackPrompt = `可选动作: ${validActions}。下注/加注填本街目标总额，最小 ${minRaise.toFixed(1)} BB（短码全下除外）。回复格式: {"action":"动作","amount":数字,"reasonCode":"公开策略理由代码","rationale":"结合位置和范围的策略摘要"}
+  const fallbackPrompt = `可选动作: ${validActions}。下注/加注填本街目标总额，最小 ${minRaise.toFixed(1)} BB（短码全下除外）。回复格式: {"action":"动作","amount":数字,"rationale":"结合位置和范围的策略摘要"}
 你扮演 ${abPosDisplayName(seat.pos)}，底牌 ${handTxt}，公共牌 ${boardTxt}，底池 ${autoBattle.pot.toFixed(1)}BB，需跟注 ${callAmt.toFixed(1)}BB，筹码 ${seat.stack.toFixed(1)}BB。
 未弃牌座位及剩余筹码：${liveStacks}
 ${postflopCtx}
@@ -9000,7 +9002,7 @@ ${postflopCtx}
       const obj = abParseAIDecision(raw);
       if (obj) {
         if (spot) seat.reviewContext = '模型决策 · ' + spot.note;
-        return { ...abNormalizeAction(obj, seat), source: 'ChatGPT 模型决策', requestId, summary: obj.summary };
+        return { ...abNormalizeAction(obj, seat), source: 'ChatGPT 模型决策', requestId, rationale: obj.rationale };
       }
       err = new Error('解析失败 (尝试 ' + (attempt + 1) + ')');
     } catch (e) {
@@ -9023,14 +9025,10 @@ ${postflopCtx}
  */
 function abParseAIDecision(raw) {
   if (!raw) return null;
-  let s = raw.trim();
-  // Strip code fences (leading ```json or ```, trailing ```, any remaining ```)
-  s = s.replace(/^```[a-zA-Z]*\s*/i, '').replace(/```\s*$/, '').replace(/```/g, '').trim();
-  // Try JSON object
-  const jsonMatch = s.match(/\{[\s\S]*?\}/);
-  if (jsonMatch) {
+  const s = raw.trim().replace(/^```[a-zA-Z]*\s*/i, '').replace(/```\s*$/, '').trim();
+  if (s.startsWith('{')) {
     try {
-      const obj = JSON.parse(jsonMatch[0]);
+      const obj = JSON.parse(s);
       if (/^(fold|call|check|raise|bet|all[ -]?in|[34]-?bet)$/i.test(String(obj.action))) return obj;
       return null;
     } catch (_) {}

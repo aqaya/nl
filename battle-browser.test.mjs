@@ -149,7 +149,7 @@ async function arena(t, mode, orderedDeck, mobile = mode === 'offline') {
       assert.ok(step, 'unexpected model turn');
       step.started.resolve();
       if (step.gate) await step.gate.promise;
-      return { text: JSON.stringify({ action: step.action, amount: step.amount, reasonCode: step.action === 'raise' ? 'initiative' : undefined, rationale: `测试决策依据 #${decisions.length}` }) };
+      return { text: JSON.stringify({ action: step.action, amount: step.amount, rationale: '范围 {A}。\n<b>原文</b> ``` ' + `测试决策依据 #${decisions.length}` }) };
     },
   } });
   server.on('request', req => { if (req.url.startsWith('/api/history/')) historyRequests.push(req.url); });
@@ -173,7 +173,7 @@ async function arena(t, mode, orderedDeck, mobile = mode === 'offline') {
   assert.equal(await app.evaluate(`document.querySelector('#abMode, #abPracticePanel') === null`), true);
   await app.hitPoint(app.tab('analysis'), false);
   await app.hitPoint(app.tab('arena'), false);
-  return { ...app, decisions, coaches, calls, plan, submit, saves, store, historyRequests };
+  return { ...app, decisions, coaches, calls, plan, submit, saves, feedback, store, historyRequests };
 }
 
 const action = name => `#abActions [data-ab-action="${name}"]`;
@@ -370,9 +370,12 @@ test('完整六人桌：逐轮发牌、真实下注线、跨街行动摘要、�
   assert.equal(await evaluate(`document.querySelectorAll('#abLog .reason-toggle').length`), 3);
   assert.equal(await evaluate(`document.getElementById('abDecisionReason-1').hidden`), true);
   await click(firstReason);
-  assert.match(await evaluate(`document.getElementById('abDecisionReason-1').innerText`), /底池 1.5 BB，需跟注 1.0 BB.*主动下注或加注/);
+  const rationale = index => `范围 {A}。\n<b>原文</b> \`\`\` 测试决策依据 #${index}`;
+  assert.equal(await evaluate(`document.getElementById('abDecisionReason-1').innerText`), rationale(1));
+  assert.equal(app.feedback.find(f => f.kind === 'decision' && f.seq === 1).rationale, rationale(1));
   assert.equal(await evaluate(`document.getElementById('abDecisionReason-2').hidden`), true);
-  assert.doesNotMatch(await evaluate(`document.getElementById('abLog').textContent`), /测试决策依据/);
+  assert.equal(await evaluate(`document.getElementById('abDecisionReason-2').textContent`), rationale(2));
+  assert.equal(await evaluate(`document.querySelector('#abDecisionReason-1 b') === null`), true);
   await click(firstReason);
   assert.equal(await evaluate(`document.querySelector('${firstReason}').getAttribute('aria-expanded')`), 'false');
   // Visiting either other workspace must leave the human turn and its available moves intact.

@@ -61,7 +61,7 @@ test('随机实战只接受对手决策和玩家点评，不请求预设场景',
   assert.match(html, /<meta name="battle-chatgpt-model" content="gpt-6.2-astra">/);
   assert.ok(!html.includes('private@example.invalid'));
   assert.equal((await post('preset')).status, 400);
-  assert.deepEqual(await (await post('decision')).json(), { text: '{"action":"check","amount":0}' });
+  assert.deepEqual(await (await post('decision')).json(), { text: '{"action":"check","amount":0,"rationale":"无需跟注，过牌可以免费看牌。"}' });
   assert.equal((await post('decision', 'https://example.invalid')).status, 403);
   assert.equal((await post('other')).status, 400);
   assert.deepEqual(await (await post('coach')).json(), { text: '跟注合理。' });
@@ -361,7 +361,7 @@ test('只有结算快照可见；重送不重复，仅返回实际行动的请�
   // A well-formed model response is still not necessarily the one applied by the client.
   assert.equal((await inference('decision', { ...decision, requestId: randomUUID() }, 'unused')).status, 200);
   for (let retry = 0; retry < 2; retry++) {
-    assert.deepEqual(await (await inference('decision', decision, 'selected')).json(), { text: '{"action":"fold"}' });
+    assert.deepEqual(await (await inference('decision', decision, 'selected')).json(), { text: '{"action":"fold","rationale":"selected rationale"}' });
   }
   assert.equal((await inference('decision', { ...ref(hand, 3), seq: 4 }, 'wrong step')).status, 200);
   assert.equal((await inference('coach', ref(hand, 4), 'wrong kind')).status, 200);
@@ -391,7 +391,7 @@ test('缺少数据库或反馈写入阻塞、失败都不阻止正常决策和�
   try {
     for (const store of [null, failing]) {
       const { send } = await start(t, model(async () => ({ text: '{"action":"fold","comment":"OK","rationale":"private"}' })), undefined, store);
-      assert.deepEqual(await (await send('/api/battle', battle('decision', ref(hand, 1)))).json(), { text: '{"action":"fold"}' });
+      assert.deepEqual(await (await send('/api/battle', battle('decision', ref(hand, 1)))).json(), { text: '{"action":"fold","rationale":"private"}' });
       assert.deepEqual(await (await send('/api/battle', battle('coach', ref(hand, 2)))).json(), { text: 'OK' });
       const r = await send('/api/history/save', hand);
       assert.equal(r.status, 503);
