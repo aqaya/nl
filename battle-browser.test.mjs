@@ -117,7 +117,7 @@ async function browser(t, url, mobile, orderedDeck = deck) {
 }
 
 async function arena(t, mode, orderedDeck, mobile = mode === 'offline') {
-  let sharing = mode === 'error';
+  let sharing = mode === 'error' || mode === 'opponents';
   const decisions = [], coaches = [], queue = [], calls = [], gates = [];
   const saves = [], feedback = [], historyRequests = [], rounds = [], inference = [];
   const store = {
@@ -134,7 +134,7 @@ async function arena(t, mode, orderedDeck, mobile = mode === 'offline') {
   };
   const server = battleServer({ history: store, minimaxApiKey: '', logger: r => { if (r.route === 'battle' && r.event === 'end') calls.push(r.kind); }, client: {
     getSession: async () => ({ status: sharing ? 'connected' : 'disconnected', sharing }),
-    signIn: async () => { sharing = true; }, listModels: async () => [{ slug: 'test-model' }],
+    signIn: async () => { sharing = true; }, listModels: async () => mode === 'opponents' ? [{slug:'test-model'},{slug:'another-model'}] : [{slug:'test-model'}],
     streamResponse: async ({ instructions, input, model, effort, maxOutputTokens }) => {
       inference.push({model,effort,maxOutputTokens});
       const prompt = input.map(message => message.content).join('\n');
@@ -242,6 +242,38 @@ test('普通对战模型下拉和参数可选，已授权模型失败仍走原�
   assert.deepEqual(inference[0],{model:'test-model',effort:'high',maxOutputTokens:2048});
   assert.equal(await evaluate('abModelChoice.disabled && abEffort.disabled'),true);
   await click('#abStopBtn'); await reload(); assert.deepEqual(await evaluate('abSettings()'),{model:'test-model',effort:'high',maxOutputTokens:2048});
+});
+
+test('分对手模型：独立覆盖与继承、失败隔离、教练默认及顺序换位', options, async t => {
+  const {evaluate,click,tab,waitFor,inference,reload,plan,submit,coaches} = await arena(t,'opponents');
+  await click(tab('arena')); await click('#abModelSettings summary');
+  await waitFor(`abModelChoice5.querySelector('option[value="another-model"]')`);
+  await evaluate(`{
+    const set=(el,value)=>{el.value=value;el.dispatchEvent(new Event('change'))};
+    set(abEffort,'medium'); set(abMaxTokens,'1024');
+    set(abModelChoice1,'*'); set(abModelId1,'unavailable-model');
+    set(abModelChoice2,'another-model'); set(abEffort2,'high');
+    set(abEffort3,'low'); set(abMaxTokens5,'2048');
+  }`);
+  await reload(); await click(tab('arena'));
+  assert.deepEqual(await evaluate('abNames.slice(1).map((_,i)=>abSettings(i+1))'),[
+    {model:'unavailable-model'},{model:'another-model',effort:'high'},{effort:'low'},{},{maxOutputTokens:2048}]);
+  await evaluate(`window.confirm=()=>true; Math.random=()=>0.95; abUserPos.value='sequential'; abUserPos.dispatchEvent(new Event('change'))`);
+  for (let i=0;i<4;i++) plan('call');
+  await click('#abStartBtn'); await waitFor(`abStatus.textContent.includes('轮到你行动')`);
+  assert.equal(await evaluate('autoBattle.userPos'), 'bb');
+  assert.equal(await evaluate('abMaxTokens5.disabled && abModelId1.disabled'),true);
+  assert.match(await evaluate(`document.getElementById('abLog').innerText`),/AI 1 本手已回退本地策略/);
+  const shared = {model:'test-model',effort:'medium',maxOutputTokens:1024}, second = {...shared,model:'another-model',effort:'high'};
+  assert.deepEqual(inference,[second,{...shared,effort:'low'},shared,{...shared,maxOutputTokens:2048}]);
+  const act = await evaluate(`abActions.querySelector('[data-ab-action="call"]') ? 'call' : 'check'`);
+  await submit(`[data-ab-action="${act}"]`); coaches[0].resolve({text:'ok'});
+  assert.deepEqual(inference[4],shared);
+  await click('#abStopBtn'); const next = plan('call',0,true);
+  await click('#abAgainBtn'); await next.started.promise;
+  assert.deepEqual(await evaluate('[autoBattle.userPos,autoBattle.seats[autoBattle.actorIdx].pos,autoBattle.seats[autoBattle.actorIdx].player]'),['sb','utg',2]);
+  assert.deepEqual(inference.at(-1),second);
+  await click('#abStopBtn'); next.gate.resolve();
 });
 
 test('顺序轮次写入失败可跨刷新重试，不影响已结算余额', options, async t => {

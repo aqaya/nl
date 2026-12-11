@@ -1724,6 +1724,9 @@
 .ab-round-table :is(th,td):first-child { text-align:left; }
 #abRoundPanel[hidden],#abRoundRetry[hidden] { display:none; }
 #abRoundPanel input,#abModelSettings input { max-width:12em; }
+#abModelSettings fieldset { margin:8px 0; min-width:0; border:1px solid #465954; border-radius:6px; }
+#abModelSettings legend { padding:0 5px; font-weight:600; }
+#abModelSettings select { max-width:100%; }
 #abRoundSync:empty { display:none; }
 .ab-replay-controls { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:8px 0; }
 .ab-history-window { display:grid; grid-template-columns:minmax(170px,23%) minmax(0,1fr); gap:12px; margin-top:8px; align-items:start; }
@@ -3173,14 +3176,16 @@
           <button id="abAgainBtn" class="battle-btn ghost" disabled>再来一手</button>
         </div>
       </div>
-      <details id="abModelSettings" class="ab-history"><summary>模型与参数（可选）</summary>
-        <p>五位对手和教练共用以下设置。留空沿用当前 ChatGPT 套餐默认值；可用参数以所选模型为准。</p>
-        <div class="ab-replay-controls">
+      <details id="abModelSettings" class="ab-history"><summary>模型与参数（全桌默认 / 分对手设置）</summary>
+        <p>先设置全桌默认值，或直接给某位对手单独设置。对手留空的项目继承全桌值；全桌也留空时使用套餐默认值。教练只使用全桌设置。</p>
+        <fieldset id="abSharedModelFields"><legend>全桌默认</legend><div class="ab-replay-controls">
           <label>模型 <select id="abModelChoice"><option value="">套餐默认模型</option><option value="*">手动填写模型 ID…</option></select></label>
           <label id="abCustomModel" hidden>模型 ID <input id="abModelId" maxlength="200" pattern="[a-zA-Z0-9_.:\-]+" placeholder="套餐授权的模型 ID"></label>
           <label>推理强度 <select id="abEffort"><option value="">模型默认</option><option>low</option><option>medium</option><option>high</option><option>xhigh</option></select></label>
           <label>输出 token 上限 <input id="abMaxTokens" type="number" min="16" max="131072" step="1" placeholder="模型默认"></label>
-        </div>
+        </div></fieldset>
+        <p>对手按从你开始的顺时针顺序编号。轮位不改变编号或设置；可在两手之间调整。</p>
+        <div id="abOpponentModelFields"></div>
       </details>
       <section id="abRoundPanel" hidden aria-label="顺序对战轮次">
         <h3>本轮账本</h3><p>六位玩家一起轮位。只计已结算手牌；净盈亏 = 余额 − 起始筹码 − 补码。停止不结算本手，切换模式暂停本轮。</p>
@@ -8107,7 +8112,7 @@ function renderBattleTable(s, overridePot, liveSeats) {
     }
     const showOpponent = live && (autoBattle.settled || (spectating && !live.folded));
     const visibleHand = seat.key === posKey ? s.hand : showOpponent ? live.holeCards.join('') : '';
-    if (live && abIsSequential()) seat.label = `${abNames[live.player]} · ${seat.key.toUpperCase()}`;
+    if (live && (abIsSequential() || autoBattle.hasOpponentSettings)) seat.label = `${abNames[live.player]} · ${seat.key.toUpperCase()}`;
     return _renderBattleSeat(seat, actionByPos, posKey, visibleHand, live ? Number(live.stack.toFixed(1)) : stackBB, !s.board, !!live && autoBattle.active && live === autoBattle.seats[autoBattle.actorIdx] && abBetLimits(live).needsAction);
   }).join('');
 
@@ -8367,9 +8372,11 @@ function abHoldRound(id, restored) {
     if (lock) return held;
   });
 }
-function abSettings() {
-  const choice = abEl('abModelChoice').value;
-  const model = choice === '*' ? abEl('abModelId').value.trim() : choice, effort = abEl('abEffort').value, budget = abEl('abMaxTokens').value;
+const abModelField = (id,player) => abEl(id+(player || ''));
+function abSettings(player = 0) {
+  const choice = abModelField('abModelChoice',player).value;
+  const model = choice === '*' ? abModelField('abModelId',player).value.trim() : choice;
+  const effort = abModelField('abEffort',player).value, budget = abModelField('abMaxTokens',player).value;
   return { ...(model && {model}), ...(effort && {effort}), ...(budget && {maxOutputTokens:Number(budget)}) };
 }
 function abRoundSheet(r, heroPos) {
@@ -8489,12 +8496,14 @@ function abStartHand() {
 
   // Create seats
   const stackBB = abStackBBFor(autoBattle.gameType);
+  const [shared,...opponents] = abNames.map((_,i) => abSettings(i));
+  autoBattle.hasOpponentSettings = opponents.some(settings => Object.keys(settings).length > 0);
   if (abIsSequential()) sessionStorage.setItem(abRoundKey+':next',autoBattle.nextSequentialPos);
   for (const p of positions) {
     const player = (positions.indexOf(p)-positions.indexOf(autoBattle.userPos)+6)%6;
     const startStack = abIsSequential() ? abRound.stacks[player] : stackBB;
     autoBattle.seats.push({
-      pos: p, player, startStack,
+      pos: p, player, startStack, modelSettings:{...shared,...opponents[player-1]},
       isUser: p === autoBattle.userPos,
       stack: startStack,
       holeCards: [],
@@ -8565,6 +8574,7 @@ abLogin.onclick = async () => {
     battleConnectionStatus = payload.status;
     battleOfflineReason = '';
     abLogin.hidden = !!battleChatGPTModel;
+    void abLoadModelChoices();
   } catch (err) { battleConnectionStatus = err.message; }
   finally {
     abLogin.disabled = false;
@@ -8573,9 +8583,8 @@ abLogin.onclick = async () => {
   }
 };
 
-async function abRequestChatGPT(prompt, kind, { handId, seq, requestId }) {
+async function abRequestChatGPT(prompt, kind, { handId, seq, requestId }, settings = abSettings()) {
   if (!abLocalBattleServer()) throw new Error('请从本机服务打开牌桌');
-  const settings = abSettings();
   const response = await fetch('/api/battle', {
     method: 'POST', mode: 'same-origin', redirect: 'error', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ kind, prompt, handId, seq, requestId, ...(Object.keys(settings).length && {settings}) }), signal: AbortSignal.timeout(65000),
@@ -8587,7 +8596,7 @@ async function abRequestChatGPT(prompt, kind, { handId, seq, requestId }) {
 
 function abShowEngine() {
   const mode = battleOfflineReason ? `本手已回退本地策略 · ${battleOfflineReason}` :
-    battleChatGPTModel ? `已连接 ChatGPT 套餐 · ${abSettings().model || battleChatGPTModel}` : `离线对战 · ${battleConnectionStatus}`;
+    battleChatGPTModel ? `已连接 ChatGPT 套餐 · ${abSettings().model || battleChatGPTModel}${autoBattle.hasOpponentSettings ? '（全桌默认）' : ''}` : `离线对战 · ${battleConnectionStatus}`;
   document.getElementById('abEngine').textContent = `${mode} ｜ ${autoBattle.lastDecision || '尚无对手决策'}`;
 }
 
@@ -9363,7 +9372,7 @@ async function abAskAI(seat) {
 
   const spot = autoBattle.board.length ? _abPostflopSpot(seat, callAmt) : null;
   const localDecision = () => {
-    const source = battleOfflineReason ? '本地策略（ChatGPT 回退）' : '本地策略（离线）';
+    const source = seat.offlineReason || battleOfflineReason ? '本地策略（ChatGPT 回退）' : '本地策略（离线）';
     if (!spot) {
       const decision = _abPreflopHeuristicDecision(seat, callAmt, minRaise);
       const reason = decision.action === 'fold' ? '未达到翻前继续投入的门槛，放弃底池' :
@@ -9379,7 +9388,7 @@ async function abAskAI(seat) {
     seat.reviewContext = `本地策略 · ${reason} · ${spot.note}`;
     return { ...decision, source, summary: `本地策略：${reason}。` };
   };
-  if (!battleChatGPTModel || battleOfflineReason) return localDecision();
+  if (!battleChatGPTModel || battleOfflineReason || seat.offlineReason) return localDecision();
 
   const handTxt = seat.holeCards.map(abCardLabel).join(' ');
   const boardTxt = autoBattle.board.length ? autoBattle.board.map(abCardLabel).join(' ') : '(翻牌前无公共牌)';
@@ -9439,11 +9448,12 @@ ${postflopCtx}
     const prompt = attempt === 0 ? basePrompt : fallbackPrompt;
     const requestId = abCaptureId();
     try {
-      raw = await abRequestChatGPT(prompt, 'decision', { handId, seq, requestId });
+      raw = await abRequestChatGPT(prompt, 'decision', { handId, seq, requestId }, seat.modelSettings);
       const obj = abParseAIDecision(raw);
       if (obj) {
         if (spot) seat.reviewContext = '模型决策 · ' + spot.note;
-        return { ...abNormalizeAction(obj, seat), source: 'ChatGPT 模型决策', requestId, rationale: obj.rationale };
+        const source = autoBattle.hasOpponentSettings ? `ChatGPT 模型决策 · ${abNames[seat.player]} · ${seat.modelSettings.model || battleChatGPTModel}` : 'ChatGPT 模型决策';
+        return { ...abNormalizeAction(obj, seat), source, requestId, rationale: obj.rationale };
       }
       err = new Error('解析失败 (尝试 ' + (attempt + 1) + ')');
     } catch (e) {
@@ -9452,7 +9462,11 @@ ${postflopCtx}
     }
   }
   if (turn !== autoBattle.turnVersion) throw new Error('该行动已结束');
-  battleOfflineReason = err?.message || 'ChatGPT 回复无效';
+  const reason = err?.message || 'ChatGPT 回复无效';
+  if (autoBattle.hasOpponentSettings) {
+    seat.offlineReason = reason;
+    abLog(`<span class="info">${abNames[seat.player]} 本手已回退本地策略：${escapeHtml(reason)}</span>`);
+  } else battleOfflineReason = reason;
   abShowEngine();
   return localDecision();
 }
@@ -10003,12 +10017,15 @@ function abEndHand(reason, scores, pots = _calcBattleSidePots(autoBattle.seats))
  * 启动自动对战 UI 状态：禁用开始按钮、启用停止按钮、清空日志、起一手
  */
 function abLockSettings(locked) {
-  for (const id of ['abUserPos','abLogin','abModelChoice','abModelId','abEffort','abMaxTokens']) abEl(id).disabled = locked;
+  for (const id of ['abUserPos','abLogin']) abEl(id).disabled = locked;
+  for (const field of abEl('abModelSettings').querySelectorAll('select,input')) field.disabled = locked;
   abRenderRound();
 }
 
 function abStartAutoBattle() {
-  if (autoBattle.active || !abEl('abMaxTokens').reportValidity() || !abEl('abModelId').reportValidity()) return;
+  if (autoBattle.active) return;
+  const invalid = abEl('abModelSettings').querySelector('input:invalid');
+  if (invalid) { abEl('abModelSettings').open = true; invalid.reportValidity(); return; }
   if (abIsSequential() && !abPrepareRound()) return;
   battleOfflineReason = '';
   autoBattle.lastDecision = '';
@@ -10395,6 +10412,34 @@ function escapeHtml(s) {
 const abPositionSelect = document.getElementById('abUserPos');
 abPositionSelect.append(...AB_POSITIONS_6MAX.map(pos => new Option(pos.toUpperCase(), pos)));
 abNames.forEach((name,i) => abEl('abFundPlayer').add(new Option(name,i)));
+// Clone the pristine controls before restoring saved values or loading a catalogue.
+for (let player=1; player<abNames.length; player++) {
+  const group = abEl('abSharedModelFields').cloneNode(true);
+  group.removeAttribute('id'); group.querySelector('legend').textContent = abNames[player];
+  for (const el of group.querySelectorAll('[id]')) el.id += player;
+  for (const select of group.querySelectorAll('select')) select.options[0].textContent = '跟随全桌';
+  group.querySelector('input[type="number"]').placeholder = '跟随全桌';
+  abEl('abOpponentModelFields').append(group);
+}
+const abModelStorageKey = player => 'arena_model_settings_v1'+(player ? '_ai'+player : '');
+abNames.forEach((_,player) => {
+  const field = id => abModelField(id,player), choice = field('abModelChoice'), custom = field('abModelId');
+  try {
+    const saved = JSON.parse(localStorage.getItem(abModelStorageKey(player)) || '{}');
+    if (saved.model) { choice.add(new Option(saved.model,saved.model)); choice.value = saved.model; }
+    field('abEffort').value = saved.effort || ''; field('abMaxTokens').value = saved.maxOutputTokens || '';
+  } catch { /* Storage is optional on a standalone page. */ }
+  for (const input of [choice,custom,field('abEffort'),field('abMaxTokens')]) input.onchange = () => {
+    if (input === choice) {
+      field('abCustomModel').hidden = choice.value !== '*'; custom.required = choice.value === '*';
+      if (!custom.required) custom.value = '';
+    }
+    if (!choice.closest('fieldset').querySelector('input:invalid')) {
+      try { localStorage.setItem(abModelStorageKey(player),JSON.stringify(abSettings(player))); } catch { /* Session-only settings. */ }
+    }
+    abShowEngine();
+  };
+});
 try {
   abRound = JSON.parse(sessionStorage.getItem(abRoundKey));
   if (abRound) abHoldRound(abRound.roundId,true);
@@ -10402,9 +10447,6 @@ try {
     abPositionSelect.value = 'sequential'; abEl('abGameType').value = `6max-${abRound.initial}bb`;
     autoBattle.nextSequentialPos = sessionStorage.getItem(abRoundKey+':next');
   }
-  const saved = JSON.parse(localStorage.getItem('arena_model_settings_v1') || '{}');
-  if (saved.model) { abEl('abModelChoice').add(new Option(saved.model,saved.model)); abEl('abModelChoice').value = saved.model; }
-  abEl('abEffort').value = saved.effort || ''; abEl('abMaxTokens').value = saved.maxOutputTokens || '';
   if (abRoundArchive && Object.keys(localStorage).some(k => k.startsWith(abPendingPrefix))) void abFlushRounds();
 } catch { /* Storage can be unavailable on a standalone page. */ }
 abRenderRound();
@@ -10424,24 +10466,20 @@ abEl('abRoundRetry').onclick = abFlushRounds;
 abEl('abRoundsRefresh').onclick = () => abLoadRounds(1);
 abEl('abRoundsPrev').onclick = () => abLoadRounds(abRoundPage-1);
 abEl('abRoundsNext').onclick = () => abLoadRounds(abRoundPage+1);
-abEl('abModelSettings').ontoggle = async () => {
+async function abLoadModelChoices() {
   if (!abEl('abModelSettings').open || !abLocalBattleServer() || !battleChatGPTModel) return;
   try {
     const res = await fetch('/api/benchmark/models',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(15000)});
     if (res.ok) {
-      const {models} = await res.json(), choice = abEl('abModelChoice');
-      for (const id of models) if (![...choice.options].some(o => o.value === id)) choice.add(new Option(id,id),choice.options[1]);
+      const {models} = await res.json();
+      abNames.forEach((_,player) => {
+        const choice = abModelField('abModelChoice',player), existing = new Set([...choice.options].map(o => o.value));
+        for (const id of models) if (!existing.has(id)) choice.add(new Option(id,id),choice.querySelector('[value="*"]'));
+      });
     }
   } catch { /* Manual model IDs remain available. */ }
-};
-for (const id of ['abModelChoice','abModelId','abEffort','abMaxTokens']) abEl(id).onchange = () => {
-  if (id === 'abModelChoice') {
-    abEl('abCustomModel').hidden = abEl(id).value !== '*';
-    if (abEl('abCustomModel').hidden) abEl('abModelId').value = '';
-  }
-  if (abEl(id).checkValidity()) localStorage.setItem('arena_model_settings_v1',JSON.stringify(abSettings()));
-  abShowEngine();
-};
+}
+abEl('abModelSettings').ontoggle = abLoadModelChoices;
 document.getElementById('abStartBtn').addEventListener('click', abStartAutoBattle);
 document.getElementById('abAgainBtn').addEventListener('click', abStartAutoBattle);
 document.getElementById('abResignBtn').addEventListener('click', abResignHand);
