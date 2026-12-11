@@ -1850,6 +1850,8 @@
   line-height: 1.5;
 }
 .auto-battle-log .log-line { padding: 1px 0; }
+.auto-battle-log .reason-toggle { margin-inline-start: .6em; border: 0; background: transparent; color: #92e2cd; text-decoration: underline; cursor: pointer; font: inherit; }
+.auto-battle-log .decision-reason { margin: 3px 0 6px; padding-inline-start: .7em; border-inline-start: 2px solid #638e80; }
 .auto-battle-log .log-line.street { color: #ffeaa7; font-weight: 700; margin-top: 6px; }
 .auto-battle-log .log-line.fold { color: #636e72; }
 .auto-battle-log .log-line.call { color: #fdcb6e; }
@@ -8159,6 +8161,7 @@ function abLog(html) {
   line.innerHTML = html;
   el.appendChild(line);
   el.scrollTop = el.scrollHeight;
+  return line;
 }
 
 /**
@@ -8426,8 +8429,10 @@ async function abRunNext() {
     if (autoBattle.pendingAI === version) autoBattle.pendingAI = null;
   }
   if (!current()) return;
+  const price = abBetLimits(actor).call;
+  const context = `行动前底池 ${autoBattle.pot.toFixed(1)} BB，${price ? `需跟注 ${price.toFixed(1)} BB` : '无需跟注'}。`;
   const applied = abApplyAction(actor, action);
-  if (applied) abLogAction(actor, applied, action.source);
+  if (applied) abLogAction(actor, applied, action.source, context + (action.summary || '这次行动没有附带公开决策依据。'));
   abUpdateUI();
   abScheduleNext(350);
 }
@@ -8613,7 +8618,7 @@ function abAdvanceActor() {
  * @param {object} seat 座位对象
  * @param {{action:string, amount:number}} action
  */
-function abLogAction(seat, action, source) {
+function abLogAction(seat, action, source, summary) {
   const who = seat.isUser ? '你' : seat.pos.toUpperCase();
   let cls = action.action;
   let txt = abActionText(action);
@@ -8631,7 +8636,26 @@ function abLogAction(seat, action, source) {
     abShowEngine();
   }
   const prefix = seat.isUser ? 'user ' : '';
-  abLog(`<span class="${prefix}${cls}">${who}: ${txt}${source ? ' · ' + escapeHtml(source) : ''}</span>`);
+  const line = abLog(`<span class="${prefix}${cls}">${who}: ${txt}${source ? ' · ' + escapeHtml(source) : ''}</span>`);
+  if (!seat.isUser) {
+    const note = document.createElement('p');
+    note.id = `abDecisionReason-${autoBattle.actionHistory.length}`;
+    note.className = 'decision-reason';
+    note.textContent = summary;
+    note.hidden = true;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'reason-toggle';
+    button.textContent = '查看思考过程';
+    button.setAttribute('aria-expanded', 'false');
+    button.setAttribute('aria-controls', note.id);
+    button.onclick = () => {
+      note.hidden = !note.hidden;
+      button.setAttribute('aria-expanded', String(!note.hidden));
+      button.textContent = note.hidden ? '查看思考过程' : '收起决策依据';
+    };
+    line.append(button, note);
+  }
 }
 
 /* ============================================================================
@@ -8897,14 +8921,20 @@ async function abAskAI(seat) {
   const spot = autoBattle.board.length ? _abPostflopSpot(seat, callAmt) : null;
   const localDecision = () => {
     const source = battleOfflineReason ? '本地策略（ChatGPT 回退）' : '本地策略（离线）';
-    if (!spot) return { ..._abPreflopHeuristicDecision(seat, callAmt, minRaise), source };
+    if (!spot) {
+      const decision = _abPreflopHeuristicDecision(seat, callAmt, minRaise);
+      const reason = decision.action === 'fold' ? '未达到翻前继续投入的门槛，放弃底池' :
+        decision.action === 'check' ? '无需补筹码，过牌即可看翻牌' :
+        decision.action === 'call' ? '达到跟注门槛，但不主动加大底池' : '达到主动加注门槛，争取在翻前建立底池';
+      return { ...decision, source, summary: `本地策略：${reason}。` };
+    }
     const decision = abNormalizeAction(_abPostflopHeuristicDecision(seat, callAmt, minRaise, spot), seat);
     const reason = decision.action === 'fold' ? '这手牌不足以支付当前价格' :
       decision.action === 'check' ? '免费保留摊牌机会，不扩大底池' :
       decision.action === 'call' ? (spot.hand.lockedSplit ? '公牌锁定平局' : '按当前价格继续，不主动扩大底池') :
       spot.hand.strength >= 0.55 ? '向较弱的牌收取价值' : spot.hand.drawOuts ? '用听牌半诈唬，弃牌与补牌都可能获益' : '利用单挑位置和翻前主动权小注';
     seat.reviewContext = `本地策略 · ${reason} · ${spot.note}`;
-    return { ...decision, source };
+    return { ...decision, source, summary: `本地策略：${reason}。` };
   };
   if (!battleChatGPTModel || battleOfflineReason) return localDecision();
 
@@ -8925,7 +8955,7 @@ async function abAskAI(seat) {
 【关键】只输出一个 JSON 对象，不要在对象之外写文字或 Markdown。
 
 格式：
-{"action":"<fold|call|check|raise|bet|allin>","amount":<数字>,"rationale":"结合位置和范围的策略摘要"}
+{"action":"<fold|call|check|raise|bet|allin>","amount":<数字>,"reasonCode":"公开策略理由代码","rationale":"结合位置和范围的策略摘要"}
 
 其中 amount 字段：
 - fold / check：不填 amount 或填 0
@@ -8950,7 +8980,7 @@ ${validActions}
 
 直接输出 JSON：`;
 
-  const fallbackPrompt = `可选动作: ${validActions}。下注/加注填本街目标总额，最小 ${minRaise.toFixed(1)} BB（短码全下除外）。回复格式: {"action":"动作","amount":数字,"rationale":"结合位置和范围的策略摘要"}
+  const fallbackPrompt = `可选动作: ${validActions}。下注/加注填本街目标总额，最小 ${minRaise.toFixed(1)} BB（短码全下除外）。回复格式: {"action":"动作","amount":数字,"reasonCode":"公开策略理由代码","rationale":"结合位置和范围的策略摘要"}
 你扮演 ${abPosDisplayName(seat.pos)}，底牌 ${handTxt}，公共牌 ${boardTxt}，底池 ${autoBattle.pot.toFixed(1)}BB，需跟注 ${callAmt.toFixed(1)}BB，筹码 ${seat.stack.toFixed(1)}BB。
 未弃牌座位及剩余筹码：${liveStacks}
 ${postflopCtx}
@@ -8970,7 +9000,7 @@ ${postflopCtx}
       const obj = abParseAIDecision(raw);
       if (obj) {
         if (spot) seat.reviewContext = '模型决策 · ' + spot.note;
-        return { ...abNormalizeAction(obj, seat), source: 'ChatGPT 模型决策', requestId };
+        return { ...abNormalizeAction(obj, seat), source: 'ChatGPT 模型决策', requestId, summary: obj.summary };
       }
       err = new Error('解析失败 (尝试 ' + (attempt + 1) + ')');
     } catch (e) {

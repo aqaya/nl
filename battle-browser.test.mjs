@@ -149,7 +149,7 @@ async function arena(t, mode, orderedDeck, mobile = mode === 'offline') {
       assert.ok(step, 'unexpected model turn');
       step.started.resolve();
       if (step.gate) await step.gate.promise;
-      return { text: JSON.stringify({ action: step.action, amount: step.amount, rationale: `测试决策依据 #${decisions.length}` }) };
+      return { text: JSON.stringify({ action: step.action, amount: step.amount, reasonCode: step.action === 'raise' ? 'initiative' : undefined, rationale: `测试决策依据 #${decisions.length}` }) };
     },
   } });
   server.on('request', req => { if (req.url.startsWith('/api/history/')) historyRequests.push(req.url); });
@@ -366,6 +366,15 @@ test('完整六人桌：逐轮发牌、真实下注线、跨街行动摘要、�
   assert.deepEqual(await history(), [['preflop','utg','raise',3],['preflop','hj','call',3],['preflop','co','fold',0]]);
   assert.match(await evaluate('abEngine.textContent'), /ChatGPT 模型决策/);
   assert.match(await evaluate(`document.getElementById('abLog').textContent`), /ChatGPT 模型决策/);
+  const firstReason = '#abLog [aria-controls="abDecisionReason-1"]';
+  assert.equal(await evaluate(`document.querySelectorAll('#abLog .reason-toggle').length`), 3);
+  assert.equal(await evaluate(`document.getElementById('abDecisionReason-1').hidden`), true);
+  await click(firstReason);
+  assert.match(await evaluate(`document.getElementById('abDecisionReason-1').innerText`), /底池 1.5 BB，需跟注 1.0 BB.*主动下注或加注/);
+  assert.equal(await evaluate(`document.getElementById('abDecisionReason-2').hidden`), true);
+  assert.doesNotMatch(await evaluate(`document.getElementById('abLog').textContent`), /测试决策依据/);
+  await click(firstReason);
+  assert.equal(await evaluate(`document.querySelector('${firstReason}').getAttribute('aria-expanded')`), 'false');
   // Visiting either other workspace must leave the human turn and its available moves intact.
   const navigate = async () => {
     const state = () => evaluate(`[autoBattle.street, autoBattle.actorIdx, autoBattle.pot, autoBattle.actionHistory, autoBattle.board,
@@ -694,6 +703,8 @@ for (const [mode, source] of [['error','本地策略（ChatGPT 回退）'], ['of
     assert.ok(banner.includes(source) && (await evaluate(`document.getElementById('abLog').textContent`)).includes(source), banner);
     if (mode === 'error') assert.match(banner, /套餐用量已达上限/);
     assert.equal(decisions.length, mode === 'error' ? 1 : 0);
+    await click('#abLog .reason-toggle');
+    assert.match(await evaluate(`document.querySelector('#abLog .decision-reason').innerText`), /行动前底池 1.5 BB.*本地策略/);
     if (mode === 'offline') {
       await width(); await hitPoint('#abStopBtn');
       assert.equal(await evaluate(`${summary}.scrollWidth <= ${summary}.clientWidth`), true);
