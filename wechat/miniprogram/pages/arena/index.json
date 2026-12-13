@@ -1,3 +1,6 @@
 {
-  "navigationBarTitleText": "AI 牌桌"
+  "navigationBarTitleText": "AI 对战",
+  "navigationBarBackgroundColor": "#0c1118",
+  "navigationBarTextStyle": "white",
+  "backgroundColor": "#0c1118"
 }

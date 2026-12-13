@@ -3,7 +3,7 @@ const live = require('../../lib/live');
 const TURN_MS = 30000, CARD_MS = 60000;
 const emptyStats = () => ({hands:0,wins:0,net:0,rate:'—'});
 const emptyTable = {active:false,hasHand:false,settled:false,handId:'',turn:'',table:[],rows:[],coachRows:[],board:'',result:'',potLines:[],mine:false,publicLine:'',seconds:0,
-  pot:0,street:'',sizeChoices:[],sizeMenu:[],sizeIndex:-1,call:0,timeCardUsed:false,archivePending:false};
+  pot:0,street:'',community:[],betTotal:0,raiseLabel:'下注',settingsOpen:false,sizeChoices:[],sizeMenu:[],sizeIndex:-1,call:0,timeCardUsed:false,archivePending:false};
 const { abBestHandFrom7 } = require('../../lib/cards');
 const { POS, STACKS, bb, uuid, chooseSeat, createHand, limits, legalAction, sizes, act, resign, perspective } = require('../../lib/arena');
 const { localDecision } = require('../../lib/arena-policy');
@@ -12,6 +12,10 @@ const modes = ['random','sequential', ...POS];
 const streets = {preflop:'翻牌前', flop:'翻牌', turn:'转牌', river:'河牌'};
 const verbs = {fold:'弃牌', check:'过牌', call:'跟注', raise:'加注到', bet:'下注到', allin:'全下到'};
 const cardText = cards => cards.map(c => c[0] + ({s:'♠',h:'♥',d:'♦',c:'♣'})[c[1]]).join('  ');
+const seatNames = ['你','机器人 C','机器人 D','机器人 E','机器人 A','机器人 B'];
+const previewSeats = seatNames.map((label,slot) => ({label,slot,pos:`preview-${slot}`}));
+const potKeys = [0.3,0.5,0.7,1,'all'];
+const scaleKeys = [1/3,0.5,2,3];
 const actionText = a => verbs[a.action] + (a.amount ? ` ${a.amount} BB` : '');
 const signed = n => `${n > 0 ? '+' : ''}${n.toFixed(1)}`;
 const moveOnly = ({action, amount}) => ({action, amount});
@@ -35,7 +39,7 @@ function prompt(kind, ctx, actual) {
 
 Page({
   data: { stacks: STACKS, stackIndex: 1, seatsMenu: ['随机','顺序轮转',...POS.map(p => p.toUpperCase())], seatIndex: 0,
-    ...emptyTable, mode:'loading', status:'正在核验账号…', stats:emptyStats(), lastSave:'', syncMessage:'' },
+    ...emptyTable, previewSeats, potKeys, mode:'loading', status:'正在核验账号…', stats:emptyStats(), lastSave:'', syncMessage:'' },
   onLoad() {
     this.visible = false; this.epoch = 0; this.visit = 0; this.owner = null;
     this.resetTable();
@@ -126,6 +130,13 @@ Page({
       return true;
     } catch (e) { this.block(e.message || '进度未能保存，请重新连接。'); return false; }
   },
+  toggleSettings() { this.setData({settingsOpen:!this.data.settingsOpen}); },
+  leaveTable() {
+    if (!this.data.active) return wx.switchTab({url:'/pages/analysis/index'});
+    const hand = this.hand;
+    wx.showModal({title:'停止本手？',content:'停止后不计成绩。若要稍后续局，请切换页面而非停止。',confirmText:'停止本手',
+      success:({confirm}) => { if (confirm && this.hand === hand) this.stop({currentTarget:{dataset:{hand:hand.handId}}}); }});
+  },
   changeStack(e) { if (!this.data.active) this.setData({stackIndex:Number(e.detail.value)}); },
   changeSeat(e) { if (!this.data.active) this.setData({seatIndex:Number(e.detail.value)}); },
   start() {
@@ -165,7 +176,7 @@ Page({
       if (!this.checkpoint(h,h.handId)) return;
     }
     const key = turnKey(this);
-    this.render(); this.setData({sizeIndex:-1});
+    this.render(); this.setData({sizeIndex:-1,betTotal:0});
     if (!this.withinDeadline(h,key)) return;
     this.clock = setInterval(() => this.withinDeadline(h,key),1000);
     this.armExpiry(h,key);
@@ -221,16 +232,31 @@ Page({
   },
   selectSize(e) {
     const h = this.hand;
-    if (h && h.actor === h.heroPos && this.withinDeadline(h,e.currentTarget.dataset.turn)) this.setData({ sizeIndex:Number(e.detail.value) - 1 });
+    if (!h || h.actor !== h.heroPos || !this.withinDeadline(h,e.currentTarget.dataset.turn)) return;
+    const index = Number(e.detail.value)-1, choice = sizes(h)[index];
+    this.setData({sizeIndex:choice ? index : -1,betTotal:choice ? choice.amount : 0});
+  },
+  adjustBet(e) {
+    const h = this.hand, {turn,pot,scale} = e.currentTarget.dataset;
+    if (!h || h.actor !== h.heroPos || !this.withinDeadline(h,turn)) return;
+    const {min,max,canRaise} = limits(h);
+    if (!canRaise) return;
+    let target;
+    if (pot === 'all') target = max;
+    else if (potKeys.includes(Number(pot))) target = h.highBet + h.pot*Number(pot);
+    else if (scaleKeys[Number(scale)] !== undefined) target = (this.data.betTotal || Math.min(min,max))*scaleKeys[Number(scale)];
+    else return;
+    const amount = Math.min(max,Math.max(min,bb(target)));
+    this.setData({betTotal:amount,sizeIndex:sizes(h).findIndex(s=>s.amount === amount)});
   },
   play(e) {
     const h = this.hand, {turn,action} = e.currentTarget.dataset;
     if (!h || h.actor !== h.heroPos || !this.withinDeadline(h,turn)) return;
     const ctx = perspective(h); let move = {action};
     if (action === 'size') {
-      const choice = sizes(h)[this.data.sizeIndex];
-      if (!choice) return;
-      move = {action:choice.amount === ctx.limits.max ? 'allin' : h.highBet ? 'raise' : 'bet',amount:choice.amount};
+      const amount = this.data.betTotal, {min,max,canRaise} = ctx.limits;
+      if (!canRaise || !Number.isFinite(amount) || amount < Math.min(min,max) || amount > max) return;
+      move = {action:amount === max ? 'allin' : h.highBet ? 'raise' : 'bet',amount};
     } else if (!(ctx.limits.call ? ['fold','call'] : ['check']).includes(action)) return;
     const requestId = this.owner ? uuid() : null, step = act(h,h.heroPos,move,'玩家',requestId);
     this.coaches[step.seq] = {seq:step.seq,label:`${streets[step.street]} · ${actionText(step)}`,text:'独立教练点评中…',pending:true};
@@ -291,7 +317,9 @@ Page({
   },
   render() {
     const h = this.hand, r = h.result, hero = h.seats.find(s => s.pos === h.heroPos), mine = h.actor === h.heroPos;
-    const table = h.seats.map(s => ({ pos:s.pos, name:s.pos.toUpperCase()+(s === hero ? ' · 你' : ''),stack:s.stack, paid:s.contributed,
+    const seatSlot = p => (POS.indexOf(p)-POS.indexOf(h.heroPos)+6)%6;
+    const table = h.seats.map(s => ({ slot:seatSlot(s.pos), label:seatNames[seatSlot(s.pos)], badge:({sb:'小盲',bb:'大盲',btn:'庄位'})[s.pos] || '',
+      pos:s.pos, name:s.pos.toUpperCase()+(s === hero ? ' · 你' : ''),stack:s.stack, paid:s.contributed,
       mark:s.folded ? '弃牌' : s.allIn ? '全下' : '', cards:r || s === hero ? cardText(s.holeCards) : '暗牌',
       strength:r ? abBestHandFrom7(s.holeCards,h.board).desc : '', payout:r ? r.payouts[s.pos] || 0 : 0,
       winner:!!r && r.winners.includes(s.pos),actor:s.pos === h.actor }));
@@ -300,6 +328,7 @@ Page({
     const choices = mine ? sizes(h) : [];
     this.setData({ active:!r,hasHand:true,settled:!!r,handId:h.handId,turn:turnKey(this),table,rows,coachRows:Object.values(this.coaches),
       board:cardText(h.board)||'尚无公共牌',street:streets[h.street],pot:h.pot,mine,timeCardUsed:h.timeCardUsed,archivePending:this.archivePending,call:mine ? limits(h).call : 0,
+      community:h.board.map(c=>({text:cardText([c]),red:c[1]==='h'||c[1]==='d'})),raiseLabel:h.highBet ? '加注' : '下注',
       sizeChoices:choices, sizeMenu:['选择本街总额', ...choices.map(s => s.label)], publicLine:mine ? sinceHero(h) : '',
       status:r ? '本手已结算' : mine ? '轮到你行动' : `${hero.folded ? '你已弃牌，旁观中。' : ''}${h.actor.toUpperCase()} 思考中…`,
       result:r ? `${r.reason === 'showdown' ? '摊牌' : r.reason} · ${r.winners.join('、').toUpperCase()} 胜 · 你的净收益 ${signed(r.net)} BB` : '',

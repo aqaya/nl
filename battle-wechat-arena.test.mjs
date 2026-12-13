@@ -208,6 +208,31 @@ test('late coach cannot overwrite new hand; explicit local decisions and coach f
   assert.ok(!JSON.stringify(p.data).includes('WRONG HAND')); p.onUnload();
 });
 
+test('portrait table keeps hero at the bottom and blind badges on their real positions',async()=>{
+  for (const pos of POS) {
+    const {p}=await mount(pos), seats=p.data.table;
+    assert.equal(new Set(seats.map(s=>s.slot)).size,6);
+    assert.equal(seats.find(s=>s.slot===0).pos,pos);
+    assert.equal(seats.find(s=>s.badge==='小盲').pos,'sb');
+    assert.equal(seats.find(s=>s.badge==='大盲').pos,'bb');
+    assert.ok(seats.filter(s=>s.slot!==0).every(s=>s.cards==='暗牌'));
+    p.onUnload();
+  }
+});
+
+test('bet dock previews amounts within legal bounds and submits only on confirmation',async()=>{
+  const m=await mount(), {p}=m, turn=p.data.turn;
+  const adjust=options=>p.adjustBet(tap({turn,...options}));
+  adjust({pot:0.3});assert.equal(p.data.betTotal,2);
+  adjust({pot:'all'});assert.equal(p.data.betTotal,100);
+  adjust({scale:3});assert.equal(p.data.betTotal,100);
+  adjust({scale:0});assert.equal(p.data.betTotal,33.3);
+  adjust({pot:1});adjust({scale:2});assert.equal(p.data.betTotal,5);
+  assert.equal(p.hand.actions.length,0);m.play('size');
+  assert.deepEqual(moveOnly(p.hand.actions[0]),{action:'raise',amount:5});
+  adjust({pot:'all'});assert.equal(p.data.betTotal,0);p.onUnload();
+});
+
 test('hero sizing selects street total, prevents stale double tap, and survives coach updates',async()=>{
   const m=await mount(), {p}=m; const turn=p.data.turn;
   m.play('size'); assert.equal(p.hand.actions.length,0);
