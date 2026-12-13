@@ -6,20 +6,24 @@
     <picker range="{{seatsMenu}}" value="{{seatIndex}}" disabled="{{active}}" bindchange="changeSeat"><view class="field">位置 · {{seatsMenu[seatIndex]}}</view></picker>
   </view>
   <view class="bar">
-    <button wx:if="{{!active}}" bindtap="start" class="primary">{{settled ? '下一手' : '开始对战'}}</button>
-    <block wx:else>
+    <button wx:if="{{mode === 'guest'}}" bindtap="useOffline">进入离线练习</button>
+    <button wx:if="{{mode === 'guest' || mode === 'blocked'}}" bindtap="connect">重新连接</button>
+    <button wx:if="{{!active && (mode === 'online' || mode === 'offline')}}" bindtap="start" class="primary">{{archivePending ? '重试归档并开下一手' : settled ? '下一手' : '开始对战'}}</button>
+    <block wx:if="{{active}}">
       <button data-hand="{{handId}}" bindtap="stop">停止（不计成绩）</button>
       <button data-hand="{{handId}}" bindtap="earlyExit">按当前牌力结算并开下一手</button>
     </block>
   </view>
-  <view class="status">{{status}}</view>
+  <view class="status">{{mode === 'offline' ? '离线练习 · ' : ''}}{{status}}</view>
+  <view wx:if="{{syncMessage}}" class="muted">{{syncMessage}}</view>
+  <view wx:if="{{active}}" class="muted">每步 30 秒 · 你的自动加时卡（+60 秒）：{{timeCardUsed ? '已使用' : '本手可用 1 次'}}。超时自动过牌或弃牌。</view>
   <block wx:if="{{hasHand}}">
     <view class="felt">
       <view class="street">{{street}} · 底池 {{pot}} BB</view>
       <view class="board">{{board}}</view>
       <view class="grid">
         <view wx:for="{{table}}" wx:key="pos" class="seat {{item.actor ? 'acting' : ''}} {{item.winner ? 'won' : ''}}">
-          <view class="name"><text>{{item.name}} {{item.mark}}</text><text wx:if="{{item.actor}}" class="clock">⏰ {{seconds}}s</text></view><view class="cards">{{item.cards}}</view>
+          <view class="name"><text>{{item.name}} {{item.mark}}</text><text wx:if="{{item.actor}}" class="clock">剩 {{seconds}} 秒</text></view><view class="cards">{{item.cards}}</view>
           <view>{{item.stack}} BB · 本街 {{item.paid}}</view><view wx:if="{{settled}}">{{item.strength}} · 收回 {{item.payout}} BB</view>
         </view>
       </view>

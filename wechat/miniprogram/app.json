@@ -1,5 +1,5 @@
 {
-  "pages": ["pages/analysis/index", "pages/arena/index", "pages/data/index", "pages/settings/index"],
+  "pages": ["pages/analysis/index", "pages/arena/index", "pages/data/index", "pages/data/account", "pages/settings/index"],
   "subpackages": [
     { "root": "tools", "pages": ["pages/index/index"] },
     { "root": "review", "pages": ["pages/replay/index", "pages/opportunities/index", "pages/training/index"] }

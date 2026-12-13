@@ -21,7 +21,7 @@ function snapshot(h) {
 }
 function createHand({ heroPos, stack = 100, deck = abShuffle(abBuildDeck()), stacks, handId = uuid() }) {
   const h = { heroPos, handId, startedAt: new Date().toISOString(), deck: deck.slice(),
-    board: [], pot: 1.5, street: 'preflop', actor: 'utg', highBet: 1, minRaise: 1, actions: [], result: null };
+    board: [], pot: 1.5, street: 'preflop', actor: 'utg', highBet: 1, minRaise: 1, actions: [], result: null, timeCardUsed: false };
   h.seats = POS.map(pos => {
     const startStack = stacks ? stacks[pos] : stack;
     const blind = pos === 'sb' ? 0.5 : pos === 'bb' ? 1 : 0;

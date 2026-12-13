@@ -1,0 +1,25 @@
+<view class="page">
+  <view class="card">
+    <view class="section-title">微信账号</view>
+    <view class="muted" wx:if="{{!hasSession}}">登录后可同步牌局、查看战绩并领取训练币。不登录也可使用范围分析和本地训练工具。</view>
+    <view wx:if="{{account}}" class="muted">账号编号：{{account}}</view>
+    <view wx:if="{{account}}" class="muted">注册时间：{{registeredAt}} · 最近登录：{{lastLoginAt}} · 登录 {{loginCount}} 次</view>
+    <label wx:if="{{!hasSession || account}}">昵称（选填）
+      <input type="nickname" maxlength="32" value="{{nickname}}" bindinput="editName" disabled="{{busy}}" placeholder="可留空，不影响登录或签到" />
+    </label>
+    <button wx:if="{{!hasSession}}" type="primary" bindtap="login" disabled="{{busy}}">微信登录</button>
+    <button wx:if="{{account}}" bindtap="saveName" disabled="{{busy}}">保存昵称</button>
+    <button wx:if="{{hasSession}}" bindtap="logout" disabled="{{busy}}">退出登录</button>
+  </view>
+  <view wx:if="{{hasSession}}" class="card">
+    <view class="section-title">每日签到</view>
+    <block wx:if="{{wallet}}">
+      <view>训练币余额：{{wallet.balance}}</view><view>连续签到：{{wallet.streak}} 天</view>
+      <view class="muted">{{wallet.day}}（北京时间）</view>
+      <button type="primary" bindtap="checkin" disabled="{{busy || wallet.checkedIn}}">{{wallet.checkedIn ? '今日已签到' : '签到领训练币'}}</button>
+    </block>
+    <button size="mini" bindtap="refresh" disabled="{{busy}}">刷新账号信息</button>
+  </view>
+  <view aria-live="polite">{{busy ? '处理中…' : message}}</view>
+  <navigator class="card" url="/tools/pages/index/index">使用离线训练工具 ›</navigator>
+</view>

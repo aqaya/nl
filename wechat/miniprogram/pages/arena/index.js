@@ -1,4 +1,9 @@
-const { api } = require('../../lib/service');
+const service = require('../../lib/service');
+const live = require('../../lib/live');
+const TURN_MS = 30000, CARD_MS = 60000;
+const emptyStats = () => ({hands:0,wins:0,net:0,rate:'—'});
+const emptyTable = {active:false,hasHand:false,settled:false,handId:'',turn:'',table:[],rows:[],coachRows:[],board:'',result:'',potLines:[],mine:false,publicLine:'',seconds:0,
+  pot:0,street:'',sizeChoices:[],sizeMenu:[],sizeIndex:-1,call:0,timeCardUsed:false,archivePending:false};
 const { abBestHandFrom7 } = require('../../lib/cards');
 const { POS, STACKS, bb, uuid, chooseSeat, createHand, limits, legalAction, sizes, act, resign, perspective } = require('../../lib/arena');
 const { localDecision } = require('../../lib/arena-policy');
@@ -30,30 +35,102 @@ function prompt(kind, ctx, actual) {
 
 Page({
   data: { stacks: STACKS, stackIndex: 1, seatsMenu: ['随机','顺序轮转',...POS.map(p => p.toUpperCase())], seatIndex: 0,
-    active:false, hasHand:false, settled:false, status:'选择筹码和位置，开始一手。', stats:{hands:0,wins:0,net:0,rate:'—'}, lastSave:'' },
-  onLoad() { this.visible = false; this.epoch = 0; this.notes = {}; this.coaches = {}; },
-  onShow() {
-    if (this.visible) return;
-    this.visible = true;
-    if (this.hand) this.runTurn();
-    if (this.saveMessage) this.setData({ lastSave:this.saveMessage });
+    ...emptyTable, mode:'loading', status:'正在核验账号…', stats:emptyStats(), lastSave:'', syncMessage:'' },
+  onLoad() {
+    this.visible = false; this.epoch = 0; this.visit = 0; this.owner = null;
+    this.resetTable();
+    this.networkChange = ({isConnected}) => { if (isConnected && this.visible && this.data.mode !== 'offline') this.connect(); };
+    wx.onNetworkStatusChange?.(this.networkChange);
   },
-  onHide() {
-    this.visible = false;
-    this.invalidate();
-    for (const row of Object.values(this.coaches)) if (row.pending) Object.assign(row, { pending:false, text:'已离开牌桌；云端记录可在已保存的回放中查看。' });
+  resetTable() {
+    this.hand = null; this.cloudTurn = null; this.notes = {}; this.coaches = {}; this.openNote = 0;
+    this.nextPos = null; this.stats = emptyStats(); this.saveId = null; this.saveMessage = ''; this.archivePending = false;
+  },
+  onShow() { this.visible = true; return this.connect(); },
+  async connect() {
+    if (!this.visible) return;
+    const visit = ++this.visit;
+    this.invalidate(); this.pauseCoaches();
+    this.setData({...emptyTable,mode:'loading',status:'正在核验账号…',stats:emptyStats(),lastSave:'',syncMessage:''});
+    let tag;
+    try {
+      if (!service.ready()) throw Error('尚未配置微信云开发。');
+      tag = await service.session(true);
+      if (!tag) throw Error('请先登录。');
+    } catch (e) {
+      if (visit !== this.visit) return;
+      if (this.owner === '' && this.hand) return this.useOffline();
+      this.setData({mode:'guest',status:`${e.message || '账号未核验'} 可选择离线练习，不上传牌局。`});
+      return;
+    }
+    if (visit !== this.visit) return;
+    if (tag !== this.owner) { this.resetTable(); this.owner = tag; }
+    try {
+      const {hand,offline} = await live.open(tag);
+      if (visit !== this.visit) return;
+      if (service.currentTag() !== tag) throw Error('账号已变更，请重新连接。');
+      // open() is authoritative; retain a displayed local settlement only after its active checkpoint is gone.
+      if (hand && !(this.archivePending && this.hand?.handId === hand.handId && this.hand.turnSeq === hand.turnSeq)) {
+        if (this.hand?.handId !== hand.handId || JSON.stringify(this.hand.actions) !== JSON.stringify(hand.actions)) {
+          this.notes = {}; this.coaches = {}; this.openNote = 0;
+        }
+        this.archivePending = false; this.hand = hand;
+      } else if (!hand && !this.hand?.result) this.hand = null;
+      this.setData({mode:'online',status:'选择筹码和位置，开始一手。',stats:this.stats,lastSave:this.saveMessage,
+        syncMessage:offline ? '网络不可用，已恢复本机进度。' : ''});
+      if (this.hand) this.runTurn();
+    } catch (e) {
+      if (visit === this.visit) this.block(e.message || '无法读取牌局，请重试。');
+    }
+  },
+  useOffline() {
+    if (!this.visible || !(this.data.mode === 'guest' || this.owner === '' && this.data.mode === 'loading')) return;
+    if (this.owner !== '') { this.resetTable(); this.owner = ''; }
+    this.setData({...emptyTable,mode:'offline',status:'离线练习，不上传牌局。',stats:this.stats,lastSave:this.saveMessage,syncMessage:''});
+    if (this.hand) this.runTurn();
+  },
+  block(message) {
+    ++this.visit; this.invalidate();
+    this.setData({...emptyTable,mode:'blocked',status:message,stats:emptyStats(),lastSave:'',syncMessage:''});
+  },
+  playable() {
+    if (!this.visible) return false;
+    if (this.data.mode === 'offline') return this.owner === '';
+    if (this.data.mode !== 'online') return false;
+    if (this.owner && service.currentTag() === this.owner) return true;
+    this.block('账号已变更或登录已过期，请重新连接。'); return false;
+  },
+  pauseCoaches() {
+    for (const row of Object.values(this.coaches)) if (row.pending) Object.assign(row, {pending:false,text:'点评已中断；云端记录可在已保存的回放中查看。'});
     this.openNote = 0;
   },
-  onUnload() { this.onHide(); this.hand = null; this.saveId = null; },
+  onHide() {
+    this.visible = false; ++this.visit; this.invalidate(); this.pauseCoaches();
+    this.setData({...emptyTable,mode:'loading',stats:emptyStats(),lastSave:'',status:'正在核验账号…',syncMessage:''});
+  },
+  onUnload() { this.onHide(); wx.offNetworkStatusChange?.(this.networkChange); this.resetTable(); this.owner = null; },
   invalidate() {
     this.epoch++;
-    clearTimeout(this.thinkTimer);
-    clearInterval(this.clock);
+    clearTimeout(this.thinkTimer); clearTimeout(this.expiryTimer); clearInterval(this.clock);
+  },
+  checkpoint(hand,id) {
+    if (!this.playable()) return false;
+    if (!this.owner) return true; // Guest progress is memory-only, never migrated into an account.
+    const tag = this.owner, visit = this.visit;
+    try {
+      Promise.resolve(live.write(tag,hand,id)).catch(e => {
+        if (this.visit !== visit || this.owner !== tag) return;
+        if (e.status && e.status < 500) this.block(e.message || '云端无法接受本次进度，请重新连接。');
+        else this.setData({syncMessage:'进度已保存在本机，网络恢复后同步。'});
+      });
+      return true;
+    } catch (e) { this.block(e.message || '进度未能保存，请重新连接。'); return false; }
   },
   changeStack(e) { if (!this.data.active) this.setData({stackIndex:Number(e.detail.value)}); },
   changeSeat(e) { if (!this.data.active) this.setData({seatIndex:Number(e.detail.value)}); },
   start() {
-    if (!this.visible || this.hand && !this.hand.result) return;
+    if (!this.playable() || this.hand && !this.hand.result) return;
+    if (this.archivePending && !this.record(this.hand)) return;
     this.beginHand();
   },
   beginHand() {
@@ -65,105 +142,149 @@ Page({
     this.runTurn();
   },
   stop(e) {
-    if (!this.visible || !this.hand || this.hand.result || e.currentTarget.dataset.hand !== this.hand.handId) return;
-    this.invalidate(); this.hand = null; this.notes = {}; this.coaches = {};
-    this.setData({hasHand:false, active:false, settled:false, rows:[], coachRows:[], table:[], result:'', status:'已停止，本手不计入成绩。'});
+    if (!this.playable() || !this.hand || this.hand.result || e.currentTarget.dataset.hand !== this.hand.handId) return;
+    if (!this.checkpoint(null,this.hand.handId)) return;
+    this.invalidate(); this.hand = null; this.cloudTurn = null; this.notes = {}; this.coaches = {};
+    this.setData({...emptyTable,status:'已停止，本手不计入成绩。'});
   },
   earlyExit(e) {
     const h = this.hand;
-    if (!this.visible || !h || h.result || e.currentTarget.dataset.hand !== h.handId) return;
+    if (!this.playable() || !h || h.result || e.currentTarget.dataset.hand !== h.handId) return;
     resign(h);
-    this.record(h);
-    this.beginHand();
+    if (this.record(h)) this.beginHand(); else this.runTurn();
   },
   runTurn() {
     this.invalidate();
-    if (!this.visible || !this.hand) return;
-    this.render();
     const h = this.hand;
-    if (h.result) return;
-    const key = turnKey(this), started = Date.now();
-    this.setData({seconds:0, sizeIndex:-1});
-    this.clock = setInterval(() => {
-      if (this.current(h,key)) this.setData({seconds:Math.floor((Date.now()-started)/1000)});
-    }, 1000);
-    if (h.actor !== h.heroPos) this.thinkTimer = setTimeout(() => { if (this.current(h,key)) this.decide(h,key); }, 300);
+    if (!this.playable() || !h) return;
+    if (h.result) { this.render(); return; }
+    const seq = h.actions.length + 1, newTurn = h.turnSeq !== seq;
+    if (newTurn) { h.turnSeq = seq; h.deadline = Date.now() + TURN_MS; h.pendingRequestId = null; }
+    if (newTurn || this.owner && h.actor !== h.heroPos && !h.pendingRequestId) {
+      if (this.owner && h.actor !== h.heroPos) h.pendingRequestId = uuid();
+      if (!this.checkpoint(h,h.handId)) return;
+    }
+    const key = turnKey(this);
+    this.render(); this.setData({sizeIndex:-1});
+    if (!this.withinDeadline(h,key)) return;
+    this.clock = setInterval(() => this.withinDeadline(h,key),1000);
+    this.armExpiry(h,key);
+    if (h.actor !== h.heroPos) this.thinkTimer = setTimeout(() => { if (this.withinDeadline(h,key)) this.decide(h,key); }, 300);
   },
-  current(h,key) { return this.visible && this.hand === h && !h.result && turnKey(this) === key; },
+  current(h,key) { return this.playable() && this.hand === h && !h.result && turnKey(this) === key; },
+  armExpiry(h,key) {
+    clearTimeout(this.expiryTimer);
+    this.expiryTimer = setTimeout(() => this.withinDeadline(h,key), Math.max(0,h.deadline - Date.now()));
+  },
+  withinDeadline(h,key) {
+    if (!this.current(h,key)) return false;
+    const now = Date.now(), hero = h.actor === h.heroPos;
+    if (now >= h.deadline && hero && !h.timeCardUsed) {
+      h.timeCardUsed = true; h.deadline += CARD_MS; // Extend from the original deadline, not from foreground time.
+      if (!this.checkpoint(h,h.handId)) return false;
+      this.setData({timeCardUsed:true}); this.armExpiry(h,key);
+    }
+    if (now < h.deadline) { this.setData({seconds:Math.ceil((h.deadline-now)/1000)}); return true; }
+    if (hero) act(h,h.actor,{action:limits(h).call ? 'fold' : 'check'},'玩家超时');
+    else this.localMove(h,'30 秒超时');
+    this.afterStep(h); return false;
+  },
+  localMove(h,reason) {
+    const reply = localDecision(perspective(h));
+    const step = act(h,h.actor,reply,`本地策略（${reason}）`);
+    this.notes[step.seq] = reply.rationale;
+  },
   async decide(h,key) {
-    const pos = h.actor, ctx = perspective(h), seq = h.actions.length+1;
-    // Resuming the same turn must reuse its pending or completed paid request.
-    if (this.cloudTurn?.hand !== h || this.cloudTurn.seq !== seq) {
-      const requestId = uuid();
-      this.cloudTurn = {hand:h,seq,requestId,reply:api('ai',{kind:'decision',prompt:prompt('decision',ctx),handId:h.handId,seq,requestId})};
-    }
-    const {requestId} = this.cloudTurn;
-    let reply, source = '云端模型';
+    if (!this.owner) { this.localMove(h,'离线模式'); this.afterStep(h); return; }
+    const requestId = h.pendingRequestId, seq = h.turnSeq;
     try {
-      reply = await this.cloudTurn.reply;
+      // Same page: reuse a pending/completed promise. Cold start: resend the persisted idempotency key.
+      if (this.cloudTurn?.requestId !== requestId) this.cloudTurn = {requestId,reply:service.api('ai',
+        {kind:'decision',prompt:prompt('decision',perspective(h)),handId:h.handId,seq,requestId},this.owner)};
+      const reply = await this.cloudTurn.reply;
+      if (!this.withinDeadline(h,key)) return;
       if (!reply || !Object.prototype.hasOwnProperty.call(verbs,reply.action)) throw Error('无效行动');
-    } catch (err) {
-      if (!this.current(h,key)) return;
-      source = `本地策略（${fallbackReason(err)}）`; reply = localDecision(ctx);
+      const step = act(h,h.actor,reply,'云端模型',requestId);
+      this.notes[step.seq] = reply.rationale || '本次模型未返回策略依据。';
+    } catch (e) {
+      if (!this.withinDeadline(h,key)) return;
+      if (e.status === 401) return this.block('登录已失效，请重新连接。');
+      // A different page/process may still own the original in-flight request. Poll the same key, never buy a second decision.
+      if (e.code === 'AI_PENDING' || /用原请求编号重试/.test(e.message)) {
+        this.cloudTurn = null;
+        this.thinkTimer = setTimeout(() => { if (this.withinDeadline(h,key)) this.decide(h,key); },2000);
+        return;
+      }
+      this.localMove(h,fallbackReason(e));
     }
-    if (!this.current(h,key)) return;
-    const step = act(h,pos,reply,source,source === '云端模型' ? requestId : null);
-    this.notes[step.seq] = reply.rationale || '本次模型未返回策略依据。';
     this.afterStep(h);
   },
   selectSize(e) {
     const h = this.hand;
-    if (h && this.current(h,e.currentTarget.dataset.turn) && h.actor === h.heroPos) this.setData({ sizeIndex:Number(e.detail.value) - 1 });
+    if (h && h.actor === h.heroPos && this.withinDeadline(h,e.currentTarget.dataset.turn)) this.setData({ sizeIndex:Number(e.detail.value) - 1 });
   },
   play(e) {
     const h = this.hand, {turn,action} = e.currentTarget.dataset;
-    if (!h || !this.current(h,turn) || h.actor !== h.heroPos) return;
+    if (!h || h.actor !== h.heroPos || !this.withinDeadline(h,turn)) return;
     const ctx = perspective(h); let move = {action};
     if (action === 'size') {
       const choice = sizes(h)[this.data.sizeIndex];
       if (!choice) return;
       move = {action:choice.amount === ctx.limits.max ? 'allin' : h.highBet ? 'raise' : 'bet',amount:choice.amount};
     } else if (!(ctx.limits.call ? ['fold','call'] : ['check']).includes(action)) return;
-    const requestId = uuid(), step = act(h,h.heroPos,move,'玩家',requestId);
+    const requestId = this.owner ? uuid() : null, step = act(h,h.heroPos,move,'玩家',requestId);
     this.coaches[step.seq] = {seq:step.seq,label:`${streets[step.street]} · ${actionText(step)}`,text:'独立教练点评中…',pending:true};
-    this.coach(h,ctx,step);
     this.afterStep(h);
+    if (this.playable()) this.coach(h,ctx,step);
   },
   async coach(h,ctx,step) {
     // Capture the row, not the turn. A coach may finish after several actions or settlement.
     const row = this.coaches[step.seq];
     let text;
     try {
-      const reply = await api('ai',{kind:'coach',prompt:prompt('coach',ctx,step),handId:h.handId,seq:step.seq,requestId:step.requestId});
+      if (!this.owner) throw Error('当前为离线模式');
+      const reply = await service.api('ai',{kind:'coach',prompt:prompt('coach',ctx,step),handId:h.handId,seq:step.seq,requestId:step.requestId},this.owner);
       if (!reply || !reply.comment) throw Error('无点评');
       text = `云端教练 · ${reply.comment}${reply.rationale ? ' '+reply.rationale : ''}`;
     } catch (err) {
       const local = localDecision(ctx);
       text = `本地点评（${fallbackReason(err)}）· 参考行动：${actionText(legalAction(local,ctx.limits,ctx.highBet))}。${local.rationale}`;
     }
-    if (this.visible && this.hand === h && row.pending && this.coaches[step.seq] === row) {
+    if (this.hand === h && row.pending && this.coaches[step.seq] === row && this.playable()) {
       Object.assign(row,{text,pending:false}); this.render();
     }
   },
   afterStep(h) { if (h.result) this.record(h); this.runTurn(); },
   record(h) {
-    const hand = h.result, prev = this.data.stats, hands = prev.hands+1, wins = prev.wins + Number(hand.winners.includes(h.heroPos));
-    this.setData({stats:{hands,wins,net:bb(prev.net+hand.net),rate:Math.round(100*wins/hands)+'%'}});
+    if (!this.playable()) return false;
+    const hand = h.result, tag = this.owner;
+    if (tag) {
+      this.archivePending = true;
+      // Synchronous, durable, account-scoped outbox before removing/replacing the last playable snapshot.
+      try { service.enqueueHand(tag,hand); }
+      catch (e) { this.setData({lastSave:`本手尚未归档：${e.message}。请重试。`}); return false; }
+      if (!this.checkpoint(null,h.handId)) return false;
+    }
+    this.archivePending = false;
+    const prev = this.stats, hands = prev.hands+1, wins = prev.wins + Number(hand.winners.includes(h.heroPos));
+    this.stats = {hands,wins,net:bb(prev.net+hand.net),rate:Math.round(100*wins/hands)+'%'};
+    this.setData({stats:this.stats});
     this.saveId = hand.handId;
     const status = msg => {
-      if (this.saveId !== hand.handId) return;
+      if (this.owner !== tag || this.saveId !== hand.handId) return;
       this.saveMessage = `最近一手：${signed(hand.net)} BB · ${msg}`;
-      if (this.visible) this.setData({lastSave:this.saveMessage});
+      if (this.playable()) this.setData({lastSave:this.saveMessage});
     };
-    status('保存中…');
-    this.saveHand(hand).then(status);
+    if (tag) { status('已加入保存队列'); this.saveHand(hand,tag).then(status); }
+    else status('离线练习，不上传');
+    return true;
   },
-  async saveHand(hand) {
-    try { const r = await api('save',{hand}); return r && r.saved === true ? '已保存' : '未保存，历史服务不可用'; }
-    catch (e) { return `未保存 · ${e.message || '历史服务不可用'}`; }
+  async saveHand(hand,tag) {
+    try { const r = await service.api('save',{hand},tag); return r?.saved === true ? '已保存' : '待同步'; }
+    catch (e) { return `待同步 · ${e.message || '历史服务不可用'}`; }
   },
   toggle(e) {
-    if (!this.hand || e.currentTarget.dataset.hand !== this.hand.handId) return;
+    if (!this.playable() || !this.hand || e.currentTarget.dataset.hand !== this.hand.handId) return;
     const seq = Number(e.currentTarget.dataset.seq);
     this.openNote = this.openNote === seq ? 0 : seq;
     this.render();
@@ -178,7 +299,7 @@ Page({
       hasNote:!!this.notes[a.seq], note:this.openNote === a.seq ? this.notes[a.seq] : '' }));
     const choices = mine ? sizes(h) : [];
     this.setData({ active:!r,hasHand:true,settled:!!r,handId:h.handId,turn:turnKey(this),table,rows,coachRows:Object.values(this.coaches),
-      board:cardText(h.board)||'尚无公共牌',street:streets[h.street],pot:h.pot,mine,call:mine ? limits(h).call : 0,
+      board:cardText(h.board)||'尚无公共牌',street:streets[h.street],pot:h.pot,mine,timeCardUsed:h.timeCardUsed,archivePending:this.archivePending,call:mine ? limits(h).call : 0,
       sizeChoices:choices, sizeMenu:['选择本街总额', ...choices.map(s => s.label)], publicLine:mine ? sinceHero(h) : '',
       status:r ? '本手已结算' : mine ? '轮到你行动' : `${hero.folded ? '你已弃牌，旁观中。' : ''}${h.actor.toUpperCase()} 思考中…`,
       result:r ? `${r.reason === 'showdown' ? '摊牌' : r.reason} · ${r.winners.join('、').toUpperCase()} 胜 · 你的净收益 ${signed(r.net)} BB` : '',

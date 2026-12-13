@@ -1,24 +1,27 @@
-const {createHash} = require('crypto');
+const {preference,putPreference} = require('./prefs');
+const auth = require('./account');
+const live = require('./live');
 const historyRoutes = new Set(['save','list','get','stats','opportunities','notebook-add','notebook-remove','notebook-list','notebook-prompt','notebook-reveal','drill-list','drill-prompt','drill-reveal']);
 const positions = new Set(['utg','hj','co','btn','sb']);
-const hash = s => createHash('sha256').update(s).digest('hex').slice(0,32);
 class RouteError extends Error {
   constructor(message,status = 400) { super(message); this.status = status; }
 }
-async function preference(db,owner,type) {
-  const rows = await db.collection('poker_prefs').where({_id:hash(`${type}:${owner}`),owner}).limit(1).get();
-  return rows.data[0]?.value || {};
-}
-async function putPreference(db,owner,type,value) {
-  await db.collection('poker_prefs').doc(hash(`${type}:${owner}`)).set({data:{owner,value}});
-}
 async function dispatch({db,openid,history,ai,modelOptions}, event) {
-  if (!openid) throw new RouteError('请从微信小程序进入，未取得微信身份。');
-  const {route,input = {},account} = event || {};
-  const tag = hash(`wx:${openid}`);
+  if (!openid) throw new RouteError('请从微信小程序进入，未取得微信身份。',401);
+  const {route,input = {},account,token} = event || {};
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new RouteError('请求格式无效。');
+  if (route === 'login') return auth.login(db,openid,input);
+  // Default deny: new business routes must pass the same gate as existing ones.
+  const tag = auth.accountTag(openid);
+  if (account !== tag) throw new RouteError('微信账号已变更或尚未登录。',401);
+  await auth.authenticate(db,openid,token);
   if (route === 'session') return {account:tag};
-  if (account !== tag) throw new RouteError('微信账号已变更，请重新进入页面。');
+  if (route === 'logout') return auth.logout(db,token);
+  if (route === 'account') return auth.account(db,openid);
+  if (route === 'checkin') return auth.checkin(db,openid);
+  if (route === 'profile-set') return auth.updateProfile(db,openid,input);
+  if (route === 'live-get') return live.get(db,openid);
+  if (route === 'live-put') return live.put(db,openid,input);
   if (route === 'prefs-get') return {presets:await preference(db,openid,'range')};
   if (route === 'prefs-set') {
     const p = input.presets;
