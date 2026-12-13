@@ -11,7 +11,7 @@ const input = { kind: 'decision', prompt, handId, seq: 3, requestId };
 const decision = { action: 'raise', amount: 9, rationale: 'AJs 有阻断价值，平跟也能保留更弱的同花牌。' };
 const coach = { comment: '尺度合理。', rationale: '跟注可以保留对手诈唬。' };
 const ops = 'poker_ai_ops', quotas = 'poker_ai_quota', feedback = 'poker_feedback';
-const env = ['POKER_AI_DAILY_LIMIT', 'MINIMAX_API_KEY', 'BAILIAN_API_KEY', 'MINIMAX_ENDPOINT', 'BAILIAN_ENDPOINT'];
+const env = ['OPENAI_API_KEY', 'OPENAI_ENDPOINT', 'POKER_AI_DAILY_LIMIT', 'MINIMAX_API_KEY', 'BAILIAN_API_KEY', 'MINIMAX_ENDPOINT', 'BAILIAN_ENDPOINT'];
 
 // Transaction callbacks serialize and stage their writes. Public feedback uses
 // the actual history module's add/point-query contract, not a stubbed saveFeedback.
@@ -80,6 +80,26 @@ test('catalog is safe, configured and fail-closed on bad quota or endpoint', t =
   for (const v of ['NaN', '-2', '10001', '0', '', '1.5']) {
     process.env.POKER_AI_DAILY_LIMIT = v;
     assert.deepEqual(modelOptions(), { options: [], default: null });
+  }
+});
+
+test('Astra is the configured default for all four cloud AI features', async t => {
+  const { db, fetch } = setup(t);
+  process.env.OPENAI_API_KEY = 'private-openai-key';
+  assert.deepEqual(modelOptions().default, {provider:'openai', model:'gpt-6.3-astra'});
+  for (const [kind, result] of [['decision',decision], ['coach',coach], ['range',{text:'AA'}], ['recommend',{text:'KK'}]]) {
+    fetch.mock.mockImplementation((url, opts) => {
+      const body = JSON.parse(opts.body);
+      assert.equal(url, 'https://api.openai.com/v1/chat/completions');
+      assert.equal(opts.headers.Authorization, 'Bearer private-openai-key');
+      assert.equal(opts.headers['x-api-key'], undefined);
+      assert.equal(body.model, 'gpt-6.3-astra');
+      assert.equal(body.messages[0].role, 'system');
+      assert.deepEqual(body.messages[1], {role:'user', content:prompt});
+      return Response.json({choices:[{finish_reason:'stop', message:{content:result.text || JSON.stringify(result)}}]});
+    });
+    const args = result.text ? {prompt} : input;
+    assert.deepEqual(await ai(db, owner, {...args, kind, requestId:randomUUID()}), result);
   }
 });
 

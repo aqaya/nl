@@ -144,7 +144,7 @@ test('direct provider envelopes, defaults and credentials stay confined to the c
 
 test('GPT presets send distinct model IDs through their selected providers', async t => {
   const { state, origin, calls } = await serve(t);
-  const gpt = ['gpt-6.2-sol', 'gpt-6.2-terra'];
+  const gpt = ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-terra'];
   state.slugs = [...gpt];
   const plan = browser((url, opts) => fetch(url, { ...opts, headers: { ...opts.headers, Origin: origin } }), origin);
   assert.deepEqual(plain(await plan.bmModels()), gpt);

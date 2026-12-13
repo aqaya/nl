@@ -76,6 +76,7 @@ test('a real page checkpoint survives a cold restart through the real cloud func
   // The cloud function accepted the page's own hand shape.
   const live = rows.get('poker_live').get([...rows.get('poker_live').keys()][0]);
   assert.equal(live.handId,handId);
+  assert.equal(rows.get('poker_users').get(live.userId).owner,env.owner);
   assert.equal(live.json ? JSON.parse(live.json).actions.length : 0,1);
 
   // A cold restart: new page, same storage and same cloud account.

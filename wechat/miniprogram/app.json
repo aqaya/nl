@@ -4,7 +4,7 @@
     { "root": "tools", "pages": ["pages/index/index"] },
     { "root": "review", "pages": ["pages/replay/index", "pages/opportunities/index", "pages/training/index"] }
   ],
-  "window": { "navigationBarTitleText": "扑克训练", "navigationBarBackgroundColor": "#123e38", "navigationBarTextStyle": "white", "backgroundColor": "#f3f6f4" },
+  "window": { "navigationBarTitleText": "方寸牌谱", "navigationBarBackgroundColor": "#123e38", "navigationBarTextStyle": "white", "backgroundColor": "#f3f6f4" },
   "tabBar": { "color": "#53675f", "selectedColor": "#087153", "backgroundColor": "#ffffff", "list": [
     { "pagePath": "pages/analysis/index", "text": "范围分析" },
     { "pagePath": "pages/arena/index", "text": "AI 对战" },

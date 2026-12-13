@@ -24,7 +24,11 @@ function frame(hand, step) {
   const timeline=Object.keys(boardSize).map(street=>{
     const actions=played.filter(a=>a.street===street);
     return {street:streets[street],pot:bb(actions.length ? actions[actions.length-1].pot : street==='preflop' ? hand.initial.pot : null),
-      actions:actions.map(a=>({seq:a.seq,text:`${pos(a.pos)} · ${actionText(a)}`}))};
+      actions:actions.map(a=>{
+        const before = a.seq === 1 ? hand.initial : hand.actions[a.seq-2];
+        return {seq:a.seq,text:`${pos(a.pos)} · ${actionText(a)}`,source:a.source || '',
+          stack:`${bb(before.stacks[a.pos])} → ${bb(a.stacks[a.pos])}`,pot:bb(a.pot)};
+      })};
   });
   let summary='';
   if (final) {
@@ -84,6 +88,7 @@ Page({
   seek(step) { if (this.data.busy || !this.hand || !Number.isInteger(step) || step<0 || step>this.hand.actions.length+1) return; this.pause(); this.render(step); },
   slider(e) { const n=Number(e.detail.value); if (n<=this.data.maxSeen) this.seek(n); },
   jump(e) { const n=Number(e.currentTarget.dataset.step); if (n<=this.data.maxSeen) this.seek(n); },
+  fullRecord() { if (this.hand) this.seek(this.hand.actions.length+1); },
   previous() { this.seek(this.data.view.step-1); }, next() { this.seek(this.data.view.step+1); },
   play() {
     if (this.timer!=null) return this.pause(); if (!this.hand || this.data.busy || this.data.view.final) return;

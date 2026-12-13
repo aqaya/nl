@@ -11,6 +11,7 @@
     <button wx:if="{{account}}" bindtap="saveName" disabled="{{busy}}">保存昵称</button>
     <button wx:if="{{hasSession}}" bindtap="logout" disabled="{{busy}}">退出登录</button>
   </view>
+  <navigator wx:if="{{account}}" class="card" url="/review/pages/replay/index">我的对战记录 · 查看每手详情 ›</navigator>
   <view wx:if="{{hasSession}}" class="card">
     <view class="section-title">每日签到</view>
     <block wx:if="{{wallet}}">

@@ -20,7 +20,8 @@ async function readDoc(ref) {
   }
 }
 const sessionRef = (db,token) => db.collection('poker_sessions').doc(hash(`session:${token}`));
-const userRef = (db,owner) => db.collection('poker_users').doc(hash(`user:${owner}`));
+const userId = owner => hash(`user:${owner}`);
+const userRef = (db,owner) => db.collection(USERS).doc(userId(owner));
 async function authenticate(db,openid,token) {
   const fail = () => { throw new AccountError(401,'登录已失效，请重新登录微信账号。'); };
   if (typeof token !== 'string' || !/^[a-f0-9]{48}$/.test(token)) fail();
@@ -100,4 +101,4 @@ async function logout(db,token) {
   await sessionRef(db,token).remove();
   return {ok:true};
 }
-module.exports = {login,logout,authenticate,account,accountTag,checkin,updateProfile,register,userOf,readDoc,AccountError,USERS};
+module.exports = {login,logout,authenticate,account,accountTag,userId,checkin,updateProfile,register,userOf,readDoc,AccountError,USERS};

@@ -104,6 +104,9 @@ test('replay pages lists, progressive seeking and autoplay; selective cards, ver
   p.random();assert.equal(p.data.result,'');p.next();assert.equal(p.data.view.final,true);assert.match(p.data.view.summary,/未跟注退回：SB 43 BB/);assert.equal(p.data.view.seats.find(s=>s.pos==='SB').winner,false);
   assert.equal(p.data.view.seats.find(s=>s.pos==='SB').cards,'Q♥ Q♦');assert.equal(p.data.note,'');p.toggleNote();assert.match(p.data.note,/opponent secret/);assert.doesNotMatch(p.data.note,/wrong feedback/);
   p.slider(value(0));assert.equal(p.data.note,'');assert.equal(p.data.view.board,'无');
+  p.fullRecord();assert.equal(p.data.view.final,true);
+  const call=p.data.view.timeline.at(-1).actions.at(-1);
+  assert.equal(call.seq,n);assert.equal(call.stack,'7 BB → 0 BB');assert.equal(call.pot,'77 BB');
 });
 test('notebook pages and exact refs, blind prompt then reveal, stale response and confirmed remove',async()=>{
   const {p,reply,take,calls,modals}=page('training');const ref={handId:id,seq:2}, row={...ref,street:'flop',endedAt,heroPos:'bb'};assert.ok(isNotebookRef(ref));

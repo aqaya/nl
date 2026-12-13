@@ -105,7 +105,7 @@ async function browser(t, url, mobile, orderedDeck = deck) {
   const history = () => evaluate('autoBattle.actionHistory.map(({street,pos,action,amount}) => [street,pos,action,amount])');
   const score = () => evaluate(`['abHands', 'abWins', 'abNet', 'abWinRate'].map(id => document.getElementById(id).textContent)`);
   const hero = async (street, action) => {
-    await waitFor(`autoBattle.street === '${street}' && abStatus.textContent.includes('轮到你行动') && abActions.querySelector('[data-ab-action="${action}"]')`);
+    await waitFor(`autoBattle.street === '${street}' && abStatus.textContent.includes('轮到你行动') && abActions.querySelector('[data-ab-action="${action}"]:enabled')`);
     return evaluate('abStatus.textContent');
   };
   const reload = async () => {
@@ -202,23 +202,39 @@ test('范围生成与组合筛选按模型切换内置提示词，保留用户�
   assert.equal(requests[4].system,'自定义说明');
 });
 
+test('旧网页设置：未配置的默认值升级到 Astra，已配置的 MiniMax 模型和密钥保持隔离', options, async t => {
+  const { evaluate, reload } = await arena(t, 'offline');
+  const panel = () => evaluate('[apiProviderSelect.value, apiModelInput.value, apiKeyInput.value]');
+  await evaluate(`localStorage.setItem('poker_ai_model','MiniMax-M3.1-Flash')`);
+  await reload();
+  assert.deepEqual(await panel(), ['openai','gpt-6.3-astra','']);
+  await evaluate(`localStorage.setItem('poker_ai_model','MiniMax-M3'); localStorage.setItem('poker_ai_apikey','mini-only')`);
+  await reload();
+  assert.deepEqual(await panel(), ['minimax','MiniMax-M3','mini-only']);
+  await evaluate(`apiProviderSelect.value='openai'; apiProviderSelect.dispatchEvent(new Event('change'))`);
+  assert.deepEqual(await panel(), ['openai','gpt-6.3-astra','']);
+});
+
 test('浏览器模型日志与每次实际请求及完整回复一致，不含鉴权头', options, async t => {
   const { evaluate } = await arena(t, 'offline');
   const { logs, bodies, result } = await evaluate(`(async () => {
     const logs = [], bodies = [];
     document.getElementById('apiKeyInput').value = 'private-test-key';
     console.log = (...args) => logs.push(args);
-    window.fetch = async (_, init) => {
+    window.fetch = async (url, init) => {
+      if (url !== 'https://api.openai.com/v1/chat/completions' || init.headers.Authorization !== 'Bearer private-test-key' || init.headers['x-api-key']) throw Error('wrong OpenAI transport');
       bodies.push(init.body);
-      if (bodies.length === 1) return new Response('max_tokens', { status: 400 });
+      if (bodies.length === 1) return new Response('max_completion_tokens', { status: 400 });
       return new Response(['跟注', '合理。'].map(text => 'data: ' + JSON.stringify({
-        type: 'content_block_delta', delta: { type: 'text_delta', text }
+        choices: [{delta: {content: text}}]
       })).join('\\n\\n'));
     };
     const result = await llmRequest({ system: '教练', userPrompt: '分析牌局', maxTokens: 16384 });
     return { logs, bodies, result };
   })()`);
-  assert.deepEqual(bodies.map(b => JSON.parse(b).max_tokens), [16384, 8192]);
+  assert.deepEqual(bodies.map(b => JSON.parse(b).max_completion_tokens), [16384, 8192]);
+  assert.equal(JSON.parse(bodies[0]).model, 'gpt-6.3-astra');
+  assert.deepEqual(JSON.parse(bodies[0]).messages, [{role:'system',content:'教练'},{role:'user',content:'分析牌局'}]);
   assert.deepEqual(logs.map(([, event, value]) => [event, value]), [['input', bodies[0]], ['input', bodies[1]], ['output', '跟注合理。']]);
   assert.equal(new Set(logs.map(([id]) => id)).size, 1);
   assert.equal(result.text, '跟注合理。');
@@ -284,7 +300,7 @@ test('分对手模型：独立覆盖与继承、失败隔离、教练默认及�
   assert.match(await evaluate(`document.getElementById('abLog').innerText`),/AI 1 本手已回退本地策略/);
   const shared = {model:'gpt-6.2-sol',effort:'medium',maxOutputTokens:1024}, second = {...shared,model:'MiniMax-M3',effort:'high'};
   assert.deepEqual(inference,[second,{...shared,effort:'low'},shared,{...shared,maxOutputTokens:2048}]);
-  const act = await evaluate(`abActions.querySelector('[data-ab-action="call"]') ? 'call' : 'check'`);
+  const act = await evaluate(`abActions.querySelector('[data-ab-action="call"]:enabled') ? 'call' : 'check'`);
   await submit(`[data-ab-action="${act}"]`); coaches[0].resolve({text:'ok'});
   assert.match(decisions[0],/^你正在进行无限注德州扑克训练/);
   for (const prompt of decisions.slice(1)) { assert.match(prompt,/Game state \(BB\)/); assert.doesNotMatch(prompt,/\p{Script=Han}/u); }
@@ -364,6 +380,7 @@ test('模型评测：选择 MiniMax M3/M4 和 GPT-6.2 Sol/Terra 并完成四席�
     const select = bmSeats.querySelector('select[data-field="provider"]');
     return select.checkVisibility() && !select.disabled && Array.from(select.options, o => o.value);
   })()`), ['chatgpt', 'minimax', 'bailian', 'openai']);
+  assert.equal(await evaluate(`[...bmSeats.children].every(c => c.querySelector('[data-field=provider]').value === 'chatgpt' && c.querySelector('[data-field=model]').value === 'gpt-6.3-astra')`), true);
   const optionsFor = provider => evaluate(`(() => {
     const card = bmSeats.firstElementChild, provider = card.querySelector('[data-field="provider"]');
     provider.value = ${JSON.stringify(provider)}; provider.dispatchEvent(new Event('change'));
@@ -594,6 +611,7 @@ test('模型评测：同牌轮换、只计完整轮、按行动恢复且不污�
     [...bmSeats.querySelectorAll('fieldset')].forEach((row,i) => {
       const field = k => row.querySelector('[data-field="'+k+'"]');
       field('provider').value='openai'; field('provider').dispatchEvent(new Event('change',{bubbles:true}));
+      field('model').value=''; field('model').dispatchEvent(new Event('change'));
       field('source').value='manual'; field('source').dispatchEvent(new Event('change',{bubbles:true}));
       for(const [k,v] of Object.entries({endpoint:location.origin+'/mock-completions', customModel:'model-'+i, name:'选手'+i,key:'test-key-'+i})) {
         field(k).value=v; field(k).dispatchEvent(new Event('input',{bubbles:true}));
@@ -688,6 +706,33 @@ test('实战按同一副牌轮流发牌，保存的位置范围不影响底牌',
   assert.match(await evaluate('abStage.textContent'), /6人 200BB/);
   assert.equal(await evaluate(`abActions.querySelector('[data-ab-size]').lastElementChild.value`), '200');
   assert.deepEqual(await evaluate(`[abHoleCardsToKey(autoBattle.seats.find(s => s.isUser).holeCards), new Set([...autoBattle.deck, ...autoBattle.seats.flatMap(s => s.holeCards)]).size]`), ['KK',52]);
+});
+
+test('快捷加注：倍数以本街最高注为基准，微调保留到确认且不越过合法边界', options, async t => {
+  const { evaluate, waitFor, click, tab, start, hero, plan, submit, history } = await arena(t, 'model', deck, true);
+  await click(tab('arena')); await click('#abLogin'); await waitFor('abLogin.hidden');
+  plan('raise', 3);
+  await start('hj'); await hero('preflop', 'call');
+  const btn = attr => `#abActions [data-ab-${attr}]`;
+  const disabled = attr => evaluate(`document.querySelector('${btn(attr)}').disabled`);
+  const confirmText = () => evaluate(`document.querySelector('${btn('confirm')}').textContent`);
+  assert.ok(await disabled('action="check"'));
+  for (const m of [2, 3, 4]) {
+    await click(btn(`multiple="${m}"`));
+    assert.equal(await confirmText(), `确认加注到 ${(3 * m).toFixed(1)} BB`);
+  }
+  const selectSize = v => evaluate(`{ const s = document.querySelector('${btn('size')}'); s.value = '${v}'; s.dispatchEvent(new Event('change')); }`);
+  await selectSize(100); assert.ok(await disabled('up'));
+  await click(btn('down')); assert.equal(await confirmText(), '确认加注到 99.9 BB');
+  await selectSize(5); assert.ok(await disabled('down'));
+  await click(btn('multiple="2"')); await click(btn('up')); await click(btn('up')); await click(btn('down'));
+  await evaluate('abUpdateUI()');
+  assert.equal(await confirmText(), '确认加注到 6.3 BB');
+  assert.equal((await history()).length, 1);
+  assert.ok(await evaluate('document.scrollingElement.scrollWidth <= 390'));
+  plan('fold', 0, true);
+  await submit(btn('confirm'));
+  assert.deepEqual((await history()).at(-1), ['preflop','hj','raise',6.3]);
 });
 
 for (const mobile of [false, true]) test(`${mobile ? '手机' : '桌面'}行动时钟紧贴行动座位右侧，换人归零且不打断下注输入`, options, async t => {
@@ -867,6 +912,7 @@ test('完整六人桌：逐轮发牌、真实下注线、跨街行动摘要、�
   coaches[2].reject(Object.assign(Error(), { status: 429 }));
   await waitFor(`${row(2)} && /失败|不可用|限流|上限|暂未/.test(${row(2)}.textContent)`);
   const turn = await hero('turn','check');
+  assert.ok(await evaluate(`abActions.querySelector('[data-ab-action="call"]').disabled`));
   assert.match(turn, /UTG (过牌|看牌)/);
   assert.doesNotMatch(turn, /加注|跟注/);
   assert.deepEqual(await evaluate('autoBattle.board'), board.slice(0,4));
@@ -1144,6 +1190,8 @@ for (const [mode, source] of [['error','本地策略（ChatGPT 回退）'], ['of
     if (mode === 'offline') { await width(); await hitPoint('#abStartBtn'); }
     await start('hj');
     await hero('preflop','call'); // UTG has acted; no timing race with a second AI decision.
+    assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#abStage + .arena-hand-controls > button'), button => button.id)`),
+      ['abStartBtn', 'abResignBtn', 'abStopBtn', 'abAgainBtn'], 'all hand controls stay directly below the live table');
     const tableScale = await evaluate(`(() => {
       const table = abStage.querySelector('.battle-table-wrap');
       const scaled = table.getBoundingClientRect();

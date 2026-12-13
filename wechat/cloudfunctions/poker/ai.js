@@ -9,6 +9,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const { saveFeedback } = require('./history');
 
 const vendors = {
+  openai: { key: 'OPENAI_API_KEY', endpoint: 'OPENAI_ENDPOINT', url: 'https://api.openai.com/v1/chat/completions', models: ['gpt-6.3-astra'] },
   minimax: { key: 'MINIMAX_API_KEY', endpoint: 'MINIMAX_ENDPOINT', url: 'https://api.minimax.cn/anthropic/v1/messages', models: ['MiniMax-M3.1-Flash', 'MiniMax-M3'] },
   bailian: { key: 'BAILIAN_API_KEY', endpoint: 'BAILIAN_ENDPOINT', url: 'https://dashscope.aliyuncs.com/apps/anthropic/v1/messages', models: ['qwen3.7-plus', 'qwen3.8-flash'] },
 };
@@ -18,6 +19,13 @@ const system = {
   coach: '你是无限注德州扑克教练。仅根据行动时的公开信息及玩家自己的底牌，公平点评实际动作和尺度，不用后续牌面或结果，不替玩家重新决策。只输出 JSON 对象，comment 是两三句中文点评。' + summary,
   range: '你是德州扑克范围训练助手。按局面和请求的格式给出最终范围（例如 TT+, AJs+, KQo 或按手牌的组合数）。只给最终结果，不输出思考过程。',
   recommend: '你是德州扑克策略训练助手。按请求的格式给出可展示的简短建议或范围，区别公开信息与估计。只给最终结果，不输出思考过程。',
+};
+const summaryEn = ' Write rationale as a public three-to-five sentence strategy summary in Chinese, not private reasoning. Consider position, stacks, action, ranges, blockers and board texture. Compare the price or goal of your action with one alternative. Do not invent hole cards or exact equity.';
+const systemEn = {
+  decision: 'You are a no-limit Holdem opponent. Use only public actions, your hole cards and legal moves. Return only JSON with action (fold/check/call/bet/raise/allin), amount (total street wager in BB for bet/raise, otherwise 0), and rationale.' + summaryEn,
+  coach: 'You are a no-limit Holdem coach. Review the actual move and sizing using only information available at the time and the player’s own cards, without hindsight. Return only JSON with comment (two or three sentences in Chinese) and rationale.' + summaryEn,
+  range: 'You are a Holdem range tutor. Return only the final range in the requested format (e.g. TT+, AJs+, KQo or combo counts). Do not output private reasoning.',
+  recommend: 'You are a Holdem strategy tutor. Return only a brief recommendation or range in the requested format. Distinguish public information from estimates. Write explanations in Chinese, without private reasoning.',
 };
 const messages = {
   AI_INPUT: 'AI 请求参数无效，可使用离线模式。', AI_MODEL: '所选 AI 厂商或模型不可用，可使用离线模式。',
@@ -101,9 +109,16 @@ function publicText(value, limit = textBytes) {
       /<\/?(?:think(?:ing)?|reasoning|analysis|redacted_thinking)\b/i.test(value)) fail('AI_OUTPUT');
   return value.trim();
 }
-function parseReply(kind, body) {
-  if (!Array.isArray(body?.content) || body.type === 'error' || (body.stop_reason && body.stop_reason !== 'end_turn' && body.stop_reason !== 'stop_sequence')) fail('AI_OUTPUT');
-  const text = publicText(body.content.filter(b => b?.type === 'text').map(b => publicText(b.text)).join('\n'));
+function parseReply(kind, body, openai) {
+  let text;
+  if (openai) {
+    const choice = body?.choices?.[0];
+    if (choice?.finish_reason !== 'stop' || choice.message?.refusal) fail('AI_OUTPUT');
+    text = publicText(choice.message?.content);
+  } else {
+    if (!Array.isArray(body?.content) || body.type === 'error' || (body.stop_reason && body.stop_reason !== 'end_turn' && body.stop_reason !== 'stop_sequence')) fail('AI_OUTPUT');
+    text = publicText(body.content.filter(b => b?.type === 'text').map(b => publicText(b.text)).join('\n'));
+  }
   if (!summaryKind(kind)) return { text };
   let obj;
   try { obj = JSON.parse(text); } catch { fail('AI_OUTPUT'); }
@@ -120,11 +135,14 @@ async function callVendor({ provider, model }, { kind, prompt }) {
   const timer = setTimeout(() => ctrl.abort(), deadlineMs);
   try {
     if (!configured(v)) fail('AI_OFFLINE');
+    const openai = provider === 'openai', key = process.env[v.key].trim();
+    const user = { role: 'user', content: prompt }, budget = summaryKind(kind) ? 1200 : 2048;
     const res = await fetch(v.url, {
       method: 'POST', redirect: 'error', signal: ctrl.signal,
-      headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', 'x-api-key': process.env[v.key].trim() },
-      body: JSON.stringify({ model, system: system[kind], messages: [{ role: 'user', content: prompt }],
-        stream: false, max_tokens: summaryKind(kind) ? 1200 : 2048, ...(provider === 'bailian' ? { thinking: { type: 'disabled' } } : {}) }),
+      headers: { 'content-type': 'application/json', ...(openai ? { Authorization: `Bearer ${key}` } : { 'anthropic-version': '2023-06-01', 'x-api-key': key }) },
+      body: JSON.stringify({ model, stream: false, ...(openai
+        ? { messages: [{ role: 'system', content: systemEn[kind] }, user], max_completion_tokens: budget }
+        : { system: system[kind], messages: [user], max_tokens: budget, ...(provider === 'bailian' ? { thinking: { type: 'disabled' } } : {}) }) }),
     });
     if (!res.ok) fail('AI_UNAVAILABLE'); // Do not read or log provider error details.
     if (!res.body || Number(res.headers.get('content-length')) > wireBytes) fail('AI_OUTPUT');
@@ -136,7 +154,7 @@ async function callVendor({ provider, model }, { kind, prompt }) {
     }
     let body;
     try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { fail('AI_OUTPUT'); }
-    return parseReply(kind, body);
+    return parseReply(kind, body, openai);
   } catch (e) {
     if (ctrl.signal.aborted) fail('AI_TIMEOUT');
     throw e instanceof PublicError ? e : new PublicError('AI_UNAVAILABLE');

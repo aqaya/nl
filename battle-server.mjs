@@ -25,6 +25,7 @@ const instructionsEn = {
   decision: 'You are a no-limit Texas Holdem training opponent. Decide using only the supplied public action history, your own hole cards and the available actions. Return exactly one JSON object: action is a legal action name, amount is numeric in BB (optional when no bet is needed), and rationale is a string.' + rangeAssessmentEn,
   coach: 'You are a no-limit Texas Holdem coach. Evaluate the action and sizing the player actually submitted, using only the public state, action history and the player\'s own hole cards at the time. Do not decide for the player. Acknowledge sound play; explain trade-offs if a better option exists. Do not use opponents\' hole cards, future board cards, showdown results or other hindsight. Return exactly one JSON object with comment (two or three concise plain-text sentences in Chinese) and a rationale string.' + rangeAssessmentEn,
 };
+const DEFAULT_GPT_MODEL = 'gpt-6.3-astra';
 function usesEnglishPrompt(model) {
   return /(?:^|[/:])(?:gpt|chatgpt)(?=$|[-._\d])|(?:^|[/:])o[134](?=$|[-._])/i.test(String(model || '').trim());
 }
@@ -252,7 +253,7 @@ function observe(res, route, logger) {
     setKind(kind) { detail.kind = kind; }, // Caller has checked the instructions allowlist.
     setError(category) { errorCategory = category; },
     modelCall({ model, instructions, input }) {
-      detail.model = model === 'gpt-6.2-astra' ? model : 'other';
+      detail.model = model === DEFAULT_GPT_MODEL ? model : 'other';
       detail.modelCalled = true;
       emit('model_call', { instructions, prompt: input[0].content });
     },
@@ -267,7 +268,7 @@ export function battleServer({ client, arenaGeneration = true, logger = stdoutLo
     const session = await client.getSession();
     if (!session.sharing || session.status !== 'connected') return '尚未授权使用 ChatGPT 套餐';
     const models = (await client.listModels({ signal: AbortSignal.timeout(15000) })).filter(m => /^[\w.:-]+$/.test(m.slug));
-    model = models.find(m => m.slug === 'gpt-6.2-astra')?.slug || models.find(m => /astra/i.test(m.slug))?.slug || models[0]?.slug || '';
+    model = models.find(m => m.slug === DEFAULT_GPT_MODEL)?.slug || models.find(m => /astra/i.test(m.slug))?.slug || models[0]?.slug || '';
     return model ? '' : '套餐未提供可用模型';
   }
   const server = createServer(async (req, res) => {

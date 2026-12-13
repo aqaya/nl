@@ -1,5 +1,5 @@
 'use strict';
-const {AccountError,readDoc} = require('./account');
+const {AccountError,readDoc,userId} = require('./account');
 const {hash} = require('./prefs');
 const {id,positions,boardSize} = require('./history-validation');
 const ref = (db,owner) => db.collection('poker_live').doc(hash(`live:${owner}`));
@@ -48,7 +48,7 @@ async function put(db,owner,{base,writer,seq,hand}) {
       throw new AccountError(409,'其他设备已更新牌局，请重新读取进度。');
     }
     // Keep a version even after clearing: an old offline update cannot resurrect a hand.
-    await slot.set({data:{owner,base,writer,seq,version,handId:hand?.handId || '',json}});
+    await slot.set({data:{owner,userId:userId(owner),base,writer,seq,version,handId:hand?.handId || '',json}});
     return {version};
   });
 }

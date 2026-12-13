@@ -1,6 +1,7 @@
 'use strict';
 // Server-only. db is wx-server-sdk's cloud.database(); owner is getWXContext().OPENID.
 const { createHash } = require('node:crypto');
+const { userId } = require('./account');
 const { createStatsAccumulator, handStats, handOpportunities, handScenarios, metrics, packStats, periodKey, unpackStats } = require('./stats');
 const { positions, boardSize, id, seq, page, exact, decisionRef, ownerId, snapshotBytes, statsFormat, opportunityWindow } = require('./history-validation');
 
@@ -66,7 +67,7 @@ async function saveHand(db, owner, h) {
     await Promise.all(jobs);
   }
   const heroCards = h.seats.find(seat => seat.pos === h.heroPos).holeCards;
-  await insertOnce(db, HANDS, { ...pick({ ...h, heroCards }, summaryKeys), _id, owner, handKey, hash, parts,
+  await insertOnce(db, HANDS, { ...pick({ ...h, heroCards }, summaryKeys), _id, owner, userId:userId(owner), handKey, hash, parts,
     orderKey: order(h.endedAt, handKey), stats, trace, scenarios }, { handKey });
   return { saved: true };
 }

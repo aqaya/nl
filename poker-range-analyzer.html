@@ -30,7 +30,7 @@
   4. 期望值计算器 (EV Calc)
 
   5. AI 范围助手 (AI Range Advisor)
-     - 调用 Anthropic 兼容 API（含 MiniMax）
+     - 调用 OpenAI 或 Anthropic 兼容 API
      - 用户描述场景 → AI 输出 GTO 范围字符串
      - 支持自定义 system prompt
 
@@ -42,12 +42,12 @@
 【技术栈】
   - 单文件 HTML（HTML + CSS + JavaScript，原生 ES6+）
   - 无外部依赖，无构建步骤
-  - fetch + Anthropic Messages API（MiniMax / 阿里百炼 Bailian 兼容，可切换）
+  - fetch + OpenAI Chat Completions 或 Anthropic Messages（MiniMax / 阿里百炼）
   - 当前牌局保存在内存，AI 设置保存在浏览器 localStorage
 
 【本地运行】
   直接用浏览器打开此 HTML 即可。如需对接自有 LLM：
-    - 「AI 设置」面板选择厂商（MiniMax / 阿里百炼），填 Base URL / Key / Model
+    - 「AI 设置」面板选择厂商（OpenAI / MiniMax / 阿里百炼），填 Base URL / Key / Model
     - 不填则使用内置规则引擎（兜底）
 
 【目录约定 / 代码索引（行号按当前文件）】
@@ -1712,7 +1712,7 @@
 .arena-field { display:flex; align-items:center; gap:6px; min-width:0; }
 .arena-field label { color:#cedbd9; font-size:12px; white-space:nowrap; }
 .arena-field select { min-height:40px; padding:4px 10px; border:1px solid #67817f; border-radius:5px; background:#18282d; color:#fff; font:inherit; }
-.arena-hand-controls { display:flex; flex-wrap:wrap; gap:6px; margin-left:auto; }
+.arena-hand-controls { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
 .arena-hand-controls button { min-height:40px; }
 #abStartBtn { background:#97e9c8; color:#123d33; }
 .arena-deal-hint { margin-top:10px; font-size:13px; }
@@ -1842,8 +1842,7 @@
   .arena-header { flex-direction:column; gap:8px; }
   .auto-battle-controls { display:grid; grid-template-columns:auto 1fr; gap:8px; }
   .arena-field select { min-height:44px; padding-inline:4px; }
-  .arena-hand-controls { grid-column:1/-1; margin:0; }
-  .arena-hand-controls button { flex:1; padding:6px; min-height:44px; }
+  .arena-hand-controls button { flex:1 0 auto; padding:6px; min-height:44px; }
   .arena-play { padding:8px; }
   .arena-empty { min-height:132px; }
 }
@@ -1938,6 +1937,11 @@
 #abCoach ol { margin:0; padding-inline-start:1.5em; }
 #abCoach li { margin-top:4px; }
 #abCoach li strong { color:#ffeaa7; }
+.ab-size-row { flex-basis:100%; gap:6px; }
+.ab-raise-presets, .ab-size-stepper { display:flex; align-items:center; gap:4px; }
+.ab-raise-presets button { min-width:0; padding-inline:8px; }
+.ab-raise-presets [aria-pressed="true"] { background:#284966; }
+.ab-size-stepper output { min-width:4em; text-align:center; font-variant-numeric:tabular-nums; }
 .ab-size-row select { padding:7px; border-radius:4px; }
 #abActions button:disabled { opacity:0.55; cursor:default; }
 #abStage .battle-seat.acting { outline:3px solid #ffeaa7; }
@@ -1952,9 +1956,9 @@
   #abStage .battle-seat { position:relative; inset:auto !important; transform:none; width:auto; min-width:0; }
   #abStage .battle-seat.acting { margin-right:32px; }
   #abStage .battle-table-wrap { margin-bottom:4px; }
-  #abActions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
-  #abActions .info, .ab-size-row { grid-column:1/-1; }
-  .ab-size-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  #abActions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); }
+  #abActions .info, .ab-size-row, .ab-raise-presets, .ab-size-row [data-ab-confirm] { grid-column:1/-1; }
+  .ab-size-row { display:grid; grid-template-columns:minmax(0,1fr) auto; }
   .ab-size-row select { width:100%; }
   #abActions button { min-width:0; min-height:44px; }
 }
@@ -2097,13 +2101,14 @@
         启用 AI 后端（可选）。未配置时使用内置规则引擎。
       </div>
       <select id="apiProviderSelect" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px; margin-bottom:4px; background:#fff; color:#2d3436;">
+        <option value="openai">OpenAI（Chat Completions）</option>
         <option value="minimax">MiniMax（Anthropic 兼容）</option>
         <option value="bailian">阿里百炼 Bailian（Anthropic 兼容）</option>
       </select>
-      <input id="apiKeyInput" type="text" autocomplete="off" spellcheck="false" placeholder="MiniMax API Key (sk-cp-...)" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px; margin-bottom:4px;" />
-      <input id="apiModelInput" list="apiModelList" value="MiniMax-M3.1-Flash" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px;" />
+      <input id="apiKeyInput" type="text" autocomplete="off" spellcheck="false" placeholder="OpenAI API Key" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px; margin-bottom:4px;" />
+      <input id="apiModelInput" list="apiModelList" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px;" />
       <datalist id="apiModelList"></datalist>
-      <input id="apiBaseInput" value="https://api.minimax.cn/anthropic/v1/messages" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px; margin-top:4px;" />
+      <input id="apiBaseInput" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px; margin-top:4px;" />
       <div id="apiProviderHint" style="font-size:10px; color:#888; margin-top:4px; line-height:1.5;"></div>
       <textarea id="apiSystemPromptInput" placeholder="默认系统提示词（可选）— 控制 AI 输出风格与范围。留空则使用内置默认。" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px; margin-top:4px; min-height:60px; resize:vertical; font-family:inherit;"></textarea>
       <div style="display:flex; gap:4px; margin-top:4px;">
@@ -3169,12 +3174,6 @@
           <label for="abUserPos">你的位置</label>
           <select id="abUserPos"><option value="random" selected>随机</option><option value="sequential" title="首手随机，之后按真实牌桌逐手轮位：BB → SB → BTN → CO → HJ → UTG → BB">顺序</option></select>
         </div>
-        <div class="arena-hand-controls">
-          <button id="abStartBtn" class="battle-btn">开始</button>
-          <button id="abResignBtn" type="button" class="battle-btn ghost" disabled>提前弃牌，进入下一手</button>
-          <button id="abStopBtn" class="battle-btn ghost" disabled>停止</button>
-          <button id="abAgainBtn" class="battle-btn ghost" disabled>再来一手</button>
-        </div>
       </div>
       <details id="abModelSettings" class="ab-history"><summary>模型与参数（全桌默认 / 分对手设置）</summary>
         <p>先设置全桌默认值，或直接给某位对手单独设置。对手留空的项目继承全桌值；全桌也留空时使用套餐默认值。教练只使用全桌设置。</p>
@@ -3203,6 +3202,12 @@
     <div class="arena-layout">
       <section class="arena-play" aria-label="当前牌局">
         <div id="abStage"><div class="arena-empty"><strong>等待发牌</strong><p>选好起始筹码和位置，点击「开始」。</p></div></div>
+        <div class="arena-hand-controls" role="group" aria-label="牌局操作">
+          <button id="abStartBtn" class="battle-btn">开始</button>
+          <button id="abResignBtn" type="button" class="battle-btn ghost" disabled>提前弃牌，进入下一手</button>
+          <button id="abStopBtn" class="battle-btn ghost" disabled>停止</button>
+          <button id="abAgainBtn" class="battle-btn ghost" disabled>再来一手</button>
+        </div>
         <div class="arena-decision">
           <div id="abStatus" class="auto-battle-status" role="status">轮到你时，可在这里选择行动。</div>
           <div id="abActions" class="auto-battle-actions"></div>
@@ -3395,7 +3400,7 @@
       </fieldset>
     </template>
     <div id="bmChatTools" hidden>
-      <p>GPT-6.2 Sol 和 Terra 需要对应的 ChatGPT 套餐权限。从本机牌桌服务打开页面，可点击「读取套餐模型」查看当前账号可用的模型；如尚未授权，请先登录。</p>
+      <p>默认模型 gpt-6.3-astra 需要对应的 ChatGPT 套餐权限。从本机牌桌服务打开页面，可点击「读取套餐模型」查看当前账号可用的模型；如尚未授权，请先登录。</p>
       <div class="bm-controls"><button type="button" id="bmModelsBtn">读取套餐模型</button><button type="button" id="bmLoginBtn">登录并授权 ChatGPT</button></div>
       <p id="bmModelStatus" role="status"></p>
     </div>
@@ -6673,15 +6678,13 @@ document.getElementById('nlInput').addEventListener('keypress', e => {
   if (e.key === 'Enter') document.getElementById('nlAnalyzeBtn').click();
 });
 
-/* ----- LLM API integration (Anthropic-compatible) ----- */
+/* ----- LLM API integration ----- */
 
-/* ----- 多厂商接入（Anthropic 兼容协议）-----
+/* ----- 多厂商接入（Chat Completions / Messages）-----
    MiniMax 与阿里百炼都提供 Anthropic 兼容的 /v1/messages 接口，
    差异只在 Base URL / 模型名 / 思考参数，由 LLM_PROVIDERS 统一描述。
    安全：API Key 不在源码中硬编码（避免分享 HTML 时泄露），
    仅保存在用户浏览器 localStorage。 */
-// 旧默认模型：用户没手动改过 model 时自动迁移到新默认
-const LEGACY_MINIMAX_MODEL = 'MiniMax-M3';
 // 单次请求的默认 token 预算；思考型模型会先花掉推理预算再输出正文，
 // 预算太小会让正文为空 —— 表现为「被 max_tokens 截断」
 const LLM_MAX_TOKENS = 65536;
@@ -6694,7 +6697,14 @@ const LLM_TIMEOUT_IDLE = 60000;
 const LLM_EFFORT_SIMPLE = 'low';
 const LLM_EFFORT_REASONING = 'medium';
 
+const DEFAULT_GPT_MODEL = 'gpt-6.3-astra';
 const LLM_PROVIDERS = {
+  openai: {
+    label: 'OpenAI', storagePrefix: 'poker_ai_openai_',
+    defaultModel: DEFAULT_GPT_MODEL, modelSuggestions: [DEFAULT_GPT_MODEL],
+    defaultBase: 'https://api.openai.com/v1/chat/completions', tokenCap: 65536,
+    keyPlaceholder: 'OpenAI API Key', hint: '使用 OpenAI Chat Completions 接口，需要独立的 API Key（不使用 ChatGPT 套餐授权）。'
+  },
   minimax: {
     label: 'MiniMax',
     // localStorage 键前缀 → poker_ai_apikey / poker_ai_model / poker_ai_base
@@ -6741,7 +6751,7 @@ const LLM_PROVIDERS = {
       + '业务空间专属域名请把 <code>{WorkspaceId}</code> 换成实际空间 ID。Key 与域名必须同地域，否则 401。'
   }
 };
-const DEFAULT_LLM_PROVIDER = 'minimax';
+const DEFAULT_LLM_PROVIDER = 'openai';
 
 /**
  * 当前生效的厂商 id（不存在或非法时回落到默认厂商）
@@ -6749,7 +6759,7 @@ const DEFAULT_LLM_PROVIDER = 'minimax';
  */
 function getActiveProviderId() {
   const id = localStorage.getItem('poker_ai_provider');
-  return (id && LLM_PROVIDERS[id]) ? id : DEFAULT_LLM_PROVIDER;
+  return id && Object.hasOwn(LLM_PROVIDERS, id) ? id : DEFAULT_LLM_PROVIDER;
 }
 
 /**
@@ -6804,8 +6814,13 @@ function getEffectiveSystemPrompt(english) {
   return userValue || (english ? DEFAULT_SYSTEM_PROMPT_EN : DEFAULT_SYSTEM_PROMPT);
 }
 
+function llmJsonReply(data) {
+  const choice = data.choices?.[0];
+  if (choice) return {text: choice.message?.content || '', stopReason: choice.finish_reason || ''};
+  return {text: (data.content || []).filter(c => c.type === 'text').map(c => c.text || '').join(''), stopReason: data.stop_reason || ''};
+}
 /**
- * 读取 Anthropic 兼容的响应体，累积正文文本
+ * 读取 Messages 或 Chat Completions 响应体，累积正文文本
  * 事件格式（Anthropic 规范）：
  *   event: content_block_delta / data: {"delta":{"type":"text_delta","text":"..."}}
  *   event: message_delta      / data: {"delta":{"stop_reason":"end_turn"}}
@@ -6832,8 +6847,7 @@ async function _abReadSSE(resp, onChunk) {
   // 服务端没走 SSE，返回的是一次性 JSON
   if (trimmed.startsWith('{')) {
     const data = JSON.parse(trimmed);
-    const textBlocks = (data.content || []).filter(c => c.type === 'text');
-    return { text: textBlocks.map(c => c.text || '').join(''), stopReason: data.stop_reason || '' };
+    return llmJsonReply(data);
   }
 
   let text = '', stopReason = '';
@@ -6847,9 +6861,10 @@ async function _abReadSSE(resp, onChunk) {
       try { evt = JSON.parse(d); } catch (_) { continue; }
       if (evt.type === 'content_block_delta' && evt.delta && evt.delta.type === 'text_delta') {
         text += evt.delta.text || '';
-      } else if (evt.choices && evt.choices[0] && evt.choices[0].delta) {
+      } else if (evt.choices?.[0]) {
         // 兜底 OpenAI 风格的分片
-        text += evt.choices[0].delta.content || '';
+        text += evt.choices[0].delta?.content || '';
+        stopReason = evt.choices[0].finish_reason || stopReason;
       } else if (evt.type === 'message_delta' && evt.delta && evt.delta.stop_reason) {
         stopReason = evt.delta.stop_reason;
       } else if (evt.type === 'error') {
@@ -6870,7 +6885,7 @@ function usesEnglishPrompt(model) {
 const BM_TRANSPORT_PROMPT_EN = 'You are a no-limit Texas Holdem player. Choose a legal action using the supplied game state and your own hole cards. Return only one JSON object with action, amount and rationale. action must be one of fold, check, call, bet, raise or allin. amount must be a finite nonnegative JSON number in BB. For bet/raise use the total wager on this street, between minRaiseTo and maxRaiseTo in 0.1 BB increments. For all other actions include the numeric value 0. Do not quote numbers or append BB. Write rationale as one or two sentences in Chinese summarizing relevant board, position or price factors for later review (at most 1000 characters). No extra fields, private reasoning or Markdown.';
 const BM_TRANSPORT_PROMPT = '你是无限注德州扑克选手。根据给定的局面、自己的底牌和合法动作选择行动。仅输出一个 JSON 对象，包含 action、amount 和 rationale。action 是 fold、check、call、bet、raise、allin 之一；amount 是非负有限数字，单位 BB，bet/raise 为本街下注总额，必须在 minRaiseTo 与 maxRaiseTo 之间，精确到 0.1 BB；其他动作也必须保留 amount 并填数字 0，不加引号或 BB 后缀。rationale 用一两句中文概括影响该行动的牌面、位置或价格因素，供赛后复盘，最多 1000 字符。不要添加其他字段、思维过程或 Markdown。';
 const bmSlug = s => typeof s === 'string' && /^[\w.:-]{1,200}$/.test(s);
-const BM_GPT_MODELS = new Set(['gpt-6.2-sol', 'gpt-6.2-terra']);
+const BM_GPT_MODELS = new Set([DEFAULT_GPT_MODEL, 'gpt-6.2-sol', 'gpt-6.2-terra']);
 function bmMiniDefaults(model) {
   const options = {max_tokens:LLM_PROVIDERS.minimax.tokenCap};
   if (model === 'MiniMax-M3') options.thinking = 'adaptive';
@@ -6988,8 +7003,8 @@ async function bmRequest(config, observation, signal) {
       }}));
   }
   if (!['openai','bailian'].includes(provider)) throw Error('未知评测厂商');
-  const p = LLM_PROVIDERS[provider]; // OpenAI-compatible servers require an explicit endpoint and model.
-  const url = bmTransportEndpoint(endpoint?.trim() || p?.defaultBase);
+  const p = LLM_PROVIDERS[provider];
+  const url = bmTransportEndpoint(endpoint?.trim() || (provider === 'bailian' ? p.defaultBase : ''));
   const model = selected?.trim() || p?.defaultModel;
   if (!model) throw Error('请输入模型名');
   const user = { role: 'user', content: JSON.stringify(observation) };
@@ -7018,7 +7033,7 @@ async function bmRequest(config, observation, signal) {
 let llmRequestId = 0;
 
 /**
- * 统一 LLM 调用（Anthropic 兼容协议），按当前厂商适配请求体
+ * 统一 LLM 调用，按当前厂商适配请求体
  * 各厂商差异（thinking 参数、output_config、额外 header）都收敛在 LLM_PROVIDERS 里
  * 一律走流式（SSE）：思考期间也持续有字节返回，不会被网关当成「长时间无响应」掐掉
  * @param {{userPrompt?:string, system?:string, messages?:Array, maxTokens?:number,
@@ -7034,20 +7049,17 @@ async function llmRequest(opts) {
   const { apiKey, model: panelModel, baseUrl, provider, tokenCap } = getApiCreds();
   const p = LLM_PROVIDERS[provider];
   const model = (opts.model || panelModel).trim();
+  const openai = provider === 'openai';
+  const budgetField = openai ? 'max_completion_tokens' : 'max_tokens';
+  const messages = opts.messages || [{ role: 'user', content: opts.userPrompt }];
   const body = {
-    model,
-    max_tokens: Math.min(opts.maxTokens || LLM_MAX_TOKENS, tokenCap),
-    system: opts.system,
-    messages: opts.messages || [{ role: 'user', content: opts.userPrompt }]
+    model, [budgetField]: Math.min(opts.maxTokens || LLM_MAX_TOKENS, tokenCap),
+    messages: openai && opts.system ? [{ role: 'system', content: opts.system }, ...messages] : messages,
+    ...(openai ? {} : {system: opts.system, ...p.buildExtras(opts.effort, model)})
   };
-  Object.assign(body, p.buildExtras(opts.effort, body.model));
-
-  const headers = {
-    'Content-Type': 'application/json',
-    'x-api-key': apiKey,
-    'anthropic-version': '2023-06-01',
-    ...p.extraHeaders
-  };
+  const headers = { 'Content-Type': 'application/json', ...(openai ? { Authorization: `Bearer ${apiKey}` } : {
+    'x-api-key': apiKey, 'anthropic-version': '2023-06-01', ...p.extraHeaders
+  }) };
 
   const totalMs = opts.timeoutMs || LLM_TIMEOUT_TOTAL;
   const ctrl = new AbortController();
@@ -7071,9 +7083,9 @@ async function llmRequest(opts) {
     let response = await doFetch(body);
     if (!response.ok && response.status === 400) {
       const errText = await response.text();
-      if (/max_tokens/i.test(errText) && body.max_tokens > 8192) {
+      if (/max_(?:completion_)?tokens/i.test(errText) && body[budgetField] > 8192) {
         // 模型输出上限低于请求值 → 降一档重试
-        response = await doFetch({ ...body, max_tokens: 8192 });
+        response = await doFetch({ ...body, [budgetField]: 8192 });
       } else if (/output_config|effort/i.test(errText) && body.output_config) {
         // 该厂商/模型不接受 output_config.effort → 摘掉重试
         const retryBody = { ...body };
@@ -7100,8 +7112,7 @@ async function llmRequest(opts) {
       result = await _abReadSSE(response, resetIdle);
     } else {
       const data = await response.json();
-      const textBlocks = (data.content || []).filter(c => c.type === 'text');
-      result = { text: textBlocks.map(c => c.text || '').join(''), stopReason: data.stop_reason };
+      result = llmJsonReply(data);
     }
     console.log(logPrefix, 'output', result.text);
     return result;
@@ -7155,14 +7166,13 @@ function saveProviderConfig(providerId) {
 
 /** 启动时只恢复配置；使用需要 Key 的功能时再提示。 */
 function loadApiSettings() {
-  const provider = getActiveProviderId();
-  // 旧默认模型自动迁移到新默认；用户手动选过别的模型则保持不变
-  if (provider === 'minimax') {
-    const savedModel = localStorage.getItem('poker_ai_model');
-    if (!savedModel || savedModel === LEGACY_MINIMAX_MODEL) {
-      localStorage.setItem('poker_ai_model', LLM_PROVIDERS.minimax.defaultModel);
-    }
+  // Earlier versions saved the MiniMax default model even on untouched installs.
+  const oldModel = localStorage.getItem('poker_ai_model');
+  if (!localStorage.getItem('poker_ai_provider') && (localStorage.getItem('poker_ai_apikey') ||
+      localStorage.getItem('poker_ai_base') || (oldModel && oldModel !== LLM_PROVIDERS.minimax.defaultModel))) {
+    localStorage.setItem('poker_ai_provider', 'minimax');
   }
+  const provider = getActiveProviderId();
   applyProviderToPanel(provider);
   const sysEl = document.getElementById('apiSystemPromptInput');
   if (sysEl) sysEl.value = localStorage.getItem('poker_ai_systemprompt') || '';
@@ -7265,9 +7275,9 @@ if (_sysClearBtn) _sysClearBtn.addEventListener('click', () => {
   showAiFeedback('✓ 已清空系统提示词（将使用默认）', 'success');
 });
 
-/* ----- LLM API integration (Anthropic-compatible) ----- */
+/* ----- LLM API integration ----- */
 /**
- * 调用 LLM（Anthropic 兼容协议）让模型直接给出范围字符串
+ * 调用 LLM让模型直接给出范围字符串
  * @param {string} userText 用户输入的自然语言描述
  * @param {{gameType:string, position:string, situation:string}} parsed 解析后的三元组
  * @returns {Promise<string|null>} 解析出的范围字符串（可能为 null）
@@ -8795,6 +8805,9 @@ function abUpdateUI() {
     const watching = autoBattle.seats.some(s => s.isUser && s.folded) ? '你已弃牌，旁观中。' : '';
     status.textContent = `${watching}AI ${actor.pos.toUpperCase()} 思考中…`;
   } else {
+    // The scheduled game loop can repaint the same turn after a player has started sizing.
+    const version = autoBattle.turnVersion;
+    if (actions.firstElementChild?.dataset.turn === String(version)) return;
     const { call: callAmt, max: maxTotal, canRaise, min: minTotal } = abBetLimits(actor);
     const canCheck = callAmt === 0;
     const isPreflop = autoBattle.street === 'preflop';
@@ -8817,29 +8830,52 @@ function abUpdateUI() {
       sizes.set(maxTotal, '全下');
     }
 
+    const raiseTotal = multiple => abBB(autoBattle.highBet * multiple);
+    const legalTotal = total => total === maxTotal || (total >= minTotal && total < maxTotal);
     actions.innerHTML = `
-      <span class="info">你的行动 (需跟注: <b>${callAmt > 0 ? callAmt.toFixed(1)+'BB' : '0'}</b>, 底池: ${autoBattle.pot.toFixed(1)}BB)</span>
+      <span class="info" data-turn="${version}">你的行动 (需跟注: <b>${callAmt > 0 ? callAmt.toFixed(1)+'BB' : '0'}</b>, 底池: ${autoBattle.pot.toFixed(1)}BB)</span>
       ${canCheck ? '' : '<button class="battle-action-btn fold" data-ab-action="fold">弃牌</button>'}
-      ${canCheck
-        ? `<button class="battle-action-btn call" data-ab-action="check">✋ 看牌</button>`
-        : `<button class="battle-action-btn call" data-ab-action="call">📞 跟注 ${callAmt.toFixed(1)}BB</button>`}
-      ${canRaise ? `<div class="ab-size-row"><label>本街总额 <select data-ab-size><option value="">选择尺度</option>${[...sizes].map(([bb,label]) => `<option value="${bb}">${label} · ${bb.toFixed(1)} BB</option>`).join('')}</select></label><button class="battle-action-btn raise" data-ab-confirm disabled>确认${verb}</button></div>` : ''}
+      <button class="battle-action-btn call" data-ab-action="check" ${canCheck ? '' : 'disabled'}>过牌 Check</button>
+      <button class="battle-action-btn call" data-ab-action="call" ${canCheck ? 'disabled' : ''}>跟注 Call${canCheck ? '' : ` · ${callAmt.toFixed(1)} BB`}</button>
+      ${canRaise ? `<div class="ab-size-row">
+        ${kind === 'raise' ? `<div class="ab-raise-presets" role="group" aria-label="按本街最高下注选择加注倍数">${[2,3,4].map(m => `<button class="battle-action-btn raise" data-ab-multiple="${m}" aria-pressed="false" ${legalTotal(raiseTotal(m)) ? '' : 'disabled'}>Raise ×${m}</button>`).join('')}</div>` : ''}
+        <label>其他尺度 <select data-ab-size><option value="">选择尺度</option>${[...sizes].map(([bb,label]) => `<option value="${bb}">${label} · ${bb.toFixed(1)} BB</option>`).join('')}</select></label>
+        <div class="ab-size-stepper" role="group" aria-label="微调下注尺度">
+          <button class="battle-btn ghost" data-ab-down aria-label="减小尺度" disabled>−0.1</button>
+          <output data-ab-value>未选择</output>
+          <button class="battle-btn ghost" data-ab-up aria-label="增大尺度" disabled>+0.1</button>
+        </div>
+        <button class="battle-action-btn raise" data-ab-confirm disabled>确认${verb}</button>
+      </div>` : ''}
     `;
     const streetActions = autoBattle.actionHistory.filter(a => a.street === autoBattle.street);
     const sinceHero = streetActions.slice(streetActions.findLastIndex(a => a.pos === actor.pos) + 1);
     status.textContent = `轮到你行动：${abPublicActionSummary(sinceHero) || '本街你先行动'}`;
-    const version = autoBattle.turnVersion;
     const select = actions.querySelector('[data-ab-size]');
     if (select) {
       const confirmBtn = actions.querySelector('[data-ab-confirm]');
-      select.onchange = () => {
-        const total = Number(select.value);
-        confirmBtn.disabled = !sizes.has(total);
-        confirmBtn.textContent = total ? `确认${total === maxTotal ? '全下到' : verb} ${total.toFixed(1)} BB` : `确认${verb}`;
+      const down = actions.querySelector('[data-ab-down]'), up = actions.querySelector('[data-ab-up]');
+      const output = actions.querySelector('[data-ab-value]');
+      const presets = actions.querySelectorAll('[data-ab-multiple]');
+      let byMultiple = false, value = 0;
+      const totalFor = v => byMultiple ? raiseTotal(v) : v;
+      const renderSize = () => {
+        const total = totalFor(value);
+        output.value = value ? (byMultiple ? `×${value.toFixed(1)}` : `${value.toFixed(1)} BB`) : '未选择';
+        for (const btn of presets) btn.setAttribute('aria-pressed', String(byMultiple && value === Number(btn.dataset.abMultiple)));
+        select.value = !byMultiple && sizes.has(value) ? String(value) : '';
+        down.disabled = !value || !legalTotal(totalFor(abBB(value - 0.1)));
+        up.disabled = !value || !legalTotal(totalFor(abBB(value + 0.1)));
+        confirmBtn.disabled = !value || !legalTotal(total);
+        confirmBtn.textContent = value ? `确认${total === maxTotal ? '全下到' : verb} ${total.toFixed(1)} BB` : `确认${verb}`;
       };
+      for (const btn of presets) btn.onclick = () => { byMultiple = true; value = Number(btn.dataset.abMultiple); renderSize(); };
+      select.onchange = () => { byMultiple = false; value = Number(select.value); renderSize(); };
+      down.onclick = () => { value = abBB(value - 0.1); renderSize(); };
+      up.onclick = () => { value = abBB(value + 0.1); renderSize(); };
       confirmBtn.onclick = () => {
-        const total = Number(select.value);
-        if (version === autoBattle.turnVersion && sizes.has(total)) abUserAct(total === maxTotal ? 'allin' : kind, total);
+        const total = totalFor(value);
+        if (version === autoBattle.turnVersion && value && legalTotal(total)) abUserAct(total === maxTotal ? 'allin' : kind, total);
       };
     }
     actions.querySelectorAll('[data-ab-action]').forEach(btn => {
@@ -12603,8 +12639,9 @@ const bmPanel = (() => {
   function configure(card, config) {
     const get = id => field(card,id), p = get('provider').value, meta = LLM_PROVIDERS[p];
     get('endpoint').readOnly = p === 'minimax';
-    get('endpoint').value = config?.endpoint ?? (p === 'minimax' ? meta.defaultBase : meta ? saved(p,'base') || meta.defaultBase : p === 'openai' ? 'http://localhost:11434/v1/chat/completions' : '');
-    setModelOptions(card, p, config?.model ?? (meta ? saved(p,'model') || meta.defaultModel : p === 'chatgpt' ? battleChatGPTModel : ''));
+    const defaultEndpoint = p === 'openai' ? 'http://localhost:11434/v1/chat/completions' : meta?.defaultBase || '';
+    get('endpoint').value = config?.endpoint ?? (p === 'minimax' ? defaultEndpoint : (meta && saved(p,'base')) || defaultEndpoint);
+    setModelOptions(card, p, config?.model ?? (meta ? saved(p,'model') || meta.defaultModel : p === 'chatgpt' ? DEFAULT_GPT_MODEL : ''));
     if (p === 'minimax') syncMini(card, config?.options ?? bmMiniDefaults(get('model').value || get('customModel').value.trim()));
     get('key').value = ''; get('key').placeholder = meta?.keyPlaceholder || '本机接口可留空';
     const serverKey = get('source').querySelector('[value="server"]');
@@ -12619,7 +12656,7 @@ const bmPanel = (() => {
     field(card,'name').value = config?.name ?? `模型 ${i+1}`;
     const provider = field(card,'provider');
     provider.append(...Object.entries(providers).map(([value,label]) => new Option(label,value)));
-    provider.value = config?.provider ?? (i % 2 ? 'bailian' : 'minimax');
+    provider.value = config?.provider ?? 'chatgpt';
     configure(card, config); seats.append(card);
     provider.onchange = () => { configure(card); controls(); };
     field(card,'customModel').oninput = () => syncMini(card);

@@ -7,7 +7,7 @@
 部署到你自己的云开发环境
 1. 用运营者自己的小程序 AppID 替换 project.config.json 的 appid，创建或选择该 AppID 的云开发环境。把环境 ID 填在 miniprogram/env.js 的 cloudEnv。环境 ID 是路由配置，不是密钥。不要把 .env、AppSecret、API Key、桌面 MySQL 密码或 ChatGPT 登录凭据复制到小程序。
 2. 在云数据库创建以下十一个集合，全部设置「所有用户不可读写」；支持自定义安全规则时，为每个集合设置 {"read":false,"write":false}。云函数以服务端身份访问。不要开公共读写，不要把 poker 配置为未鉴权的 HTTP 接口。
-   poker_hands：牌局摘要与统计，组合索引 (owner 升序, orderKey 降序) 和 (owner 升序, handKey 升序)。
+   poker_hands：已结算牌局。新记录及 poker_live 进度的 userId 指向 poker_users._id，由云函数根据当前微信身份生成。旧记录仍以 owner 对应 poker_users.owner，可继续查看，无需改写回放。组合索引 (owner 升序, orderKey 降序) 和 (owner 升序, handKey 升序)。
    poker_chunks：只供服务端重组快照，以默认唯一 _id 索引定位。
    poker_feedback：与实际采用的决策编号匹配的教练点评、模型策略依据；组合索引 (owner 升序, handId 升序, orderKey 升序)。
    poker_notebook：收藏的玩家决策，组合索引 (owner 升序, orderKey 降序)。

@@ -54,11 +54,11 @@ test('随机实战只接受对手决策和玩家点评，不请求预设场景',
   ].map(reply => JSON.stringify(reply));
   const { origin, post, logs } = await start(t, {
     getSession: async () => ({ status: 'connected', sharing: true, identity: { email: 'private@example.invalid' } }),
-    listModels: async () => [{ slug: 'default-model' }, { slug: 'gpt-6.2-astra' }],
+    listModels: async () => [{ slug: 'gpt-6.2-astra' }, { slug: 'gpt-6.3-astra' }],
     streamResponse: async opts => { calls.push(opts); return { text: replies[calls.length - 1] }; },
   });
   const html = await (await fetch(origin)).text();
-  assert.match(html, /<meta name="battle-chatgpt-model" content="gpt-6.2-astra">/);
+  assert.match(html, /<meta name="battle-chatgpt-model" content="gpt-6.3-astra">/);
   assert.ok(!html.includes('private@example.invalid'));
   assert.equal((await post('preset')).status, 400);
   assert.deepEqual(await (await post('decision')).json(), { text: '{"action":"check","amount":0,"rationale":"无需跟注，过牌可以免费看牌。"}' });
@@ -72,10 +72,10 @@ test('随机实战只接受对手决策和玩家点评，不请求预设场景',
   assert.match(calls[1].instructions, /concise plain-text sentences in Chinese/);
   assert.deepEqual(checkTraces(logs), [
     ['battle', 'unknown', 'none', 'error', 400, 'invalid_kind'],
-    ['battle', 'decision', 'gpt-6.2-astra', 'success', 200, 'none'],
+    ['battle', 'decision', 'gpt-6.3-astra', 'success', 200, 'none'],
     ['battle', 'unknown', 'none', 'error', 403, 'invalid_origin_or_content_type'],
     ['battle', 'unknown', 'none', 'error', 400, 'invalid_kind'],
-    ['battle', 'coach', 'gpt-6.2-astra', 'success', 200, 'none'],
+    ['battle', 'coach', 'gpt-6.3-astra', 'success', 200, 'none'],
   ]);
   assert.deepEqual(logs.filter(r => r.event === 'model_call').map(r => [r.instructions,r.prompt]), calls.map(c => [c.instructions,c.input[0].content]));
   assert.doesNotMatch(JSON.stringify(logs.filter(r => r.event !== 'model_call')), /测试牌局|instructions|prompt/);
@@ -87,7 +87,7 @@ test('随机实战只接受对手决策和玩家点评，不请求预设场景',
   assert.deepEqual(logs.filter(r => r.event === 'model_output').map(r => r.output), replies);
   assert.doesNotMatch(JSON.stringify(logs.filter(r => r.event !== 'model_output')), /跟注合理/);
   assert.doesNotMatch(JSON.stringify(logs), /example\.invalid/);
-  assert.equal(calls[0].model, 'gpt-6.2-astra');
+  assert.equal(calls[0].model, 'gpt-6.3-astra');
   assert.deepEqual(calls[0].input, [{ role: 'user', content: '测试牌局 JSON' }]);
   assert.match(calls[0].instructions, /Decide using only/);
 });

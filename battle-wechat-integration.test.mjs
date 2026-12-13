@@ -86,6 +86,7 @@ test('settlement is queued synchronously before network; only its explicitly aut
   await service.logout();env.owner='A';await service.login();await service.retrySaves(a);
   assert.equal(pending().length,0);const [row]=rows.get('poker_hands').values();
   assert.equal(row.owner,'A'); assert.equal(row.handId,hand.handId); assert.equal(row.net,-1);
+  assert.equal(rows.get('poker_users').get(row.userId).owner,'A');
   assert.deepEqual(await service.api('save',{hand},a),{saved:true}); assert.equal(rows.get('poker_hands').size,1);
   await assert.rejects(service.api('save',{hand:{handId:hand.handId}},a),/格式无效/); assert.equal(pending().length,0);
 });
