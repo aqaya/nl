@@ -12,6 +12,8 @@ const browser = (fetch, origin = 'http://127.0.0.1:8787', extras = {}) => runInN
   fetch, location: new URL(origin), URL, TextDecoder, TextEncoder, AbortController, AbortSignal,
   console: { log: assert.fail, warn: assert.fail, error: assert.fail }, ...extras,
 });
+const loopbackBrowser = origin => browser((url, opts) =>
+  fetch(url, { ...opts, headers: { ...opts.headers, Origin: origin } }), origin);
 const decision = { action: 'raise', amount: 3.5, rationale:'用加注向听牌收取价格。' };
 const observation = Object.freeze({ seat: 'btn', legalActions: ['raise', 'fold'] });
 const local = Object.freeze({ name: 'local', provider: 'openai', model: 'served-name', endpoint: 'http://127.0.0.1:5000/exact/path' });
@@ -146,7 +148,7 @@ test('GPT presets send distinct model IDs through their selected providers', asy
   const { state, origin, calls } = await serve(t);
   const gpt = ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-terra'];
   state.slugs = [...gpt];
-  const plan = browser((url, opts) => fetch(url, { ...opts, headers: { ...opts.headers, Origin: origin } }), origin);
+  const plan = loopbackBrowser(origin);
   assert.deepEqual(plain(await plan.bmModels()), gpt);
   for (const model of gpt) await plan.bmRequest({ provider: 'chatgpt', model }, observation);
   state.slugs = [gpt[0]];
@@ -225,7 +227,7 @@ test('MiniMax calls go through the local server, with server or seat credentials
   }
   const noKey = await serve(t);
   assert.match(await (await fetch(noKey.origin)).text(), /benchmark-minimax-key-configured" content="false"/);
-  const missing = browser((url, opts) => fetch(url, {...opts, headers:{...opts.headers, Origin:noKey.origin}}), noKey.origin);
+  const missing = loopbackBrowser(noKey.origin);
   await assert.rejects(missing.bmRequest({provider:'minimax', model:payload.model}, observation), /503：服务器未配置 MINIMAX_API_KEY/);
   assert.equal(state.lists, 0);
   assert.deepEqual(logs.filter(r => r.event === 'model_call').map(r => r.input), upstream.map(([,opts]) => JSON.parse(opts.body)));
@@ -249,7 +251,7 @@ test('DeepSeek Flash uses the configured MiniMax model ID and only the MiniMax e
   }});
   const page = await (await fetch(origin)).text();
   assert.ok(page.includes(`<meta name="benchmark-minimax-deepseek-flash-model" content="${model}">`));
-  const b = browser((url,opts)=>fetch(url,{...opts,headers:{...opts.headers,Origin:origin}}),origin);
+  const b = loopbackBrowser(origin);
   assert.deepEqual(plain(await b.bmRequest({provider:'minimax',model,options:{max_tokens:4096}},observation)),decision);
   const [[url,init]] = calls, body = JSON.parse(init.body);
   assert.equal(url,'https://api.minimax.cn/anthropic/v1/messages'); assert.equal(init.headers['x-api-key'],'fixture-key');
@@ -267,7 +269,7 @@ test('MiniMax per-seat options reach only supported wire fields; invalid or extr
   const {origin,post} = await serve(t,{minimaxApiKey:'test', minimaxFetch:(_url,init) => {
     sent.push(JSON.parse(init.body)); return json({content:[{type:'text',text:JSON.stringify(decision)}]});
   }});
-  const b = browser((url,opts) => fetch(url,{...opts,headers:{...opts.headers,Origin:origin}}),origin);
+  const b = loopbackBrowser(origin);
   for (const [model, options] of [['MiniMax-M3',{max_tokens:2048,thinking:'disabled'}],['MiniMax-M4',{max_tokens:65536,effort:'xhigh'}],
     ['MiniMax-M3.1-Flash',{max_tokens:32768,effort:'max'}],['custom-model',{max_tokens:16384}]]) {
     await b.bmRequest({provider:'minimax',model,options},observation);
@@ -286,7 +288,7 @@ test('MiniMax per-seat options reach only supported wire fields; invalid or extr
 test('MiniMax 502 reports the failing stage to the browser without exposing upstream data or retrying', async t => {
   let respond, calls = 0;
   const {origin} = await serve(t, {minimaxApiKey:'server-secret', minimaxFetch: () => { calls++; return respond(); }});
-  const b = browser((url, opts) => fetch(url, {...opts, headers:{...opts.headers, Origin:origin}}), origin);
+  const b = loopbackBrowser(origin);
   const cases = [
     [() => new Response('private', {status:400}), /上游返回 HTTP 400/],
     [() => { throw new TypeError('private', {cause:{code:'ENOTFOUND'}}); }, /传输中断（ENOTFOUND）/],
@@ -312,7 +314,7 @@ test('MiniMax accepts a single fenced decision and reports schema errors without
   const {origin} = await serve(t, {minimaxApiKey:'server-secret', minimaxFetch:() => {
     calls++; return json({stop_reason, content:[{type:'thinking',thinking:'private'}, {type:'text',text}]});
   }});
-  const b = browser((url,opts) => fetch(url,{...opts,headers:{...opts.headers,Origin:origin}}),origin);
+  const b = loopbackBrowser(origin);
   const ask = () => b.bmRequest({provider:'minimax',model:'MiniMax-M4'}, observation);
   const body = JSON.stringify(decision), fence = '```', wrapped = fence+'json\n'+body+'\n'+fence;
   const valid = [wrapped, String.fromCharCode(0xfeff)+' '+fence+'JSON\r\n'+body+'\r\n'+fence+'  ', fence+'\n'+body+'\n'+fence];
@@ -339,7 +341,7 @@ test('MiniMax accepts a single fenced decision and reports schema errors without
 test('MiniMax diagnostics expose only a bounded, redacted vendor explanation to the dialog', async t => {
   let response;
   const {origin, logs} = await serve(t, {minimaxApiKey:'server-secret', minimaxFetch: () => response});
-  const b = browser((url, opts) => fetch(url,{...opts, headers:{...opts.headers, Origin:origin}}), origin);
+  const b = loopbackBrowser(origin);
   for (const [status, body, detail] of [
     [402, {error:{type:'billing_error', message:'余额不足 server-secret'}, input:'raw-prompt'}, 'billing_error · 余额不足 [已隐藏]'],
     [429, {error:{code:'rate_limited', message:'Wait before retrying'}}, 'rate_limited · Wait before retrying'],
@@ -388,7 +390,7 @@ test('caller cancellation reaches SDK; browser timeout aborts an incomplete body
     signal.addEventListener('abort', stopped.resolve, { once: true }); started.resolve();
     return stopped.promise.then(() => { throw Error('private upstream'); });
   };
-  const b = browser((url, opts) => fetch(url, { ...opts, headers: { ...opts.headers, Origin: origin } }), origin);
+  const b = loopbackBrowser(origin);
   const pending = b.bmRequest({ provider: 'chatgpt', model: 'arena' }, observation, ctrl.signal);
   await started.promise; ctrl.abort();
   await assert.rejects(pending, { name: 'AbortError' });

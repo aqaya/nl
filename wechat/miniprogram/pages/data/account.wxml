@@ -1,11 +1,8 @@
 <view class="page">
   <view class="card">
-    <view class="section-title">微信账号</view>
     <view class="muted" wx:if="{{!hasSession}}">登录后可同步牌局、查看战绩并领取训练币。不登录也可使用范围分析和本地训练工具。</view>
-    <view wx:if="{{account}}" class="muted">账号编号：{{account}}</view>
-    <view wx:if="{{account}}" class="muted">注册时间：{{registeredAt}} · 最近登录：{{lastLoginAt}} · 登录 {{loginCount}} 次</view>
     <label wx:if="{{!hasSession || account}}">昵称（选填）
-      <input type="nickname" maxlength="32" value="{{nickname}}" bindinput="editName" disabled="{{busy}}" placeholder="可留空，不影响登录或签到" />
+      <input type="nickname" maxlength="32" value="{{nickname}}" bindinput="editName" disabled="{{busy}}" placeholder="可留空，不影响登录或签到" placeholder-class="nickname-placeholder" />
     </label>
     <button wx:if="{{!hasSession}}" type="primary" bindtap="login" disabled="{{busy}}">微信登录</button>
     <button wx:if="{{account}}" bindtap="saveName" disabled="{{busy}}">保存昵称</button>

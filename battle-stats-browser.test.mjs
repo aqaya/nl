@@ -673,6 +673,19 @@ async function runExercise(t, scenario, browserArgs = [], fixture = null, before
   assert.equal(stdout.match(/<output id="test-result">([\s\S]*?)<\/output>/)?.[1], 'passed');
 }
 
+test('范围合并与替换各刷新一次，并保留旧版公共牌阻断判断', options, t => runExercise(t, async () => {
+  state.range = {KK:'call'};
+  let paints = 0;
+  const paint = refresh;
+  refresh = () => { paints++; paint(); };
+  if (applyRange('AA:50') !== 1 || state.range.KK !== 'call' || state.range.AA !== 'raise:50') throw Error('merge');
+  if (setRangeFromString('AKs:25','call') !== 1 || JSON.stringify(state.range) !== '{"AKs":"call:25"}') throw Error('replace');
+  if (setRangeFromString('') !== 0 || Object.keys(state.range).length || paints !== 3) throw Error('empty replace or refresh');
+  for (const [board, blocked] of [[[],false],[['Ah'],true],[['Kd'],true],[['As','Kh'],false]]) {
+    if (isBlockedByBoard('A','h','K','d',board) !== blocked) throw Error('board conflict');
+  }
+}));
+
 test('RFI：各桌型的位置、纯开池范围和预设标签', options, t => runExercise(t, exerciseOpenRanges));
 test('RFI：离线自然语言跨桌型应用同一开池范围', options, t => runExercise(t, exerciseNaturalLanguageRfi));
 test('RFI：旧混合预设只读投影，显式保存纯范围，一般输入保留权重', options, t =>

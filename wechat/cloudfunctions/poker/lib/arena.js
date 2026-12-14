@@ -52,22 +52,6 @@ function legalAction(request, { call, min, max, canRaise }, highBet) {
   if (!call) return { action: 'check', amount: 0 };
   return action === 'fold' ? { action, amount: 0 } : { action: 'call', amount: call };
 }
-function sizes(h) {
-  const { canRaise, min, max } = limits(h);
-  if (!canRaise) return [];
-  const choices = new Map();
-  const add = (amount, label) => {
-    if (amount >= min && amount < max && !choices.has(amount)) choices.set(amount, label);
-  };
-  add(min, '最小');
-  if (h.street === 'preflop') {
-    for (const m of [2, 2.5, 3, 3.5, 4, 5, 6]) add(Math.ceil(h.highBet * m * 10 - 1e-9) / 10, `${m} 倍`);
-  } else {
-    for (const [n, label] of [[1/3,'1/3'],[1/2,'1/2'],[2/3,'2/3'],[3/4,'3/4'],[1,'1'],[1.25,'1.25'],[1.5,'1.5']]) add(bb(h.highBet + h.pot * n), `${label} 池`);
-  }
-  choices.set(max, '全下');
-  return Array.from(choices, ([amount, label]) => ({ amount, label: `${label} · ${amount} BB` }));
-}
 
 // Settle each layer independently; odd tenths go clockwise starting left of BTN.
 function settle(h, reason, pots = _calcBattleSidePots(h.seats)) {
@@ -154,4 +138,4 @@ function perspective(h) {
     seats: h.seats.map(({pos, stack, contributed, totalContrib, folded, allIn}) => ({pos, stack, contributed, totalContrib, folded, allIn})),
     history: h.actions.map(({pos, street, action, amount}) => ({pos, street, action, amount})) };
 }
-module.exports = { POS, STACKS, RESIGN, bb, uuid, chooseSeat, createHand, limits, legalAction, sizes, act, resign, perspective };
+module.exports = { POS, STACKS, RESIGN, bb, uuid, chooseSeat, createHand, limits, legalAction, act, resign, perspective };

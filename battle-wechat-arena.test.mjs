@@ -4,12 +4,13 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import arena from './wechat/miniprogram/lib/arena.js';
+import {sizes} from './wechat/miniprogram/lib/table.js';
 import cards from './wechat/miniprogram/lib/cards.js';
 import strategy from './wechat/miniprogram/lib/arena-policy.js';
 import {handleHistory} from './battle-history-api.mjs';
 import {isHistoryId} from './battle-history.mjs';
 
-const {POS, STACKS, chooseSeat, createHand, act, resign, limits, sizes, perspective} = arena;
+const {POS, STACKS, chooseSeat, createHand, act, resign, limits, perspective} = arena;
 const heroPos = 'utg';
 const order = ['sb','bb','utg','hj','co','btn'];
 function rig({holes={}, board=['2d','3s','7h','9d','Jc'], ...options}={}) {
@@ -161,6 +162,22 @@ function mount(tag='owner-a') {
     think(){const [i,t]=[...timers][0];timers.delete(i);t.fn();},tick(n){state.now+=n;[...intervals.values()].forEach(({fn})=>fn());}};
 }
 
+test('avatar labels identify only the hero and live blind seats',async()=>{
+  const m=mount(), {p}=m, preview=Array.from(p.data.previewSeats);
+  assert.deepEqual(preview.map(s=>s.slot),[0,1,2,3,4,5]);
+  assert.equal(new Set(preview.map(s=>s.pos)).size,6);
+  assert.ok(preview.every(s=>!s.label && !s.badge));
+  const h=rig({heroPos:'bb'});await m.show(view('a',h));
+  assert.equal(p.data.table.find(s=>s.slot===0).badge,'大盲');
+  assert.deepEqual(p.data.table.filter(s=>s.badge).map(s=>[s.pos,s.badge]).sort(),[['bb','大盲'],['sb','小盲']]);
+  const wxml=readFileSync(new URL('index.wxml',pageUrl),'utf8');
+  const seats=wxml.slice(wxml.indexOf('<view wx:for="{{hasHand ? table : previewSeats}}'),wxml.indexOf('<view class="dock">'));
+  assert.match(seats,/<view wx:if="{{item.slot === 0}}" class="name">你<\/view>/);
+  assert.doesNotMatch(seats,/item\.(?:pos|label|name)\b|机器人/);
+  assert.match(seats,/aria-label="{{item.slot === 0 \? '你' : \(item.badge \|\| '对手'\)}}本街累计/);
+  p.onUnload();
+});
+
 test('online start and size use only commands, public limits, deadlines and server chips',async()=>{
   for(const [i,seatMode] of ['random','sequential',...POS].entries()) {
     const m=mount(), {p,calls}=m;await m.show(view('',null));
@@ -187,7 +204,7 @@ test('one next per bot/expired hero; no local time card, timeout, opponent ratio
   assert.equal(calls.length,2);assert.equal(p.hand.timeCardUsed,false);assert.equal(p.hand.actions.length,0);
   h.timeCardUsed=true;await m.respond('table-next',view('b',h,100000));assert.equal(p.data.seconds,60);
   m.state.now=100001;m.play('call');assert.equal(calls.at(-1).input.version,'b');assert.equal(calls.at(-1).route,'table-next');
-  move(h,'fold');await m.respond('table-next',view('c',h,130000));assert.equal(p.data.status,'你已弃牌，旁观中。HJ 对手行动中…');
+  move(h,'fold');await m.respond('table-next',view('c',h,130000));assert.equal(p.data.status,'你已弃牌，旁观中。对手行动中…');
   const stale=[...m.intervals.values()][0].fn;m.think();assert.equal(p.data.status,'对手行动中…');stale();assert.equal(calls.length,4);assert.equal(calls.at(-1).input.handId,h.handId);
   move(h,'fold').rationale='PRIVATE';await m.respond('table-next',view('d',h,130000));p.toggle(tap({hand:h.handId,seq:2}));
   assert.ok(!p.data.rows[1].hasNote);assert.ok(!JSON.stringify(p.data).includes('PRIVATE'));

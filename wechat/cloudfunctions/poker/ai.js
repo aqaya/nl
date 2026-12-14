@@ -6,6 +6,7 @@
 // Set a cloud function timeout > the vendor deadline, e.g. 60s. Calls are paid
 // by the operator. An uncertain/failed dispatched call still consumes one slot.
 const { createHash, randomUUID } = require('node:crypto');
+const { dayKey } = require('./account');
 const { saveFeedback } = require('./history');
 
 let config;
@@ -85,7 +86,7 @@ async function readDoc(ref) {
 }
 async function reserve(db, opId, owner, request, selection, now) {
   const fingerprint = hash(request);
-  const day = new Date(now + 8 * 3600000).toISOString().slice(0, 10); // Asia/Shanghai
+  const day = dayKey(now);
   const quotaId = hash([owner, day]).slice(0, 32);
   return db.runTransaction(async tx => {
     const op = tx.collection('poker_ai_ops').doc(opId);

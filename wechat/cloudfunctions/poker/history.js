@@ -67,7 +67,7 @@ async function saveHand(db, owner, h) {
     await Promise.all(jobs);
   }
   const heroCards = h.seats.find(seat => seat.pos === h.heroPos).holeCards;
-  await insertOnce(db, HANDS, { ...pick({ ...h, heroCards }, summaryKeys), _id, owner, userId:userId(owner), handKey, hash, parts,
+  await insertOnce(db, HANDS, { ...pick(h, summaryKeys), heroCards, _id, owner, userId:userId(owner), handKey, hash, parts,
     orderKey: order(h.endedAt, handKey), stats, trace, scenarios }, { handKey });
   return { saved: true };
 }

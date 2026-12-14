@@ -9,6 +9,7 @@ import { createStatsAccumulator, handOpportunities, handScenarios, handStats, me
 const require = createRequire(import.meta.url);
 const uuid = s => typeof s === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s);
 const pageSize = 20;
+const pageResult = rows => ({ rows: rows.slice(0, pageSize), hasMore: rows.length > pageSize });
 const maxSeq = 2048;
 // V2 recorded neither VPIP nor PFR when hero resigned before acting. Only
 // replay can distinguish that case from a genuine walk with the same counts.
@@ -245,7 +246,7 @@ export function createHistoryStore(env = process.env) {
       const [rows] = await run(conn => conn.execute(`SELECT hand_id AS handId, seq, ended_at AS endedAt,
         hero_pos AS heroPos, street FROM battle_history_notebook ORDER BY ended_at DESC, hand_id DESC, seq DESC
         LIMIT ${pageSize + 1} OFFSET ?`, [String((page - 1) * pageSize)]));
-      return { rows: rows.slice(0, pageSize), hasMore: rows.length > pageSize };
+      return pageResult(rows);
     },
     notebookPrompt: ref => withHeroDecision(ref, true, decisionPrompt),
     notebookReveal: ref => withHeroDecision(ref, true, decisionReveal),
@@ -312,7 +313,7 @@ export function createHistoryStore(env = process.env) {
         LEFT JOIN battle_benchmark_records p ON f.run_id IS NULL AND p.run_id=s.run_id AND p.kind='pause' AND p.seq=(
           SELECT MAX(x.seq) FROM battle_benchmark_records x WHERE x.run_id=s.run_id AND x.kind='pause')
         WHERE s.kind='start' ORDER BY s.recorded_at DESC, s.run_id DESC LIMIT ${pageSize+1} OFFSET ?`, [String((page-1)*pageSize)]));
-      return {rows:rows.slice(0,pageSize), hasMore:rows.length > pageSize};
+      return pageResult(rows);
     },
     async listBenchmarkHands(runId, page) {
       if (!isHistoryId(runId) || !isHistoryPage(page)) throw RangeError('Invalid benchmark hand list');
@@ -331,7 +332,7 @@ export function createHistoryStore(env = process.env) {
             for (const h of snapshots) if (!settled.some(r => r.seq === handNumber(h))) pending.push({seq:handNumber(h),block:h.block,rotation:h.rotation,board:h.board,actionCount:h.actions.length});
           }
         }
-        return {rows:rows.slice(0,pageSize), hasMore:rows.length > pageSize, pending};
+        return { ...pageResult(rows), pending };
       });
     },
     async getBenchmarkHand(runId, seq) {

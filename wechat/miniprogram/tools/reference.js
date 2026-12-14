@@ -264,7 +264,7 @@ function _randomHandTypes(count) {
 }
 
 function _boardRankValue(r) {
-  return RANKS.indexOf(r) === 0 ? 14 : 14 - RANKS.indexOf(r);  // RANKS[0]='A' → 14
+  return 14 - RANKS.indexOf(r);
 }
 
 function _analyzeBoard(boardCards) {
@@ -299,20 +299,12 @@ function _analyzeBoard(boardCards) {
   if (uniqueRanks.includes(14) && uniqueRanks.includes(2)) connectedness += 1;
 
   // 同花听牌数
-  let flushDraws = 0;
-  if (boardCards.length === 3) {
-    if (maxSuit === 2) flushDraws = 1;  // 翻牌 2 张同花 = 1 个后门同花
-    if (maxSuit === 3 && !isMonotone) flushDraws = 1;  // 翻牌全同花（单色湿润）
-  } else if (boardCards.length === 4) {
-    if (maxSuit === 3) flushDraws = 1;
-    if (maxSuit === 4 && !isMonotone) flushDraws = 1;  // 转牌单花已开
-  } else if (boardCards.length === 5 && maxSuit >= 4) {
-    flushDraws = 1;  // 河牌已成
-  }
+  const flushDraws = (boardCards.length === 3 && maxSuit === 2) ||
+                     (boardCards.length === 4 && maxSuit >= 3) ||
+                     (boardCards.length === 5 && maxSuit >= 4) ? 1 : 0;
 
   // 顺子听牌检测（OESD = 4 张连续牌，gutshot = 4 张缺一）
   let oesd = 0, gutshot = 0;
-  const allUniqueRanks = new Set([14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 14, 2]);  // 加入 A 顶/底
   const boardRankSet = new Set(rankVals);
   // 检查所有 5 张窗口能否形成 4 张缺 1 的窗口
   const windows = [];
@@ -336,7 +328,6 @@ function _analyzeBoard(boardCards) {
   score += gutshot * 1;
   score += connectedness;
   if (isMonotone) score += 4;
-  if (isPaired) score += 0;  // 配对中等湿润
   score += (highCard - 10) * 0.2;  // 高牌微调
 
   // 分类

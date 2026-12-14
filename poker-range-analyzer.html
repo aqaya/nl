@@ -5158,25 +5158,17 @@ document.getElementById('modalBg').addEventListener('click', (e) => {
  * - 击中率 / 弃牌率 / 命中率 / 顶对 / set / 两对 / 顺 / 同花 / 葫芦 / 四条（仅当有公共牌时）
  */
 function updateStats() {
-  const bd = buildBreakdown();
-  const totalCombos = sumCombos(bd.pairs) + sumCombos(bd.suiteds) + sumCombos(bd.offs);
-  // Also compute grid-state total factoring mixed-strategy percentages
+  // 按混合策略频率计算所选范围的组合数
   let gridWeightedCombos = 0;
-  let gridHandCount = 0;
   for (const k of Object.keys(state.range)) {
     const a = state.range[k];
     if (!a || a === 'fold') continue;
-    gridHandCount++;
     const pct = getActionPercent(a);
     const cnt = comboCount(k);
     gridWeightedCombos += (pct === null ? cnt : cnt * pct / 100);
   }
   document.getElementById('totalCombos').textContent = gridWeightedCombos.toFixed(1);
   document.getElementById('rangePct').textContent = (gridWeightedCombos / 1326 * 100).toFixed(2) + '%';
-
-  const handCount = bd.pairs.filter(x=>x.action && x.action!=='fold').length
-                  + bd.suiteds.filter(x=>x.action && x.action!=='fold').length
-                  + bd.offs.filter(x=>x.action && x.action!=='fold').length;
 
   const boardCards = state.board.filter(c => c).map(c => c.rank + c.suit);
   const numBoard = boardCards.length;
@@ -5318,11 +5310,7 @@ function cardsConflictWithBoard(rank1, suit1, rank2, suit2, board) {
  * @returns {boolean}
  */
 function isBlockedByBoard(rank1, suit1, rank2, suit2, board) {
-  for (const b of board) {
-    if (b === rank1 + suit1) return true;
-    if (b === rank2 + suit2) return true;
-  }
-  return false;
+  return cardsConflictWithBoard(rank1, suit1, rank2, suit2, board);
 }
 
 const RANK_VAL = { '2':2,'3':3,'4':4,'5':5,'6':6,'7':7,'8':8,'9':9,'T':10,'J':11,'Q':12,'K':13,'A':14 };
@@ -6464,15 +6452,8 @@ function applyRange(rangeStr, action) {
  * @returns {number} 写入的手牌数
  */
 function setRangeFromString(rangeStr, action) {
-  // Clear and apply new range
   state.range = {};
-  const map = parseRangeString(rangeStr);
-  for (const [h, pct] of map) {
-    const act = action || 'raise';
-    state.range[h] = pct >= 100 ? act : `${act}:${pct}`;
-  }
-  refresh();
-  return map.size;
+  return applyRange(rangeStr, action);
 }
 
 /**
@@ -7817,11 +7798,7 @@ let pfPos = 'btn';
  * 把推荐 push 的手牌按 equity 排序显示，并附上剩余弃牌列表
  */
 function renderPushFold() {
-  const table = document.getElementById('pushfoldTable');
-  // Sort hands by rank
   const data = PUSHFOLD_DATA[pfPos][pfBB] || [];
-  // Parse each hand into normalized key for cell
-  const sortedHands = HAND_DATA.map(h => h.h);
   const pushSet = new Set();
   data.forEach(token => {
     const hands = expandRange(token, 'raise');
@@ -7870,9 +7847,6 @@ function renderPushFold() {
       }
     });
   }
-
-  // Update hint
-  document.getElementById('pushfoldBody').previousElementSibling || null;
 }
 
 /**
@@ -7885,8 +7859,6 @@ function makePFCell(h, isPush) {
   const td = document.createElement('td');
   td.className = isPush ? 'push' : 'fold';
   td.style.textAlign = 'left';
-  const actionLabel = isPush ? '全下' : '弃牌';
-  const eqColor = h.eq >= 50 ? '#00b894' : h.eq >= 40 ? '#fdcb6e' : '#888';
   td.innerHTML = `<span class="hand-cell ${getHandClass(h.h)}" style="font-size:13px;">${h.h}</span>
                   <span style="float:right; font-size:10px; color:#888;">EQ ${h.eq.toFixed(1)}%</span>`;
   return td;
@@ -11144,7 +11116,7 @@ document.getElementById('evFoldEq').addEventListener('keydown', (e) => { if (e.k
 
 /** Rank → 数值（A=14, K=13, ... 2=2），用于牌面结构分析 */
 function _boardRankValue(r) {
-  return RANKS.indexOf(r) === 0 ? 14 : 14 - RANKS.indexOf(r);  // RANKS[0]='A' → 14
+  return 14 - RANKS.indexOf(r);
 }
 
 /**
@@ -11184,20 +11156,12 @@ function _analyzeBoard(boardCards) {
   if (uniqueRanks.includes(14) && uniqueRanks.includes(2)) connectedness += 1;
 
   // 同花听牌数
-  let flushDraws = 0;
-  if (boardCards.length === 3) {
-    if (maxSuit === 2) flushDraws = 1;  // 翻牌 2 张同花 = 1 个后门同花
-    if (maxSuit === 3 && !isMonotone) flushDraws = 1;  // 翻牌全同花（单色湿润）
-  } else if (boardCards.length === 4) {
-    if (maxSuit === 3) flushDraws = 1;
-    if (maxSuit === 4 && !isMonotone) flushDraws = 1;  // 转牌单花已开
-  } else if (boardCards.length === 5 && maxSuit >= 4) {
-    flushDraws = 1;  // 河牌已成
-  }
+  const flushDraws = (boardCards.length === 3 && maxSuit === 2) ||
+                     (boardCards.length === 4 && maxSuit >= 3) ||
+                     (boardCards.length === 5 && maxSuit >= 4) ? 1 : 0;
 
   // 顺子听牌检测（OESD = 4 张连续牌，gutshot = 4 张缺一）
   let oesd = 0, gutshot = 0;
-  const allUniqueRanks = new Set([14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 14, 2]);  // 加入 A 顶/底
   const boardRankSet = new Set(rankVals);
   // 检查所有 5 张窗口能否形成 4 张缺 1 的窗口
   const windows = [];
@@ -11221,7 +11185,6 @@ function _analyzeBoard(boardCards) {
   score += gutshot * 1;
   score += connectedness;
   if (isMonotone) score += 4;
-  if (isPaired) score += 0;  // 配对中等湿润
   score += (highCard - 10) * 0.2;  // 高牌微调
 
   // 分类
@@ -11632,7 +11595,7 @@ let _mevStreets = [];
 function _mevInitStreets() {
   if (_mevStreets.length > 0) return;
   const defaults = ['Preflop', 'Flop', 'Turn', 'River'];
-  _mevStreets = defaults.map(s => ({ street: s, action: s === 'Preflop' ? 'bet' : 'bet', size: s === 'Preflop' ? 2.5 : 5, eq: 50 }));
+  _mevStreets = defaults.map(s => ({ street: s, action: 'bet', size: s === 'Preflop' ? 2.5 : 5, eq: 50 }));
   _mevRenderStreets();
 }
 

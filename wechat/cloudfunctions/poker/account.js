@@ -73,9 +73,9 @@ async function userOf(db,openid) {
 const walletRef = (db,owner) => db.collection('poker_wallet').doc(hash(`wallet:${owner}`));
 async function account(db,openid) {
   const [profile,w] = await Promise.all([userOf(db,openid),readDoc(walletRef(db,openid))]);
-  const day = dayKey(Date.now());
-  return {account:accountTag(openid),profile,wallet:{day,checkedIn:w?.lastDay === day,
-    balance:w?.balance || 0,streak:w?.streak || 0,lastDay:w?.lastDay || '',grantedToday:w?.lastDay === day ? REWARD : 0}};
+  const day = dayKey(Date.now()), checkedIn = w?.lastDay === day;
+  return {account:accountTag(openid),profile,wallet:{day,checkedIn,
+    balance:w?.balance || 0,streak:w?.streak || 0,lastDay:w?.lastDay || '',grantedToday:checkedIn ? REWARD : 0}};
 }
 async function checkin(db,openid,now = Date.now()) {
   const day = dayKey(now);

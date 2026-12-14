@@ -1,7 +1,6 @@
 const service = require('../../lib/service');
 const {rewarded,empty:adBlank} = require('../../lib/rewarded');
-const blank = {account:'',nickname:'',wallet:null,registeredAt:'',lastLoginAt:'',loginCount:0};
-const when = value => value ? String(value).replace('T',' ').slice(0,19) : '—';
+const blank = {account:'',nickname:'',wallet:null};
 Page({
   data:{...blank,...adBlank,hasSession:false,busy:false,message:''},
   onLoad() {
@@ -53,8 +52,7 @@ Page({
   readAccount(tag) {
     return this.run(async () => {
       const {account,profile,wallet} = await service.api('account',{},tag || undefined);
-      return {account,nickname:profile.nickname || '',registeredAt:when(profile.registeredAt),
-        lastLoginAt:when(profile.lastLoginAt),loginCount:profile.loginCount || 0,wallet};
+      return {account,nickname:profile.nickname || '',wallet};
     }, !tag);
   },
   editName(e) { this.setData({nickname:e.detail.value}); },
