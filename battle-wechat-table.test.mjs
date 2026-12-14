@@ -154,6 +154,20 @@ test('cloud policy plays without a model; a normal fold-down/showdown publishes 
   assert.equal(feedback.length,hand.actions.length);
   for (const a of hand.actions) assert.ok(feedback.some(n=>n.seq===a.seq && n.requestId===a.requestId && n.rationale));
 });
+test('a slow coach and the following bot decision each get their model time without extending hero turns',async t=>{
+  process.env.POKER_AI_DAILY_LIMIT='5';
+  let now=1700000000000;
+  t.mock.method(Date,'now',()=>now);
+  const f=fixture();
+  f.ai=async()=>{now+=49000;return {action:'call',amount:0};};
+  let v=await f.start('hj');
+  v=await f.call('table-next',cmd(v));
+  assert.equal(v.hand.actions[0].source,'云端模型');
+  assert.equal(v.hand.deadline-now,30000);
+  v=await f.call('table-act',cmd(v,{action:'call',amount:0}));
+  v=await f.call('table-next',cmd(v));
+  assert.equal(v.hand.actions[2].source,'云端模型');
+});
 for (const user of ['new','legacy opt-out']) test(`${user}: configured decision/coach use pre-action perspective and internal IDs; retries cannot buy another move`,async()=>{
   process.env.POKER_AI_DAILY_LIMIT='5';
   const f=fixture(); if (user==='legacy opt-out') await f.legacyPreference(false);

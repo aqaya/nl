@@ -3,7 +3,7 @@
 // Cloud function only (Node 16.13+). Deploy poker_ai_quota and poker_ai_ops with
 // client reads/writes denied. No secondary indexes required. Operators may purge
 // both collections by expiresAt (Date); retain ops for the full retry window.
-// Set a cloud function timeout > the vendor deadline, e.g. 40s. Calls are paid
+// Set a cloud function timeout > the vendor deadline, e.g. 60s. Calls are paid
 // by the operator. An uncertain/failed dispatched call still consumes one slot.
 const { createHash, randomUUID } = require('node:crypto');
 const { saveFeedback } = require('./history');
@@ -41,7 +41,7 @@ class PublicError extends Error {
 }
 function fail(code) { throw new PublicError(code); }
 const dayMs = 86400000;
-const promptBytes = 24 * 1024, wireBytes = 64 * 1024, textBytes = 8192, deadlineMs = 20000;
+const promptBytes = 24 * 1024, wireBytes = 64 * 1024, textBytes = 8192, deadlineMs = 50000;
 const hash = parts => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 const { id, seq: isSequence, ownerId } = require('./history-validation');
 const summaryKind = kind => kind === 'coach' || kind === 'decision';
@@ -220,4 +220,4 @@ async function ai(db, owner, input) {
     fail('AI_UNAVAILABLE');
   }
 }
-module.exports = { ai, configuredModel, modelConfigIssue, PublicError };
+module.exports = { ai, configuredModel, modelConfigIssue, modelTimeoutMs: deadlineMs, PublicError };

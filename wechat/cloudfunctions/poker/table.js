@@ -5,7 +5,7 @@ const {POS, STACKS, chooseSeat, createHand, limits, legalAction, perspective, ac
 const {localDecision} = require('./lib/arena-policy');
 const {AccountError, readDoc, userId} = require('./account');
 const {hash} = require('./prefs');
-const {modelConfigIssue} = require('./ai');
+const {modelConfigIssue, modelTimeoutMs} = require('./ai');
 const {id, ownerId, exact} = require('./history-validation');
 const {saveFeedback} = require('./history');
 
@@ -38,9 +38,10 @@ function deal() {
   }
   return deck;
 }
-function arm(h) {
+function arm(h, awaitingCoach = false) {
   h.turnSeq = h.actions.length + 1;
-  h.deadline = h.result ? 0 : Date.now() + TURN;
+  const botTurn = modelTimeoutMs + 10000 + (awaitingCoach ? modelTimeoutMs : 0);
+  h.deadline = h.result ? 0 : Date.now() + (h.actor === h.heroPos ? TURN : botTurn);
   // Independent of the polling device/requestId. Concurrent dispatches of this
   // turn buy at most one inference via ai.js's durable reservation.
   h.decisionId = !h.result && h.actor !== h.heroPos ? randomUUID() : null;
@@ -126,7 +127,7 @@ async function table(deps, route, input) {
             const policy = localDecision(ctx), refMove = legalAction(policy,ctx.limits,ctx.highBet);
             note = localNote(h,step,{kind:'coach',comment:`实际行动 ${step.action} ${step.amount} BB；参考行动 ${refMove.action} ${refMove.amount} BB。`,rationale:policy.rationale});
           }
-          arm(h);
+          arm(h, !!coach);
         }
       } else {
         if (route !== 'table-next') conflict();

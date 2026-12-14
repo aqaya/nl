@@ -363,7 +363,7 @@ test('without fetch, the vendor deadline aborts the HTTPS request without retryi
     }, { once: true });
   });
   const nativeTimer = globalThis.setTimeout;
-  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => nativeTimer(fn, ms === 20000 ? 5 : ms, ...args));
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => nativeTimer(fn, ms === 50000 ? 5 : ms, ...args));
   await rejects(ai(db, owner, input), 'AI_TIMEOUT');
   assert.equal(aborted, true);
   await rejects(ai(db, owner, input), 'AI_TIMEOUT');
@@ -375,7 +375,7 @@ test('absolute vendor deadline aborts an already-open slow response', async t =>
     signal.addEventListener('abort', () => c.error(Error('private timeout detail')), { once: true });
   } })));
   const nativeTimer = globalThis.setTimeout;
-  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => nativeTimer(fn, ms === 20000 ? 5 : ms, ...args));
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => nativeTimer(fn, ms === 50000 ? 5 : ms, ...args));
   await rejects(ai(db, owner, input), 'AI_TIMEOUT');
 });
 

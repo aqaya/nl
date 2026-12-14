@@ -18,7 +18,7 @@
    poker_rewarded（广告可选，第 12 个集合）：启用激励视频前创建，禁止客户端直接读写，默认 _id 索引。记录每账号的当前观看意图、当天及近期入账回执；不要为了重置次数而删除数据。
    poker_live：同一私有集合分别存权威桌新槽、各命令回执；新槽键由 table: 与可信 owner 派生，不复用旧 live: 槽。默认 _id 索引即可运行；可选在 expiresAt 日期字段启用 TTL，只清理超过七天的命令回执。权威活动槽不写 expiresAt，不要按时间清理活动槽或版本。部署不需清表、复制旧槽或更改历史索引。
    poker_ai_ops、poker_ai_quota：调用去重和限额。默认 _id 索引；支持 TTL 时，可按日期字段 expiresAt 开启过期清理，不要提前清理尚在重试期的调用。
-3. 在仓库根运行 node wechat/build-table.mjs --check，确认 cloudfunctions/poker/lib/ 的 cards.js、arena.js、arena-policy.js 与 miniprogram/lib/ 一致；有差异先运行 node wechat/build-table.mjs 生成并复查。部署整个 cloudfunctions/poker（含 table.js、router.js 及 lib/），不要只上传入口或让云端跨目录 require 客户端源码。先部署云函数再分发配套体验版；切换后旧版在线请求会被拒绝，提醒升级而不是重试上传。在开发者工具的 cloudfunctions/poker 上选择目标环境并「上传并部署：云端安装依赖」。函数名必须为 poker，可保留已有 Node.js 16.13 运行时（没有 fetch 时使用 Node 内置 HTTPS），云数据库须支持事务，超时建议至少 40 秒。云函数仅从 getWXContext().OPENID 确定身份，不接入电脑版 MySQL。
+3. 在仓库根运行 node wechat/build-table.mjs --check，确认 cloudfunctions/poker/lib/ 的 cards.js、arena.js、arena-policy.js 与 miniprogram/lib/ 一致；有差异先运行 node wechat/build-table.mjs 生成并复查。部署整个 cloudfunctions/poker（含 table.js、router.js 及 lib/），不要只上传入口或让云端跨目录 require 客户端源码。先部署云函数再分发配套体验版；切换后旧版在线请求会被拒绝，提醒升级而不是重试上传。在开发者工具的 cloudfunctions/poker 上选择目标环境并「上传并部署：云端安装依赖」。函数名必须为 poker，可保留已有 Node.js 16.13 运行时（没有 fetch 时使用 Node 内置 HTTPS），云数据库须支持事务，模型请求最多等待 50 秒，请在云控制台将 poker 函数的执行超时设为至少 60 秒。云函数仅从 getWXContext().OPENID 确定身份，不接入电脑版 MySQL。
 4. 云端 AI 可选；不开通时账号桌仍使用云函数内的规则策略。开通步骤：
    在 wechat/cloudfunctions/poker/ai-config.json 写入一个厂商和一个模型，例如 {"provider":"minimax","model":"DeepSeek-Flash"}。model 填该厂商账号有权调用、且与固定接口兼容的模型 ID。修改文件后，重新部署整个 poker 云函数。支持以下三种 provider（固定地址 → 对应云函数环境变量）：
    minimax：https://api.minimax.cn/anthropic/v1/messages → MINIMAX_API_KEY
