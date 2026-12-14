@@ -26,13 +26,13 @@
         <button wx:if="{{!active && (mode === 'online' || mode === 'offline')}}" class="deal" disabled="{{busy}}" bindtap="start">{{settled ? '下一手' : '开 始'}}</button>
         <view wx:if="{{mode === 'loading'}}" class="pot">正在连接…</view>
       </view>
-      <view wx:for="{{hasHand ? table : previewSeats}}" wx:key="pos" class="seat seat-{{item.slot}} {{item.actor ? 'acting' : ''}} {{item.winner ? 'won' : ''}} {{item.mark === '弃牌' ? 'folded' : ''}}">
-        <view class="portrait"><image src="{{item.slot === 0 ? './player.svg' : './bot.svg'}}" mode="aspectFit"/><text wx:if="{{item.badge}}" class="badge">{{item.badge}}</text></view>
+      <view wx:for="{{hasHand ? table : previewSeats}}" wx:key="pos" class="seat seat-{{item.slot}} {{active && item.actor ? 'acting' : ''}} {{item.winner ? 'won' : ''}} {{item.mark === '弃牌' ? 'folded' : ''}}">
+        <view class="portrait"><text wx:if="{{item.mark === '弃牌'}}" class="fold-label">已弃牌</text><image wx:else src="{{item.slot === 0 ? './player.svg' : './bot.svg'}}" mode="aspectFit"/><text wx:if="{{item.badge}}" class="badge">{{item.badge}}</text></view>
         <view class="name">{{item.label}}<text wx:if="{{hasHand}}" class="position"> {{item.pos}}</text></view>
         <view class="stack">{{hasHand ? item.stack : stacks[stackIndex]}} <text>BB</text></view>
         <text wx:if="{{active && item.paid}}" class="paid">本街 {{item.paid}}</text>
         <view wx:if="{{hasHand && (item.slot === 0 || settled)}}" class="hole">{{item.cards}}</view>
-        <text wx:if="{{item.actor}}" class="clock">{{busy ? '等待确认' : '行动 · ' + seconds + 's'}}</text><text wx:elif="{{item.mark}}" class="mark">{{item.mark}}</text>
+        <text wx:if="{{active && item.actor}}" class="clock">{{busy ? '行动中 · 待确认' : '行动中 · ' + seconds + 's'}}</text><text wx:elif="{{item.mark && item.mark !== '弃牌'}}" class="mark">{{item.mark}}</text>
       </view>
     </view>
     <view class="dock">
