@@ -1,6 +1,7 @@
 const {preference,putPreference} = require('./prefs');
 const auth = require('./account');
 const live = require('./live');
+const rewarded = require('./rewarded');
 const historyRoutes = new Set(['save','list','get','stats','opportunities','notebook-add','notebook-remove','notebook-list','notebook-prompt','notebook-reveal','drill-list','drill-prompt','drill-reveal']);
 const positions = new Set(['utg','hj','co','btn','sb']);
 class RouteError extends Error {
@@ -19,6 +20,10 @@ async function dispatch({db,openid,history,ai,modelOptions}, event) {
   if (route === 'logout') return auth.logout(db,token);
   if (route === 'account') return auth.account(db,openid);
   if (route === 'checkin') return auth.checkin(db,openid);
+  if (route === 'ad-status') return rewarded.status(db,openid,input);
+  if (route === 'ad-begin') return rewarded.begin(db,openid,input);
+  if (route === 'ad-cancel') return rewarded.cancel(db,openid,input);
+  if (route === 'ad-claim') return rewarded.claim(db,openid,input);
   if (route === 'profile-set') return auth.updateProfile(db,openid,input);
   if (route === 'live-get') return live.get(db,openid);
   if (route === 'live-put') return live.put(db,openid,input);

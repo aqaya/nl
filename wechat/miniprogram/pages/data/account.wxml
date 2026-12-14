@@ -21,6 +21,16 @@
     </block>
     <button size="mini" bindtap="refresh" disabled="{{busy}}">刷新账号信息</button>
   </view>
+  <view wx:if="{{account && account === adTag && (adEnabled || adPending || adBusy || adMessage)}}" class="card ad-card">
+    <view class="section-title">自选视频奖励</view>
+    <block wx:if="{{adEnabled}}">
+      <view>完整观看一次视频可获得 10 训练币，不可提现。</view>
+      <view class="muted">每日最多 3 次，今日剩余 {{adRemaining}} 次。</view>
+    </block>
+    <button wx:if="{{adPending}}" bindtap="confirmAd" disabled="{{adBusy}}">确认上次观看的奖励</button>
+    <button wx:elif="{{adEnabled}}" bindtap="watchAd" disabled="{{adBusy || !adRemaining}}">自愿观看视频广告</button>
+    <view wx:if="{{adMessage}}" class="muted" aria-live="polite">{{adMessage}}</view>
+  </view>
   <view aria-live="polite">{{busy ? '处理中…' : message}}</view>
   <navigator class="card" url="/tools/pages/index/index">使用离线训练工具 ›</navigator>
 </view>

@@ -28,7 +28,7 @@ function setup() {
   const restart = () => {const m={exports:{}};new Function('module','require','wx',source('lib/service.js'))(m,()=>({cloudEnv:'test'}),wx);return m.exports;};
   const service = restart();
   const page = (path,getApp=()=>({retryPending(){}})) => {let p;
-    new Function('Page','require','getApp',source(path+'.js'))(o=>{p={...o,data:{...o.data},setData(data){Object.assign(this.data,data);}};},()=>service,getApp);return p;};
+    new Function('Page','require','getApp',source(path+'.js'))(o=>{p={...o,data:{...o.data},setData(data){Object.assign(this.data,data);}};},p=>p.endsWith('/service') ? service : createRequire(new URL(path+'.js',root))(p),getApp);return p;};
   const pending = () => [...storage.keys()].filter(k=>k.startsWith('poker:pending:'));
   return {env,service,page,call,storage,rows,options,wx,db,restart,pending};
 }

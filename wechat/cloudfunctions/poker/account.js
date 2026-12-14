@@ -101,4 +101,4 @@ async function logout(db,token) {
   await sessionRef(db,token).remove();
   return {ok:true};
 }
-module.exports = {login,logout,authenticate,account,accountTag,userId,checkin,updateProfile,register,userOf,readDoc,AccountError,USERS};
+module.exports = {login,logout,authenticate,account,accountTag,userId,checkin,updateProfile,register,userOf,readDoc,walletRef,dayKey,AccountError,USERS};

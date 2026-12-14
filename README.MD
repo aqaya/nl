@@ -67,13 +67,14 @@ node battle-server.mjs      # 启动本机服务；保持这个终端运行
 
 1. **导入工程。** 在微信开发者工具中选择仓库的 `wechat/`，不要选择根目录或 `wechat/miniprogram/`。[`project.config.json`](wechat/project.config.json) 指定客户端与云函数根目录。使用较新的稳定基础库，保留 ES6 转换和增强编译。只试离线功能时将 [`cloudEnv`](wechat/miniprogram/env.js) 设为空，在牌桌选择「离线练习」。
 2. **绑定自己的环境。** 上线前将 `project.config.json` 的 `appid`、`miniprogram/env.js` 的 `cloudEnv` 改为运营者自己的配置，不要假设检出值为空或适合发布。环境 ID 是路由配置，不是密钥。不要将 AppSecret、模型 Key、桌面 `.env` 或套餐凭据打入客户端。
-3. **准备数据库。** 在同一云环境创建下表 **11 个集合**。全部禁止客户端直接读写（自定义安全规则：`{"read":false,"write":false}`），由云函数以服务端身份读写。保留默认 `_id` 索引，按表补建组合索引。
+3. **准备数据库。** 在同一云环境创建下表集合（基础功能 11 个，启用激励视频时另加 1 个）。全部禁止客户端直接读写（自定义安全规则：`{"read":false,"write":false}`），由云函数以服务端身份读写。保留默认 `_id` 索引，按表补建组合索引。
 
    | 集合 | 用途与额外索引/保留规则 |
    |---|---|
    | `poker_users` | 每个微信用户的账号资料、昵称、注册与登录记录。 |
    | `poker_sessions` | 登录会话；可对 `expiresAt` 设置 TTL，服务端也校验过期时间。 |
    | `poker_wallet` | 练习币余额和签到日。按北京时间每日一次，同日重试不会重复增加 20 枚。 |
+   | `poker_rewarded` | 激励视频可选。每个账号的限时观看意图、当日额度与近期回执，默认 `_id` 索引。不能用发币数推算现金收益。 |
    | `poker_live` | 每个用户的当前手牌、行动、截止时间和版本；不要定期删除版本记录，否则会破坏跨设备冲突判断。 |
    | `poker_hands` | 结算摘要、机会与快照引用；组合索引 `(owner ASC, orderKey DESC)` 和 `(owner ASC, handKey ASC)`。 |
    | `poker_chunks` | 分块存储完整快照；通过块标识读取并校验摘要。 |
@@ -85,7 +86,8 @@ node battle-server.mjs      # 启动本机服务；保持这个终端运行
 
 4. **部署函数。** 在 `wechat/cloudfunctions/poker/` 上选择目标环境，执行「上传并部署：云端安装依赖」。函数名为 `poker`，使用支持原生 `fetch` 的 Node.js 18+ 运行时和支持事务的云数据库，函数超时建议至少 40 秒。不要开放未鉴权 HTTP 入口。客户端显式 `wx.login`，函数从 `getWXContext().OPENID` 取得真实身份；后续业务请求还要校验会话。云函数不访问桌面 MySQL。
 5. **按需启用付费模型。** 仅在**云函数环境变量**设置 `OPENAI_API_KEY`、`MINIMAX_API_KEY`、`BAILIAN_API_KEY` 中需要的厂商密钥，以及 `POKER_AI_DAILY_LIMIT`（每用户每天 1–10000 次；不设置不开放模型）。仅已配置的厂商可选，模型清单见 `ai.js`；用户在「模型与云服务」选择并保存后启用。费用由运营者承担，对手行动和教练点评分别计数，已发出的失败/超时调用也占额度。请另设供应商账单告警；每用户限额不是全站预算。
-6. **体验版验收后再发布。** 用账号 A 登录、签到、保存预设、打牌、断网后恢复，再到历史页核对没有重复结算；用账号 B 确认看不到 A 的牌局、进度、收藏和设置。在真机检查触摸矩阵、原生选择器、后台倒计时、重启续局和额度耗尽回退。上线前另行核对类目、隐私告知、用户数据删除渠道及厂商授权。[完整双账号与真机验收清单](wechat/部署与验收.txt)
+6. **按需启用微信流量主激励视频。** 默认关闭。在该 AppID 的微信公众平台核实类目资格、开通流量主并创建「激励视频」广告位；完善结算收款资料。先建私有 `poker_rewarded` 集合，再将真实广告位 ID 填入 `poker` 云函数环境变量 `POKER_REWARDED_AD_UNIT_ID`；删除该变量并让配置生效即可关闭。已登录用户可在「我的数据 → 微信账号」自愿观看，完整观看每次得 **10 训练币、北京时间每日最多 3 次**，不要求点击、不支持提现。运营者收入查看流量主报表和结算单，不保证每次完播都产生收入。[微信流量主接入说明](wechat/部署与验收.txt)
+7. **体验版验收后再发布。** 用账号 A 登录、签到、保存预设、打牌、断网后恢复，再到历史页核对没有重复结算；用账号 B 确认看不到 A 的牌局、进度、收藏和设置。在真机检查触摸矩阵、原生选择器、后台倒计时、重启续局和额度耗尽回退。上线前另行核对类目、隐私告知、用户数据删除渠道及厂商授权。[完整双账号与真机验收清单](wechat/部署与验收.txt)
 
 ## 目录与文件索引
 
@@ -132,6 +134,7 @@ node battle-server.mjs      # 启动本机服务；保持这个终端运行
 |---|---|
 | `app.js` / `app.json` / `app.wxss` | 启动、前台和重连时核验与同步 / 注册 3 个 Tab、其他主包页面和 2 个分包 / 全局样式。 |
 | `env.js` / `sitemap.json` | 客户端云环境路由配置 / 微信页面搜索索引规则。 |
+| `lib/rewarded.js` | 激励视频实例、主动播放与取消、账号绑定的完播领取和断线后的原编号确认。 |
 | `lib/service.js` | `wx.cloud` 请求、显式登录/退出、会话校验，以及按账号隔离的结算待同步队列。 |
 | `lib/live.js` | 当前手牌的本机检查点、云端版本和重试；处理冷启动续局及跨设备冲突。不同于已结算手牌的历史。 |
 | `lib/arena.js` / `lib/arena-policy.js` | 六人桌的发牌、轮位、合法下注、快照与结算 / 只根据行动者可见信息做决定的本地策略。 |
@@ -163,6 +166,7 @@ node battle-server.mjs      # 启动本机服务；保持这个终端运行
 | `package.json` | `poker` 函数入口和 `wx-server-sdk` 依赖，部署时在云端安装。 |
 | `index.js` / `router.js` | 初始化云 SDK，从微信上下文取 OPENID、清理错误响应 / 校验会话并分派账号、设置、续局、AI 和历史请求。 |
 | `account.js` | 用户注册/登录、会话签发与撤销、昵称、签到和钱包事务。 |
+| `rewarded.js` | 签发和取消观看意图，按北京时间限次，事务写入钱包与回执。 |
 | `prefs.js` | 根据服务端所有者读写范围预设与模型偏好。 |
 | `live.js` | 校验当前牌桌、事务比较版本并保存或清除活动进度，防止旧客户端覆盖新进度。 |
 | `history-validation.js` / `history.js` | 校验牌局、动作编号、区间和快照大小 / 分块保存、校验并重组回放，按本人查询历史、反馈、机会和收藏。 |
@@ -178,6 +182,7 @@ node battle-server.mjs      # 启动本机服务；保持这个终端运行
 | `battle-history.test.mjs` / `battle-stats.test.mjs` | 历史接口、存储与可选临时 MySQL 集成 / 统计分母、提前结算、场景与周期汇总。 |
 | `battle-browser.test.mjs` / `battle-stats-browser.test.mjs` | 浏览器中真实页面的操作、桌面/窄屏对战和复盘 / 指标面板、机会跳转及相关页面行为。 |
 | `battle-benchmark-engine.test.mjs` / `battle-benchmark-transport.test.mjs` | 固定发牌、轮换、下注与计分 / 模型调用、错误重试、暂停恢复和归档传输。 |
+| `battle-wechat-ad-server.test.mjs` / `battle-wechat-ad-page.test.mjs` | 广告意图、每日额度和钱包并发入账 / 自愿播放、取消、账号切换与断线确认。 |
 | `battle-wechat-account.test.mjs` / `battle-wechat-ai.test.mjs` | 账号会话、签到、进度事务 / 厂商选择、输入输出校验、超时、配额及幂等调用。 |
 | `battle-wechat-arena.test.mjs` / `battle-wechat-resume.test.mjs` | 移动牌桌、计时、结算与异步竞态 / 页面到云函数的检查点、冷启动恢复及账号隔离。 |
 | `battle-wechat-history.test.mjs` / `battle-wechat-review.test.mjs` | 云端历史分块、隔离、统计与训练接口 / 数据页、逐步复盘、盲练与河牌 EV。 |
