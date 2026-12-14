@@ -135,7 +135,7 @@ const miniUrl = 'https://api.minimax.cn/anthropic/v1/messages';
 test('all four AI kinds use DeepSeek on MiniMax even when every vendor has credentials', async t => {
   const { db, fetch } = setup(t);
   process.env.OPENAI_API_KEY = 'private-openai-key';
-  for (const [kind, result, budget] of [['decision', decision, 4096], ['coach', coach, 1200], ['range', { text: 'AA' }, 2048], ['recommend', { text: 'KK' }, 2048]]) {
+  for (const [kind, result, budget] of [['decision', decision, 8096], ['coach', coach, 1200], ['range', { text: 'AA' }, 2048], ['recommend', { text: 'KK' }, 2048]]) {
     fetch.mock.mockImplementation(() => reply(result.text || JSON.stringify(result)));
     const args = result.text ? { prompt } : input;
     assert.deepEqual(await ai(db, owner, { ...args, kind, requestId: randomUUID() }), result);
@@ -186,7 +186,7 @@ test('configured MiniMax and Bailian models: fixed wire, public reply, correlate
 test('switch to OpenAI replays completed requests without spending; fresh IDs use the new model', async t => {
   const { db, fetch } = setup(t), config = mutableConfig(t);
   assert.deepEqual(await ai(db, owner, input), decision);
-  assertMessagesWire(fetch.mock.calls[0], miniUrl, deepSeek.model, 'private-mini-key', 4096);
+  assertMessagesWire(fetch.mock.calls[0], miniUrl, deepSeek.model, 'private-mini-key', 8096);
 
   process.env.OPENAI_API_KEY = 'private-openai-key';
   const selected = { provider: 'openai', model: 'gpt-6.3-astra' };
@@ -328,7 +328,7 @@ test('without fetch, HTTPS posts authenticated JSON to MiniMax and replays the c
   assert.equal(req.end.mock.callCount(), 1);
   const body = JSON.parse(req.end.mock.calls[0].arguments[0]);
   assert.equal(body.model, deepSeek.model); assert.equal(body.stream, false);
-  assert.match(body.system, /策略摘要/); assert.equal(body.max_tokens, 4096);
+  assert.match(body.system, /策略摘要/); assert.equal(body.max_tokens, 8096);
   assert.deepEqual(body.messages, [{ role: 'user', content: prompt }]);
   assert.deepEqual(events, [['info', 'POKER_AI_REQUEST', input.kind, deepSeek.provider, deepSeek.model], ['https']]);
   assert.equal(db.list(quotas)[0].count, 1); assert.equal(db.list(feedback).length, 1);
