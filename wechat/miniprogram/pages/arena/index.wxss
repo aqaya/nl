@@ -4,7 +4,7 @@ page,.arena{background:#0c1118;color:#f0f3f2}
 .arena button::after{border:0}
 .arena button[disabled],.amount-row picker[disabled]{opacity:.47}
 .turn-status.pending{color:#efc66f}
-.screen{position:relative;display:flex;flex-direction:column;box-sizing:border-box;min-height:990rpx;height:100vh;padding:0 20rpx 12rpx}
+.screen{position:relative;display:flex;flex-direction:column;box-sizing:border-box;min-height:1140rpx;height:100vh;padding:0 20rpx 12rpx}
 .toolbar{display:flex;align-items:center;justify-content:space-between;height:68rpx;flex:none}
 .table-title,.blinds{font-size:20rpx;letter-spacing:3rpx;font-weight:600;color:#8d9d9b}
 .toolbar .icon{width:68rpx;height:64rpx;background:transparent;color:#b4bfbe;font-size:46rpx}
@@ -24,7 +24,11 @@ page,.arena{background:#0c1118;color:#f0f3f2}
 .won .portrait{border-color:#efc66f;box-shadow:0 0 0 4rpx #be944b59}.won .name{background:#765927}
 .acting .portrait{border:5rpx solid #ffda70;box-shadow:0 0 0 3rpx #272216,0 0 0 7rpx #ffda70}.acting .name,.acting .clock{background:#ffda70;color:#241c0a;font-weight:750}.acting .position{color:#463610}
 .folded .portrait{border:3rpx dashed #8a969e;background:#293239}.fold-label{font-size:18rpx;font-weight:700;color:#ecf0f2;white-space:nowrap}.folded .name,.folded .badge{background:#39444c;color:#e0e6e8}.folded .position,.folded .stack{color:#bac4cb}
-.paid{position:absolute;top:25rpx;left:calc(50% + 38rpx);border-radius:12rpx;padding:3rpx 7rpx;color:#f2d39a;background:#3a3528;font-size:17rpx;white-space:nowrap}.seat-4 .paid,.seat-5 .paid{left:auto;right:calc(50% + 38rpx)}
+.paid{position:absolute;display:flex;align-items:center;gap:5rpx;padding:4rpx 9rpx;border-radius:18rpx;background:#113522;color:#fff2cc;font-size:22rpx;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.chip{box-sizing:border-box;width:19rpx;height:19rpx;border:3rpx dashed #fff0bc;border-radius:50%;background:#ba6026;box-shadow:0 2rpx 0 #87421d}
+.seat-0 .paid,.seat-3 .paid{left:50%;transform:translateX(-50%)}
+.seat-0 .paid{bottom:calc(100% + 10rpx)}.seat-3 .paid{top:155rpx}
+.seat-1 .paid,.seat-2 .paid{left:calc(50% + 62rpx);top:19rpx}.seat-4 .paid,.seat-5 .paid{right:calc(50% + 62rpx);top:19rpx}
 .clock,.mark,.hole{margin-top:3rpx;padding:2rpx 7rpx;font-size:19rpx}.clock{border-radius:7rpx;color:#ffe3a6;background:#312918}.mark{color:#d4ddd6}.hole{white-space:pre;font-size:23rpx}
 .seat-0 .clock{position:absolute;left:100%;top:72rpx;white-space:nowrap}
 .dock{flex:none;padding:8rpx 0 2rpx}.turn-status{display:flex;justify-content:space-between;align-items:center;gap:10rpx;min-height:40rpx;margin-bottom:4rpx;color:#c4d3cd;font-size:22rpx}.bank{flex:none;color:#e9c988;font-size:20rpx}
