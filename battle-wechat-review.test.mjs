@@ -132,7 +132,12 @@ test('replay discloses only linked public notes, distinguishes historical rules,
   notes.push(row(6,'coach',{comment:'LATE',rationale:'PRICE'}));p.readHand();await refresh();
   assert.equal(p.data.view.step,6);assert.equal(p.data.note,'LATE\n点评依据：PRICE');hidden();
   p.next();assert.equal(p.data.emptyNote,'本步未记录模型决策依据。');p.next();assert.equal(p.data.noteTitle,'超时自动行动');hidden();
-  p.fullRecord();hidden();p.toggleNote();assert.match(p.data.note,/规则依据：RULE/);assert.doesNotMatch(p.data.note,/BAD/);p.toggleNote();hidden();assert.equal(calls.length,0);
+  p.fullRecord();hidden();assert.equal(p.data.heroNotes.find(n=>n.seq===6).text,'LATE\n点评依据：PRICE');
+  assert.match(p.data.heroNotes.find(n=>n.seq===8).empty,/不是玩家主动操作/);
+  p.toggleNote();assert.match(p.data.note,/规则依据：RULE/);assert.doesNotMatch(p.data.note,/BAD|LATE/);p.toggleNote();hidden();
+  notes.pop();p.readHand();await refresh();assert.match(p.data.heroNotes.find(n=>n.seq===6).empty,/刷新/);
+  notes.push(row(6,'coach',{status:'unavailable'}));p.readHand();await refresh();assert.match(p.data.heroNotes.find(n=>n.seq===6).empty,/不可用/);
+  p.previous();assert.equal(p.data.heroNotes.length,0);assert.equal(calls.length,0);
 });
 test('notebook pages and exact refs, blind prompt then reveal, stale response and confirmed remove',async()=>{
   const {p,reply,take,calls,modals}=page('training');const ref={handId:id,seq:2}, row={...ref,street:'flop',endedAt,heroPos:'bb'};assert.ok(isNotebookRef(ref));

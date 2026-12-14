@@ -96,13 +96,16 @@ Page({
     const excess=spot && Number((spot.pot+spot.cost-spot.finalPot).toFixed(3));
     const price=spot ? `行动前底池 ${bb(spot.pot)} · 需跟注 ${bb(spot.cost)} · 可争夺底池 ${bb(spot.finalPot)} · 盈亏平衡 ${pct(spot.threshold)}${excess>0?` · 已扣除无人跟注的 ${bb(excess)}`:''}` : '';
     const current=noteFor(this.hand,this.feedback,action);
-    this.hiddenNote=view.final ? this.hand.actions.map(a=>{
-      const n=noteFor(this.hand,this.feedback,a);
-      return n.text && `#${a.seq} · ${streets[a.street]} · ${pos(a.pos)} ${actionText(a)}\n${n.title}：${n.text}`;
-    }).filter(Boolean).join('\n\n') : current?.text || '';
+    const heroNotes=[], opponentNotes=[];
+    if (view.final) for (const a of this.hand.actions) {
+      const n=noteFor(this.hand,this.feedback,a), label=`#${a.seq} · ${streets[a.street]} · ${pos(a.pos)} ${actionText(a)}`;
+      if (a.pos===this.hand.heroPos) heroNotes.push({seq:a.seq,label,text:n.text,empty:n.empty});
+      else if (n.text) opponentNotes.push(`${label}\n${n.title}：${n.text}`);
+    }
+    this.hiddenNote=view.final ? opponentNotes.join('\n\n') : current?.text || '';
     const gated=!!this.hiddenNote && !view.canSave;
-    this.setData({view,maxSeen:Math.max(step,this.data.maxSeen),gated,note:gated?'':this.hiddenNote,
-      noteTitle:current?.title || '',emptyNote:this.hiddenNote?'':current?.empty || (view.final?'暂无已记录的点评或依据。':''),
+    this.setData({view,heroNotes,maxSeen:Math.max(step,this.data.maxSeen),gated,note:gated?'':this.hiddenNote,
+      noteTitle:current?.title || '',emptyNote:this.hiddenNote?'':current?.empty || '',
       price,analysis:false,range:'',result:'',saving:false,notice:''});
   },
   pause() { if (this.timer!=null) clearInterval(this.timer); this.timer=null; if (this.data.playing) this.setData({playing:false}); },

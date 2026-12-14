@@ -14,8 +14,9 @@
       <view class="board">公共牌：{{view.board}}<view>底池：{{view.pot}}</view></view>
       <view class="seats"><view wx:for="{{view.seats}}" wx:key="pos" class="seat {{item.acting?'acting':''}} {{item.folded?'folded':''}}"><view>{{item.pos}}{{item.hero?'（你）':''}} {{item.winner?'获胜':item.folded?'弃牌':''}}</view><view>{{item.cards}}</view><view>{{item.stack}}</view></view></view>
       <view>{{view.action}}</view><view class="note">{{view.summary}}</view>
+      <block wx:if="{{view.final}}"><view class="subhead">我的行动点评</view><view wx:if="{{!heroNotes.length}}" class="muted">本手没有你的行动记录。</view><view wx:for="{{heroNotes}}" wx:key="seq"><view class="subhead">{{item.label}}</view><view wx:if="{{item.text}}" class="note">{{item.text}}</view><view wx:else class="muted">{{item.empty}}</view></view></block>
       <view wx:if="{{noteTitle}}" class="subhead">{{noteTitle}}</view>
-      <button wx:if="{{gated}}" bindtap="toggleNote">{{note?'收起':view.final?'展开全手点评与决策依据':'展开本步'+noteTitle+'（可能透露底牌）'}}</button>
+      <button wx:if="{{gated}}" bindtap="toggleNote">{{note?'收起':view.final?'展开对手决策依据':'展开本步'+noteTitle+'（可能透露底牌）'}}</button>
       <view wx:if="{{note}}" class="note">{{note}}</view><view wx:elif="{{emptyNote}}" class="muted">{{emptyNote}}</view>
       <view wx:if="{{view.canSave}}" class="controls"><button size="mini" loading="{{saving}}" disabled="{{saving || busy}}" bindtap="save">收藏到错题本</button><text>{{notice}}</text></view>
     </view>
