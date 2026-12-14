@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync, statSync} from 'node:fs';
 import {createRequire} from 'node:module';
+import {putPreference} from './wechat/cloudfunctions/poker/prefs.js';
 import {dispatch} from './wechat/cloudfunctions/poker/router.js';
 import {history} from './wechat/cloudfunctions/poker/history.js';
 import arena from './wechat/miniprogram/lib/arena.js';
@@ -66,10 +67,13 @@ test('guest local training works offline without cloud calls or a settlement que
   assert.deepEqual(env.calls,[]);assert.equal(env.wxLogins,0);assert.equal(storage.size,0);
 });
 test('settings and credentials cannot silently follow a platform account switch',async () => {
-  const {env,service,page,options,call} = setup(), settings=page('pages/settings/index');
+  const {env,service,page,options,call,db} = setup(), settings=page('pages/settings/index');
   const a=await service.login(); await settings.onShow();
   assert.deepEqual(settings.data.choices,[null,...options]); assert.equal(settings.data.index,0);
   settings.select({detail:{value:'1'}}); await settings.save(); await settings.onShow(); assert.equal(settings.data.index,1);
+  await putPreference(db,'A','ai',{enabled:true,provider:'openai',model:'gpt-6.3-astra'});
+  await settings.onShow(); assert.equal(settings.data.index,1);
+  assert.deepEqual(await service.api('ai-config'),{options,default:options[0],settings:{enabled:true,...options[0]}});
   await assert.rejects(service.api('ai-settings',{enabled:true,model:'not-offered',provider:'minimax'}),/尚未配置/);
   env.owner='B'; await assert.rejects(service.session(true),unauthorized); assert.equal(env.relaunches,1); assert.equal(service.currentTag(),'');
   const count=env.calls.length; await assert.rejects(service.api('ai-config'),unauthorized);assert.equal(env.calls.length,count);

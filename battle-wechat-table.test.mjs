@@ -154,6 +154,7 @@ test('decision/coach use only pre-action perspective and internal IDs; cached re
   const [d,c]=f.calls; assert.deepEqual(JSON.parse(d.prompt),engine.perspective(pre));
   assert.deepEqual(JSON.parse(c.prompt),{perspective:engine.perspective(turn),actual:{action:'call',amount:1}});
   for (const [i,job] of f.calls.entries()) {
+    assert.equal(Object.hasOwn(job,'provider'),false); assert.equal(Object.hasOwn(job,'model'),false);
     assert.equal(job.kind,['decision','coach'][i]); assert.equal(job.handId,pre.handId); assert.equal(job.seq,i+1);
     assert.ok(id(job.requestId)); assert.equal(job.requestId,f.private().actions[i].requestId);
     assert.ok(![hero.requestId,bot.requestId].includes(job.requestId));

@@ -78,7 +78,7 @@ test('retired clients cannot read either live slot, forge settlement or drive a 
   await putPreference(db,'A','ai',{enabled:true,provider:'selected',model:'model'});
   for (const kind of ['range','recommend']) {
     const ai=(database,owner,input)=>{assert.equal(database,db);assert.equal(owner,'A');return input;};
-    const reply=await dispatch({db,openid:'A',ai},{...a,route:'ai',input:{kind,prompt:'range',provider:'forged'}});
-    assert.deepEqual(reply,{kind,prompt:'range',provider:'selected',model:'model'});
+    const reply=await dispatch({db,openid:'A',ai},{...a,route:'ai',input:{kind,prompt:'range'}});
+    assert.deepEqual(reply,{kind,prompt:'range'});
   }
 });

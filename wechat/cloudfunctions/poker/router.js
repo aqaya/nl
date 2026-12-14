@@ -35,18 +35,21 @@ async function dispatch({db,openid,history,ai,modelOptions}, event) {
     if (!p || typeof p !== 'object' || Array.isArray(p) || Object.entries(p).some(([k,v]) => !positions.has(k) || typeof v !== 'string' || v.length > 4096)) throw new RouteError('位置预设无效。');
     await putPreference(db,openid,'range',p); return {ok:true};
   }
-  if (route === 'ai-config') return {...modelOptions(), settings:await preference(db,openid,'ai')};
+  if (route === 'ai-config') {
+    const catalog = modelOptions(), prefs = await preference(db,openid,'ai');
+    return {...catalog,settings:prefs.enabled === true ? {enabled:true,...catalog.default} : {enabled:false}};
+  }
   if (route === 'ai-settings') {
     const {enabled,provider,model} = input;
     if (typeof enabled !== 'boolean' || (enabled && !modelOptions().options.some(o=>o.provider===provider && o.model===model))) throw new RouteError('该模型尚未配置。');
-    const value = enabled ? {enabled,provider,model} : {enabled:false};
-    await putPreference(db,openid,'ai',value); return {settings:value};
+    await putPreference(db,openid,'ai',{enabled});
+    return {settings:enabled ? {enabled,provider,model} : {enabled}};
   }
   if (route === 'ai') {
     if (input.kind !== 'range' && input.kind !== 'recommend') return retired();
     const settings = await preference(db,openid,'ai');
-    if (!settings.enabled) throw new RouteError('当前为离线模式；可在「我的数据 → 模型设置」启用云端 API。');
-    return ai(db,openid,{...input,provider:settings.provider,model:settings.model});
+    if (settings.enabled !== true) throw new RouteError('当前为离线模式；可在「我的数据 → 模型设置」启用云端 API。');
+    return ai(db,openid,input);
   }
   if (!historyRoutes.has(route)) throw new RouteError('不支持的训练操作。');
   return history(db,openid,route,input);

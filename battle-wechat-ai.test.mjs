@@ -1,9 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import backend from './wechat/cloudfunctions/poker/ai.js';
 
 const { ai, modelOptions } = backend;
+const require = createRequire(import.meta.url);
+const deepSeek = { provider: 'minimax', model: 'DeepSeek-Flash' };
+const offline = { options: [], default: null };
+function mutableConfig(t) {
+  const config = require('./wechat/cloudfunctions/poker/ai-config.json');
+  const saved = { ...config };
+  t.after(() => Object.assign(config, saved));
+  return config;
+}
 const owner = 'wx_owner_1';
 const prompt = 'BTN open 2.5BB; BB holds AJs. Public situation only.';
 const handId = randomUUID(), requestId = randomUUID();
@@ -66,69 +76,93 @@ function setup(t, responder = () => reply(JSON.stringify(decision))) {
 }
 const rejects = (promise, code) => assert.rejects(promise, e => e.code === code && !/private|secret|PRIVATE/.test(e.message));
 
-test('catalog is safe, configured and fail-closed on bad quota or endpoint', t => {
-  setup(t);
-  let catalog = modelOptions();
-  assert.deepEqual(catalog.default, { provider: 'minimax', model: 'MiniMax-M3.1-Flash' });
-  assert.ok(catalog.options.every(o => Object.keys(o).sort().join() === 'model,provider'));
-  assert.doesNotMatch(JSON.stringify(catalog), /https:|key|private/);
-  process.env.MINIMAX_ENDPOINT = 'https://api.minimax.cn.evil.invalid';
-  assert.equal(modelOptions().default.provider, 'bailian');
-  delete process.env.BAILIAN_API_KEY;
-  assert.deepEqual(modelOptions(), { options: [], default: null });
-  delete process.env.MINIMAX_ENDPOINT;
-  for (const v of ['NaN', '-2', '10001', '0', '', '1.5']) {
-    process.env.POKER_AI_DAILY_LIMIT = v;
-    assert.deepEqual(modelOptions(), { options: [], default: null });
-  }
-});
-
-test('Astra is the configured default for all four cloud AI features', async t => {
+test('catalog exposes only the configured pair; invalid endpoint, key or quota never falls back', async t => {
   const { db, fetch } = setup(t);
   process.env.OPENAI_API_KEY = 'private-openai-key';
-  assert.deepEqual(modelOptions().default, {provider:'openai', model:'gpt-6.3-astra'});
-  for (const [kind, result] of [['decision',decision], ['coach',coach], ['range',{text:'AA'}], ['recommend',{text:'KK'}]]) {
-    fetch.mock.mockImplementation((url, opts) => {
-      const body = JSON.parse(opts.body);
-      assert.equal(url, 'https://api.openai.com/v1/chat/completions');
-      assert.equal(opts.headers.Authorization, 'Bearer private-openai-key');
-      assert.equal(opts.headers['x-api-key'], undefined);
-      assert.equal(body.model, 'gpt-6.3-astra');
-      assert.equal(body.messages[0].role, 'system');
-      assert.deepEqual(body.messages[1], {role:'user', content:prompt});
-      return Response.json({choices:[{finish_reason:'stop', message:{content:result.text || JSON.stringify(result)}}]});
-    });
-    const args = result.text ? {prompt} : input;
-    assert.deepEqual(await ai(db, owner, {...args, kind, requestId:randomUUID()}), result);
+  assert.deepEqual(require('./wechat/cloudfunctions/poker/ai-config.json'), deepSeek);
+  assert.deepEqual(modelOptions(), { options: [deepSeek], default: deepSeek });
+  async function assertOffline() {
+    assert.deepEqual(modelOptions(), offline);
+    await rejects(ai(db, owner, input), 'AI_OFFLINE');
   }
+  process.env.MINIMAX_ENDPOINT = 'https://api.minimax.cn.evil.invalid';
+  await assertOffline();
+  delete process.env.MINIMAX_ENDPOINT;
+  delete process.env.MINIMAX_API_KEY;
+  await assertOffline();
+  process.env.MINIMAX_API_KEY = 'private-mini-key';
+  for (const v of ['NaN', '-2', '10001', '0', '', '1.5']) {
+    process.env.POKER_AI_DAILY_LIMIT = v;
+    await assertOffline();
+  }
+  assert.equal(fetch.mock.callCount(), 0); assert.equal(db.list(quotas).length, 0);
+});
+
+test('malformed provider or model in cloud config fails closed before reservation', async t => {
+  const { db, fetch } = setup(t), config = mutableConfig(t);
+  for (const field of ['provider', 'model']) {
+    for (const value of [null, [], {}, 7, '', '  ', 'https://private.invalid/model', ...(field === 'provider' ? ['__proto__', 'unknown'] : [])]) {
+      Object.assign(config, deepSeek, { [field]: value });
+      assert.deepEqual(modelOptions(), offline);
+      await rejects(ai(db, owner, input), 'AI_OFFLINE');
+    }
+    Object.assign(config, deepSeek);
+    delete config[field];
+    assert.deepEqual(modelOptions(), offline);
+    await rejects(ai(db, owner, input), 'AI_OFFLINE');
+  }
+  assert.equal(fetch.mock.callCount(), 0); assert.equal(db.list(ops).length, 0); assert.equal(db.list(quotas).length, 0);
+});
+
+function assertMessagesWire(call, url, model, key) {
+  const [target, opts] = call.arguments, headers = new Headers(opts.headers), body = JSON.parse(opts.body);
+  assert.equal(target, url); assert.equal(body.model, model);
+  assert.equal(headers.get('x-api-key'), key); assert.equal(headers.get('anthropic-version'), '2023-06-01');
+  assert.equal(headers.get('authorization'), null); assert.equal(opts.redirect, 'error'); assert.equal(opts.method, 'POST');
+  assert.deepEqual(body.messages, [{ role: 'user', content: prompt }]);
+  assert.equal(body.stream, false); assert.ok(body.max_tokens <= 2048);
+  return body;
+}
+const miniUrl = 'https://api.minimax.cn/anthropic/v1/messages';
+
+test('all four AI kinds use DeepSeek on MiniMax even when every vendor has credentials', async t => {
+  const { db, fetch } = setup(t);
+  process.env.OPENAI_API_KEY = 'private-openai-key';
+  for (const [kind, result] of [['decision', decision], ['coach', coach], ['range', { text: 'AA' }], ['recommend', { text: 'KK' }]]) {
+    fetch.mock.mockImplementation(() => reply(result.text || JSON.stringify(result)));
+    const args = result.text ? { prompt } : input;
+    assert.deepEqual(await ai(db, owner, { ...args, kind, requestId: randomUUID() }), result);
+    assertMessagesWire(fetch.mock.calls.at(-1), miniUrl, deepSeek.model, 'private-mini-key');
+  }
+  assert.equal(fetch.mock.callCount(), 4);
 });
 
 test('rejects untrusted selectors, transport fields, oversized prompts and bad refs before quota', async t => {
   const { db, fetch } = setup(t);
-  for (const extra of [{ provider: '__proto__' }, { provider: ['minimax'] }, { model: 'MiniMax-M3' }, { provider: 'minimax', model: 'qwen3.7-plus' }])
-    await rejects(ai(db, owner, { ...input, ...extra }), 'AI_MODEL');
-  for (const extra of [{ url: 'http://localhost/' }, { apiKey: 'client' }, { owner: 'other' }, { max_tokens: 99999 },
+  for (const extra of [deepSeek, { provider: 'minimax' }, { model: deepSeek.model }, { provider: undefined }, { model: undefined },
+    { provider: '__proto__' }, { provider: ['minimax'] }, { provider: 'minimax', model: 'qwen3.7-plus' },
+    { url: 'http://localhost/' }, { apiKey: 'client' }, { owner: 'other' }, { max_tokens: 99999 },
     { kind: 'toString' }, { seq: 0 }, { seq: 2049 }, { requestId: '../bad' }, { handId: '' }, { seq: undefined }, { prompt: ' ' }, { prompt: '汉'.repeat(8193) }])
     await rejects(ai(db, owner, { ...input, ...extra }), 'AI_INPUT');
   await rejects(ai(db, '', input), 'AI_INPUT');
   process.env.MINIMAX_ENDPOINT = 'https://api.minimax.cn/anthropic/v1/messages?other=true';
-  await rejects(ai(db, owner, { ...input, provider: 'minimax' }), 'AI_OFFLINE');
+  await rejects(ai(db, owner, input), 'AI_OFFLINE');
   assert.equal(fetch.mock.callCount(), 0); assert.equal(db.list(quotas).length, 0);
 });
 
-test('both vendors: fixed wire, public reply, correlated feedback only; replay without dispatch', async t => {
-  const { db, fetch } = setup(t, (url, opts) => {
-    const args = JSON.parse(opts.body), mini = args.model === 'MiniMax-M3';
-    assert.equal(url, mini ? 'https://api.minimax.cn/anthropic/v1/messages' : 'https://dashscope.aliyuncs.com/apps/anthropic/v1/messages');
-    assert.equal(opts.headers['x-api-key'], mini ? 'private-mini-key' : 'private-bai-key');
-    assert.equal(opts.redirect, 'error'); assert.equal(opts.method, 'POST'); assert.deepEqual(args.messages, [{ role: 'user', content: prompt }]);
-    assert.equal(args.stream, false); assert.ok(args.max_tokens <= 2048); assert.match(args.system, /策略摘要/);
-    return reply(JSON.stringify({ ...(mini ? decision : coach), analysis: 'PRIVATE_METADATA' }));
-  });
+test('configured MiniMax and Bailian models: fixed wire, public reply, correlated feedback only', async t => {
+  const { db, fetch } = setup(t), config = mutableConfig(t);
   db.missingThrows = true;
-  for (const [kind, provider, model, result] of [['decision', 'minimax', 'MiniMax-M3', decision], ['coach', 'bailian', 'qwen3.7-plus', coach]]) {
-    const req = { ...input, kind, requestId: randomUUID(), provider, model };
+  for (const [kind, provider, model, result, url, key] of [
+    ['decision', 'minimax', 'MiniMax-M3', decision, miniUrl, 'private-mini-key'],
+    ['coach', 'bailian', 'qwen3.7-plus', coach, 'https://dashscope.aliyuncs.com/apps/anthropic/v1/messages', 'private-bai-key'],
+  ]) {
+    Object.assign(config, { provider, model });
+    assert.deepEqual(modelOptions(), { options: [{ provider, model }], default: { provider, model } });
+    fetch.mock.mockImplementation(() => reply(JSON.stringify({ ...result, analysis: 'PRIVATE_METADATA' })));
+    const req = { ...input, kind, requestId: randomUUID() };
     assert.deepEqual(await ai(db, owner, req), result);
+    assert.match(assertMessagesWire(fetch.mock.calls.at(-1), url, model, key).system, /策略摘要/);
     assert.deepEqual(await ai(db, owner, req), result);
     assert.deepEqual(db.list(feedback).at(-1), { ...db.list(feedback).at(-1), owner, handId, seq: 3, requestId: req.requestId,
       kind, status: 'ok', rationale: result.rationale, comment: result.comment || '' });
@@ -136,6 +170,40 @@ test('both vendors: fixed wire, public reply, correlated feedback only; replay w
   }
   assert.equal(fetch.mock.callCount(), 2); assert.equal(db.list(feedback).length, 2); assert.equal(db.list(quotas)[0].count, 2);
   assert.doesNotMatch(JSON.stringify([db.list(ops), db.list(feedback)]), /PRIVATE|BTN open|private-.*key/);
+});
+
+test('switch to OpenAI replays completed requests without spending; fresh IDs use the new model', async t => {
+  const { db, fetch } = setup(t), config = mutableConfig(t);
+  assert.deepEqual(await ai(db, owner, input), decision);
+  assertMessagesWire(fetch.mock.calls[0], miniUrl, deepSeek.model, 'private-mini-key');
+
+  process.env.OPENAI_API_KEY = 'private-openai-key';
+  const selected = { provider: 'openai', model: 'gpt-6.3-astra' };
+  Object.assign(config, selected);
+  assert.deepEqual(modelOptions(), { options: [selected], default: selected });
+  const next = { ...decision, amount: 12 };
+  fetch.mock.mockImplementation(() => Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(next) } }] }));
+  assert.deepEqual(await ai(db, owner, input), decision);
+  assert.equal(fetch.mock.callCount(), 1); assert.equal(db.list(quotas)[0].count, 1); assert.equal(db.list(feedback).length, 1);
+  assert.deepEqual(await ai(db, owner, { ...input, requestId: randomUUID() }), next);
+  assert.equal(fetch.mock.callCount(), 2); assert.equal(db.list(quotas)[0].count, 2);
+  const [url, opts] = fetch.mock.calls[1].arguments, headers = new Headers(opts.headers), body = JSON.parse(opts.body);
+  assert.equal(url, 'https://api.openai.com/v1/chat/completions'); assert.equal(body.model, selected.model);
+  assert.equal(headers.get('authorization'), 'Bearer private-openai-key'); assert.equal(headers.get('x-api-key'), null);
+  assert.equal(headers.get('anthropic-version'), null); assert.equal(body.messages[0].role, 'system');
+  assert.deepEqual(body.messages[1], { role: 'user', content: prompt });
+});
+
+test('pre-upgrade paid coach result can repair feedback without credentials or a second charge', async t => {
+  const { db, fetch } = setup(t);
+  delete process.env.MINIMAX_API_KEY;
+  const digest = parts => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+  const opId = digest([owner, requestId]).slice(0, 32);
+  const fingerprint = digest(['coach', handId, input.seq, prompt, 'minimax', 'MiniMax-M3']);
+  await db.runTransaction(tx => tx.collection(ops).doc(opId).set({data:{fingerprint, state:'done', result:coach}}));
+  assert.deepEqual(await ai(db, owner, {...input, kind:'coach'}), coach);
+  await rejects(ai(db, owner, {...input, kind:'coach', prompt:'different'}), 'AI_CONFLICT');
+  assert.equal(db.list(feedback).length, 1); assert.equal(fetch.mock.callCount(), 0); assert.equal(db.list(quotas).length, 0);
 });
 
 test('range and recommend are text only; optional idempotency keys and owner isolation', async t => {

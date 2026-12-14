@@ -61,12 +61,11 @@ function validateMove(h, {action, amount}) {
   if (canRaise && action === (h.highBet ? 'raise' : 'bet') && amount >= Math.min(min,max) && amount <= max && Number.isInteger(amount * 10)) return;
   bad();
 }
-async function model(tx, owner) {
+async function aiEnabled(tx, owner) {
   const prefs = await readDoc(tx.collection('poker_prefs').doc(docId('ai',owner)));
-  const s = prefs?.value;
-  return prefs?.owner === owner && s?.enabled === true ? {provider:s.provider, model:s.model} : null;
+  return prefs?.owner === owner && prefs.value?.enabled === true;
 }
-const modelRequest = (kind, selection, h, ctx, requestId, actual) => ({kind, ...selection, handId:h.handId, seq:ctx.history.length+1, requestId,
+const modelRequest = (kind, h, ctx, requestId, actual) => ({kind, handId:h.handId, seq:ctx.history.length+1, requestId,
   prompt:JSON.stringify(actual ? {perspective:ctx, actual:pick(actual,['action','amount'])} : ctx)});
 const localNote = (h, step, row) => ({handId:h.handId, seq:step.seq, requestId:step.requestId, status:'ok', ...row});
 // Two-phase publication: a committed terminal snapshot is an outbox. Never
@@ -122,9 +121,9 @@ async function table(deps, route, input) {
         } else if (route === 'table-next') changed = extend;
         else {
           validateMove(h,input);
-          const ctx = perspective(h), selection = await model(tx,openid);
+          const ctx = perspective(h), enabled = await aiEnabled(tx,openid);
           const step = act(h,h.actor,input,'玩家',randomUUID());
-          if (selection) coach = modelRequest('coach',selection,h,ctx,step.requestId,step);
+          if (enabled) coach = modelRequest('coach',h,ctx,step.requestId,step);
           else {
             const policy = localDecision(ctx), refMove = legalAction(policy,ctx.limits,ctx.highBet);
             note = localNote(h,step,{kind:'coach',comment:`实际行动 ${step.action} ${step.amount} BB；参考行动 ${refMove.action} ${refMove.amount} BB。`,rationale:policy.rationale});
@@ -134,10 +133,7 @@ async function table(deps, route, input) {
       } else {
         if (route !== 'table-next') conflict();
         const ctx = perspective(h), expired = Date.now() >= h.deadline;
-        if (!expired && !decision) {
-          const selection = await model(tx,openid);
-          if (selection) return {plan:modelRequest('decision',selection,h,ctx,h.decisionId)};
-        }
+        if (!expired && !decision && await aiEnabled(tx,openid)) return {plan:modelRequest('decision',h,ctx,h.decisionId)};
         if (!expired && decision?.pending) retry();
         const remote = !expired && moves.includes(decision?.action);
         const move = remote ? decision : localDecision(ctx);
@@ -169,7 +165,7 @@ async function table(deps, route, input) {
   if (done.coach) {
     // Durable until acknowledged. ai.js deduplicates by the committed step ID,
     // including a retry after loss of the response or a function restart.
-    try { await ai(db,openid,done.coach); }
+    try { await ai(db,openid,pick(done.coach,['kind','handId','seq','prompt','requestId'])); }
     catch (e) {
       if (!['AI_QUOTA','AI_MODEL','AI_OFFLINE','AI_OUTPUT','AI_TIMEOUT','AI_UNAVAILABLE','AI_INPUT'].includes(e?.code)) retry();
     }

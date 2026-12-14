@@ -8,10 +8,12 @@
 const { createHash, randomUUID } = require('node:crypto');
 const { saveFeedback } = require('./history');
 
+let config;
+try { config = require('./ai-config.json'); } catch { /* Invalid configuration disables paid calls only. */ }
 const vendors = {
-  openai: { key: 'OPENAI_API_KEY', endpoint: 'OPENAI_ENDPOINT', url: 'https://api.openai.com/v1/chat/completions', models: ['gpt-6.3-astra'] },
-  minimax: { key: 'MINIMAX_API_KEY', endpoint: 'MINIMAX_ENDPOINT', url: 'https://api.minimax.cn/anthropic/v1/messages', models: ['MiniMax-M3.1-Flash', 'MiniMax-M3'] },
-  bailian: { key: 'BAILIAN_API_KEY', endpoint: 'BAILIAN_ENDPOINT', url: 'https://dashscope.aliyuncs.com/apps/anthropic/v1/messages', models: ['qwen3.7-plus', 'qwen3.8-flash'] },
+  openai: { key: 'OPENAI_API_KEY', endpoint: 'OPENAI_ENDPOINT', url: 'https://api.openai.com/v1/chat/completions', legacyModels: ['gpt-6.3-astra'] },
+  minimax: { key: 'MINIMAX_API_KEY', endpoint: 'MINIMAX_ENDPOINT', url: 'https://api.minimax.cn/anthropic/v1/messages', legacyModels: ['MiniMax-M3.1-Flash', 'MiniMax-M3'] },
+  bailian: { key: 'BAILIAN_API_KEY', endpoint: 'BAILIAN_ENDPOINT', url: 'https://dashscope.aliyuncs.com/apps/anthropic/v1/messages', legacyModels: ['qwen3.7-plus', 'qwen3.8-flash'] },
 };
 const summary = 'rationale 是给玩家复盘的三到五句中文策略摘要，不是内部思考过程。结合位置、有效筹码、行动与尺度，区分已入池与待行动者的合理范围；说明自己底牌的作用、牌面上可能的价值牌或听牌，比较所选行动与一个替代方案的价格或目标。信息不足时说明条件，不指定对手底牌或虚构精确权益。';
 const system = {
@@ -50,22 +52,16 @@ function dailyLimit() {
 function configured(v) {
   return !!process.env[v.key]?.trim() && (process.env[v.endpoint] === undefined || process.env[v.endpoint] === v.url);
 }
-/** ai-config (no arguments): only configured selectable pairs, no endpoints or keys. */
 function modelOptions() {
-  const options = dailyLimit() ? Object.entries(vendors).filter(([, v]) => configured(v))
-    .flatMap(([provider, v]) => v.models.map(model => ({ provider, model }))) : [];
-  return { options, default: options[0] || null };
-}
-function select(provider, model) {
-  if (provider !== undefined && (typeof provider !== 'string' || !Object.hasOwn(vendors, provider))) fail('AI_MODEL');
-  if (model !== undefined && (typeof model !== 'string' || !provider || !vendors[provider].models.includes(model))) fail('AI_MODEL');
-  const selected = provider ? { provider, model: model ?? vendors[provider].models[0] } : modelOptions().default;
-  if (!dailyLimit() || !selected || !configured(vendors[selected.provider])) fail('AI_OFFLINE');
-  return selected;
+  const {provider, model} = config || {};
+  const active = typeof provider === 'string' && Object.hasOwn(vendors, provider) &&
+    typeof model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(model) &&
+    dailyLimit() && configured(vendors[provider]) ? {provider, model} : null;
+  return {options: active ? [active] : [], default: active};
 }
 function validate(owner, input) {
   if (!ownerId(owner) || !input || typeof input !== 'object' || Array.isArray(input) ||
-      Object.keys(input).some(k => !['kind', 'prompt', 'handId', 'seq', 'requestId', 'provider', 'model'].includes(k)) ||
+      Object.keys(input).some(k => !['kind', 'prompt', 'handId', 'seq', 'requestId'].includes(k)) ||
       typeof input.kind !== 'string' || !Object.hasOwn(system, input.kind) || typeof input.prompt !== 'string' ||
       Buffer.byteLength(input.prompt) > promptBytes || !input.prompt.trim()) fail('AI_INPUT');
   if (summaryKind(input.kind)) {
@@ -85,13 +81,20 @@ async function readDoc(ref) {
     throw e;
   }
 }
-async function reserve(db, opId, owner, fingerprint, now) {
+async function reserve(db, opId, owner, request, selection, now) {
+  const fingerprint = hash(request);
   const day = new Date(now + 8 * 3600000).toISOString().slice(0, 10); // Asia/Shanghai
   const quotaId = hash([owner, day]).slice(0, 32);
   return db.runTransaction(async tx => {
     const op = tx.collection('poker_ai_ops').doc(opId);
     const previous = await readDoc(op);
-    if (previous) return previous.fingerprint === fingerprint ? previous : { state: 'conflict' };
+    if (previous) {
+      if (previous.fingerprint === fingerprint) return previous;
+      // Before the shared config, the fingerprint included one of these fixed catalog entries.
+      if (Object.entries(vendors).some(([provider,v]) => v.legacyModels.some(model => hash([...request,provider,model]) === previous.fingerprint))) return previous;
+      return {state:'conflict'};
+    }
+    if (!selection) fail('AI_OFFLINE');
     const quota = tx.collection('poker_ai_quota').doc(quotaId);
     const prior = await readDoc(quota);
     const count = prior === null ? 0 : prior.count;
@@ -161,21 +164,14 @@ async function callVendor({ provider, model }, { kind, prompt }) {
   } finally { clearTimeout(timer); ctrl.abort(); }
 }
 
-/** ai(db, ownerFromTrustedOPENID, {kind,prompt,provider?,model?,handId?,seq?,requestId?}).
- * Omit both selectors for default, or pass provider and optionally its exact alias.
- * decision/coach require handId, 1-based seq and requestId; for other kinds reuse
- * an optional requestId on retry. Returns public fields only; throws a sanitized
- * error with .code/.message. Never auto-retry a paid call with a fresh ID.
- */
 async function ai(db, owner, input) {
   try {
     validate(owner, input);
-    const selection = select(input.provider, input.model);
+    const selection = modelOptions().default;
     const { kind, prompt, handId, seq, requestId = randomUUID() } = input;
     const opId = hash([owner, requestId.toLowerCase()]).slice(0, 32);
-    const fingerprint = hash([kind, handId, seq, prompt, selection.provider, selection.model]);
     const op = db.collection('poker_ai_ops').doc(opId);
-    let record = await reserve(db, opId, owner, fingerprint, Date.now());
+    let record = await reserve(db, opId, owner, [kind, handId, seq, prompt], selection, Date.now());
     if (record.state === 'dispatch') {
       try { record = { state: 'done', result: await callVendor(selection, input) }; }
       catch (e) { record = { state: 'failed', errorCode: e.code }; }

@@ -1,0 +1,4 @@
+{
+  "provider": "minimax",
+  "model": "DeepSeek-Flash"
+}

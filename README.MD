@@ -81,12 +81,12 @@ node battle-server.mjs      # 启动本机服务；保持这个终端运行
    | `poker_chunks` | 分块存储完整快照；通过块标识读取并校验摘要。 |
    | `poker_feedback` | 与已采用的决策或教练请求关联的反馈；组合索引 `(owner ASC, handId ASC, orderKey ASC)`。 |
    | `poker_notebook` | 本人收藏的玩家行动；组合索引 `(owner ASC, orderKey DESC)`。 |
-   | `poker_prefs` | 模型选择、五个位置的范围预设。 |
+   | `poker_prefs` | 云模型开关 `enabled`、五个位置的范围预设。 |
    | `poker_ai_ops` | 已发起模型请求的状态与去重记录；可按 `expiresAt` 过期，不要提前清理重试期内记录。 |
    | `poker_ai_quota` | 每账号每日 AI 调用计数；可按 `expiresAt` 过期。 |
 
 4. **部署函数。** 先在仓库根目录运行 `node wechat/build-table.mjs --check`，如不一致，运行 `node wechat/build-table.mjs` 后重新检查。部署包须包含 `table.js` 与 `lib/` 共享规则。在 `wechat/cloudfunctions/poker/` 上选择目标环境，执行「上传并部署：云端安装依赖」。函数名为 `poker`，使用支持原生 `fetch` 的 Node.js 18+ 运行时和支持事务的云数据库，函数超时建议至少 40 秒。不要开放未鉴权 HTTP 入口。客户端显式 `wx.login`，函数从 `getWXContext().OPENID` 取得真实身份；后续业务请求还要校验会话。云函数不访问桌面 MySQL。先部署新版函数再分发配套客户端，旧 `live-get/live-put/save` 会被拒绝。
-5. **按需启用付费模型。** 仅在**云函数环境变量**设置 `OPENAI_API_KEY`、`MINIMAX_API_KEY`、`BAILIAN_API_KEY` 中需要的厂商密钥，以及 `POKER_AI_DAILY_LIMIT`（每用户每天 1–10000 次；不设置不开放模型）。仅已配置的厂商可选，模型清单见 `ai.js`；用户在「模型与云服务」选择并保存后启用。费用由运营者承担，对手行动和教练点评分别计数，已发出的失败/超时调用也占额度。请另设供应商账单告警；每用户限额不是全站预算。
+5. **按需启用付费模型。** 在 `wechat/cloudfunctions/poker/ai-config.json` 指定唯一模型，例如 `{"provider":"minimax","model":"DeepSeek-Flash"}`；修改后重新部署 `poker`。`provider` 支持 `minimax`、`openai`、`bailian`，`model` 须为对应固定接口兼容且账号获准使用的模型 ID。仅在**云函数环境变量**设置对应的 `MINIMAX_API_KEY`、`OPENAI_API_KEY` 或 `BAILIAN_API_KEY`，以及 `POKER_AI_DAILY_LIMIT`（每用户每天 1–10000 次；不设置不开放模型）。配置无效时不跨厂商回退。「模型与云服务」显示有效模型；用户只保存启用开关，旧偏好中的厂商和模型不生效。费用由运营者承担，对手行动和教练点评分别计数，已发出的失败/超时调用也占额度。请另设供应商账单告警；每用户限额不是全站预算。
 6. **按需启用微信流量主激励视频。** 默认关闭。在该 AppID 的微信公众平台核实类目资格、开通流量主并创建「激励视频」广告位；完善结算收款资料。先建私有 `poker_rewarded` 集合，再将真实广告位 ID 填入 `poker` 云函数环境变量 `POKER_REWARDED_AD_UNIT_ID`；删除该变量并让配置生效即可关闭。已登录用户可在「我的数据 → 微信账号」自愿观看，完整观看每次得 **10 训练币、北京时间每日最多 3 次**，不要求点击、不支持提现。运营者收入查看流量主报表和结算单，不保证每次完播都产生收入。[微信流量主接入说明](wechat/部署与验收.txt)
 7. **体验版验收后再发布。** 用账号 A 登录、签到、保存预设、打牌、断网后恢复，再到历史页核对没有重复结算；用账号 B 确认看不到 A 的牌局、进度、收藏和设置。在真机检查触摸矩阵、原生选择器、后台倒计时、重启续局和额度耗尽回退。上线前另行核对类目、隐私告知、用户数据删除渠道及厂商授权。[完整双账号与真机验收清单](wechat/部署与验收.txt)
 
@@ -155,7 +155,7 @@ node battle-server.mjs      # 启动本机服务；保持这个终端运行
 | `pages/arena/index` | 移动六人牌桌、下注区、倒计时、加时、模型决策和续局；同目录 `bot.svg`、`player.svg` 分别是机器人和玩家头像。 |
 | `pages/data/index` | 我的数据：周期、趋势、命中/机会及历史复盘和训练入口。 |
 | `pages/data/account` | 显式微信登录、昵称、练习币、每日签到及退出。 |
-| `pages/settings/index` | 选择默认策略或已配置的云模型、保存账号设置、请求云端重试已结算手牌的归档（不上传本机数据）。 |
+| `pages/settings/index` | 显示部署生效的云模型、保存本人启用开关、请求云端重试已结算手牌的归档（不上传本机数据）。 |
 | `tools/pages/index/index` | 工具分包的统一页面：按工具切换表单、运行/取消模拟并展示结果。 |
 | `review/pages/replay/index` | 历史列表、分街逐步回放、策略依据、决策收藏与河牌跟注 EV。 |
 | `review/pages/opportunities/index` | 分页展示某指标的每次机会，跳转到对应牌局和回放步。 |
@@ -174,7 +174,8 @@ node battle-server.mjs      # 启动本机服务；保持这个终端运行
 | `live.js` | 旧 `live-get/live-put/save` 的停用响应，不读取旧槽。 |
 | `history-validation.js` / `history.js` | 校验牌局、动作编号、区间和快照大小 / 分块保存、校验并重组回放，按本人查询历史、反馈、机会和收藏。 |
 | `stats.js` | 云函数可加载的 CommonJS 统计逻辑；测试与桌面 `battle-stats.mjs` 核对一致性。 |
-| `ai.js` | 服务端厂商/模型清单、固定请求地址、额度事务和请求去重，保存可公开展示的决策反馈。 |
+| `ai-config.json` | 指定部署使用的唯一厂商和模型 ID，不含密钥或配额。 |
+| `ai.js` | 适配固定厂商地址和协议、管理额度事务和请求去重，保存可公开展示的决策反馈。 |
 
 ### 根目录测试文件
 
