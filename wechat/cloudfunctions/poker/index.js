@@ -5,8 +5,13 @@ const {history,HistoryError} = require('./history');
 const {ai,PublicError} = require('./ai');
 cloud.init({env:cloud.DYNAMIC_CURRENT_ENV});
 exports.main = async event => {
+  const {OPENID,SOURCE} = cloud.getWXContext();
+  if (!OPENID && SOURCE === 'wx_trigger' && event?.Type === 'Timer' && event.TriggerName === 'pokerCoach') {
+    try { await require('./coach-worker').drainCoach(cloud.database()); }
+    catch { throw Error('POKER_COACH_STORAGE'); }
+    return {ok:true};
+  }
   try {
-    const {OPENID} = cloud.getWXContext();
     const data = await dispatch({db:cloud.database(),openid:OPENID,history,ai},event);
     return {ok:true,data};
   } catch (err) {

@@ -1,0 +1,5 @@
+{
+  "triggers": [
+    { "name": "pokerCoach", "type": "timer", "config": "0 * * * * * *" }
+  ]
+}

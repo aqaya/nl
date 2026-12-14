@@ -212,7 +212,11 @@ async function ai(db, owner, input) {
         rationale: record.result?.rationale || '', comment: record.result?.comment || '' });
       await op.update({ data: { feedbackSaved: true } });
     }
-    if (record.state === 'failed') fail(Object.hasOwn(messages, record.errorCode) ? record.errorCode : 'AI_UNAVAILABLE');
+    if (record.state === 'failed') {
+      const error = new PublicError(Object.hasOwn(messages, record.errorCode) ? record.errorCode : 'AI_UNAVAILABLE');
+      error.feedbackSaved = summaryKind(kind);
+      throw error;
+    }
     return record.result;
   } catch (e) {
     if (e instanceof PublicError) throw e;

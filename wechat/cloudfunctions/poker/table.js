@@ -38,9 +38,9 @@ function deal() {
   }
   return deck;
 }
-function arm(h, awaitingCoach = false) {
+function arm(h) {
   h.turnSeq = h.actions.length + 1;
-  const botTurn = modelTimeoutMs + 10000 + (awaitingCoach ? modelTimeoutMs : 0);
+  const botTurn = modelTimeoutMs + 10000;
   h.deadline = h.result ? 0 : Date.now() + (h.actor === h.heroPos ? TURN : botTurn);
   // Independent of the polling device/requestId. Concurrent dispatches of this
   // turn buy at most one inference via ai.js's durable reservation.
@@ -98,7 +98,7 @@ async function table(deps, route, input) {
     const prior = await readDoc(ack);
     if (prior) {
       if (prior.fingerprint !== fingerprint) conflict();
-      return {row, coach:prior.coach, note:prior.note}; // return current view, never rewind a client
+      return {row, note:prior.note}; // return current view, never rewind a client
     }
     if ((row?.version || '') !== input.version) conflict();
     let fallback;
@@ -127,7 +127,7 @@ async function table(deps, route, input) {
             const policy = localDecision(ctx), refMove = legalAction(policy,ctx.limits,ctx.highBet);
             note = localNote(h,step,{kind:'coach',comment:`实际行动 ${step.action} ${step.amount} BB；参考行动 ${refMove.action} ${refMove.amount} BB。`,rationale:policy.rationale});
           }
-          arm(h, !!coach);
+          arm(h);
         }
       } else {
         if (route !== 'table-next') conflict();
@@ -151,8 +151,10 @@ async function table(deps, route, input) {
     }
     // Even a no-op poll is idempotent across a deadline. Never store a duplicate
     // snapshot per command or use a client command ID as a model correlation ID.
-    await ack.set({data:{owner:openid,fingerprint,coach,note,expiresAt:new Date(Date.now()+7*86400000)}});
-    return {row,coach,note,fallback};
+    const now = Date.now();
+    const queue = coach ? {coach, coachQueue:'pending', coachDue:now, coachUntil:now+86400000, coachAttempts:0} : {};
+    await ack.set({data:{owner:openid,fingerprint,...queue,note,expiresAt:new Date(now+7*86400000)}});
+    return {row,note,fallback};
   });
   let done = await apply();
   if (done.plan) {
@@ -168,15 +170,6 @@ async function table(deps, route, input) {
   if (done.note) {
     await saveFeedback(db,openid,done.note);
     await receipt(db,openid,input.requestId).update({data:{note:null}});
-  }
-  if (done.coach) {
-    // Durable until acknowledged. ai.js deduplicates by the committed step ID,
-    // including a retry after loss of the response or a function restart.
-    try { await ai(db,openid,pick(done.coach,['kind','handId','seq','prompt','requestId'])); }
-    catch (e) {
-      if (!['AI_QUOTA','AI_MODEL','AI_OFFLINE','AI_OUTPUT','AI_TIMEOUT','AI_UNAVAILABLE','AI_INPUT'].includes(e?.code)) retry();
-    }
-    await receipt(db,openid,input.requestId).update({data:{coach:null}});
   }
   await publish(deps,done.row);
   return view(done.row);

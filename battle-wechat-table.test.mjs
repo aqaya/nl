@@ -7,7 +7,8 @@ import {mkdtempSync, cpSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {table} from './wechat/cloudfunctions/poker/table.js';
-import {history} from './wechat/cloudfunctions/poker/history.js';
+import {drainCoach} from './wechat/cloudfunctions/poker/coach-worker.js';
+import {history,saveFeedback} from './wechat/cloudfunctions/poker/history.js';
 import {id} from './wechat/cloudfunctions/poker/history-validation.js';
 import {hash,docId} from './wechat/cloudfunctions/poker/prefs.js';
 import engine from './wechat/miniprogram/lib/arena.js';
@@ -40,11 +41,11 @@ function fixture() {
       store.set(key(data._id),structuredClone(data));
     }, where(filter) {
       let list = [...store.entries()].filter(([k])=>k.startsWith(name+'/')).map(([,v])=>v).filter(v=>Object.entries(filter).every(([k,match])=>
-        match?.in ? match.in.includes(v[k]) : match?.gt ? v[k]>match.gt : v[k]===match));
-      return {orderBy(k) {list.sort((a,b)=>String(a[k]).localeCompare(String(b[k])));return this;},limit(n) {list=list.slice(0,n);return this;},async get(){return {data:structuredClone(list)};}};
+        match?.in ? match.in.includes(v[k]) : match?.lte !== undefined ? v[k]<=match.lte : match?.gt ? v[k]>match.gt : v[k]===match));
+      return {field(){list=list.map(({_id})=>({_id}));return this;},orderBy(k) {list.sort((a,b)=>String(a[k]).localeCompare(String(b[k])));return this;},limit(n) {list=list.slice(0,n);return this;},async get(){return {data:structuredClone(list)};}};
     }};
   }
-  const db = {collection:n=>collection(rows,n),command:{in:xs=>({in:xs}),gt:k=>({gt:k})},runTransaction(fn) {
+  const db = {collection:n=>collection(rows,n),command:{in:xs=>({in:xs}),gt:k=>({gt:k}),lte:k=>({lte:k})},runTransaction(fn) {
     const run = lock.then(async () => {
       inTx = true;
       try {
@@ -154,7 +155,7 @@ test('cloud policy plays without a model; a normal fold-down/showdown publishes 
   assert.equal(feedback.length,hand.actions.length);
   for (const a of hand.actions) assert.ok(feedback.some(n=>n.seq===a.seq && n.requestId===a.requestId && n.rationale));
 });
-test('a slow coach and the following bot decision each get their model time without extending hero turns',async t=>{
+test('slow bot decisions do not extend hero turns or reserve time for queued coaching',async t=>{
   process.env.POKER_AI_DAILY_LIMIT='5';
   let now=1700000000000;
   t.mock.method(Date,'now',()=>now);
@@ -165,6 +166,7 @@ test('a slow coach and the following bot decision each get their model time with
   assert.equal(v.hand.actions[0].source,'云端模型');
   assert.equal(v.hand.deadline-now,30000);
   v=await f.call('table-act',cmd(v,{action:'call',amount:0}));
+  assert.equal(v.hand.deadline-now,60000);
   v=await f.call('table-next',cmd(v));
   assert.equal(v.hand.actions[2].source,'云端模型');
 });
@@ -176,7 +178,8 @@ for (const user of ['new','legacy opt-out']) test(`${user}: configured decision/
   assert.equal(w.hand.actions[0].source,'云端模型');
   assert.equal(w.hand.actor,'hj'); assert.deepEqual(await f.call('table-next',bot),w);
   const turn=f.private(), hero=cmd(w,{action:'call',amount:0}), x=await f.call('table-act',hero);
-  assert.deepEqual(await f.call('table-act',hero),x); assert.equal(f.calls.length,2);
+  assert.deepEqual(await f.call('table-act',hero),x); assert.equal(f.calls.length,1);
+  await drainCoach(f.db,f.ai); await drainCoach(f.db,f.ai); assert.equal(f.calls.length,2);
   const [d,c]=f.calls; assert.deepEqual(JSON.parse(d.prompt),engine.perspective(pre));
   assert.deepEqual(JSON.parse(c.prompt),{perspective:engine.perspective(turn),actual:{action:'call',amount:1}});
   for (const [i,job] of f.calls.entries()) {
@@ -221,13 +224,52 @@ for (const [code,reason] of [['AI_QUOTA','AI_QUOTA'],['AI_TIMEOUT','AI_TIMEOUT']
   check(reason);
   assert.deepEqual(await f.call('table-next',req),next); assert.equal(calls,1); check(reason);
 });
-test('an unavailable coach does not mask the acknowledged player action',async()=>{
+test('a slow coach can finish after settlement and the next hand without blocking either',async()=>{
   process.env.POKER_AI_DAILY_LIMIT='5';
-  const f=fixture(); let calls=0;
-  f.ai=async()=>{calls++;throw Object.assign(Error('unavailable'),{code:'AI_UNAVAILABLE'});};
-  const v=await f.start(), move=cmd(v,{action:'call',amount:0});
+  const f=fixture(), v=await f.start(), move=cmd(v,{action:'call',amount:0});
   const next=await f.call('table-act',move);
-  assert.equal(next.hand.actions.length,1); assert.deepEqual(await f.call('table-act',move),next); assert.equal(calls,1);
+  let release, entered, calls=0;
+  const started=new Promise(r=>{entered=r;});
+  const worker=async(db,owner,job)=>{
+    calls++; entered(); await new Promise(r=>{release=r;});
+    await saveFeedback(db,owner,{...job,status:'ok',comment:'晚到点评'});
+  };
+  const busy=drainCoach(f.db,worker); await started;
+  await drainCoach(f.db,worker);
+  assert.deepEqual(await f.call('table-act',move),next);
+  f.ai=async()=>({action:'call',amount:0});
+  const bot=await f.call('table-next',cmd(next)), end=await f.call('table-end',cmd(bot));
+  const fresh=await f.start('utg',end.version);
+  assert.deepEqual((await history(f.db,f.openid,'get',{handId:v.hand.handId})).feedback,[]);
+  release(); await busy; await drainCoach(f.db,worker);
+  const {feedback}=await history(f.db,f.openid,'get',{handId:v.hand.handId});
+  assert.equal(feedback.length,1); assert.equal(feedback[0].comment,'晚到点评');
+  assert.equal((await f.get()).version,fresh.version); assert.equal(calls,1);
+});
+test('a recovered lease rejects a stale worker update and records quota failure for the right owner',async t=>{
+  process.env.POKER_AI_DAILY_LIMIT='5';
+  let now=1700000000000; t.mock.method(Date,'now',()=>now);
+  const f=fixture(), v=await f.start(); await f.call('table-act',cmd(v,{action:'call',amount:0}));
+  let entered, release;
+  const started=new Promise(r=>{entered=r;}), stale=drainCoach(f.db,async()=>{entered();await new Promise(r=>{release=r;});throw Error('late failure');});
+  await started; now+=120000;
+  await drainCoach(f.db,async()=>{throw Object.assign(Error(),{code:'AI_QUOTA'});});
+  release(); await stale;
+  const ack=[...f.rows.values()].find(r=>r.coachAttempts===2);
+  assert.equal(ack.coachQueue,'unavailable'); assert.equal(ack.coach,null); assert.equal(ack.coachDue,0);
+  const saved=[...f.rows.values()].filter(r=>r.kind==='coach');
+  assert.equal(saved.length,1); assert.equal(saved[0].owner,f.openid); assert.equal(saved[0].requestId,f.private().actions[0].requestId);
+});
+test('coach retry keeps the step ID, respects backoff and expires without dispatching',async t=>{
+  process.env.POKER_AI_DAILY_LIMIT='5';
+  let now=1700000000000; t.mock.method(Date,'now',()=>now);
+  const f=fixture(), v=await f.start(), step=await f.call('table-act',cmd(v,{action:'call',amount:0}));
+  const ids=[], fail=async(_db,_owner,job)=>{ids.push(job.requestId);throw Object.assign(Error(),{code:'AI_UNAVAILABLE'});};
+  await drainCoach(f.db,fail); await drainCoach(f.db,fail); assert.equal(ids.length,1);
+  now+=60000; await drainCoach(f.db,fail); assert.deepEqual(ids,[ids[0],ids[0]]);
+  now+=86400000; await drainCoach(f.db,fail); assert.equal(ids.length,2);
+  assert.ok([...f.rows.values()].some(r=>r.coachQueue==='expired' && r.coach===null));
+  assert.deepEqual(await f.get(),step);
 });
 test('an in-flight bot inference does not lock the table and cannot commit after end/new hand',async()=>{
   process.env.POKER_AI_DAILY_LIMIT='5';

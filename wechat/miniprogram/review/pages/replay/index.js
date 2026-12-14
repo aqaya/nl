@@ -3,10 +3,15 @@ const { positions, streets, boardSize, bb, cards, pos, date, actionText } = requ
 const { abRiverCallSpot, abRiverCallEquity, randomRange } = require('../../river');
 const pct = n=>`${Number((100*n).toFixed(2))}%`;
 function noteFor(hand, feedback, action) {
-  if (!action?.requestId) return '';
-  const coach=action.pos===hand.heroPos;
-  return feedback.filter(f=>f.handId===hand.handId && f.seq===action.seq && f.requestId===action.requestId && f.kind===(coach?'coach':'decision'))
-    .map(f=>[coach && f.comment && `教练点评：${f.comment}`,f.rationale && `${coach?'点评依据':'模型决策依据'}：${f.rationale}`].filter(Boolean).join('\n')).filter(Boolean).join('\n');
+  if (!action) return null;
+  const coach=action.pos===hand.heroPos, source=action.source || '';
+  if (coach && source==='玩家超时') return {title:'超时自动行动',text:'',empty:'本步不是玩家主动操作，无行动点评。'};
+  const rule=source==='云端策略' || /^本地策略(?:（|$)/.test(source);
+  const title=coach?'我的行动点评':rule?'规则依据':source==='云端模型'?'模型决策依据':'决策依据';
+  const row=action.requestId && feedback.find(f=>f.handId===hand.handId && f.seq===action.seq && f.requestId===action.requestId && f.kind===(coach?'coach':'decision'));
+  const text=row && (!row.status || row.status==='ok') ? [coach && row.comment, row.rationale && (coach?'点评依据：':'')+row.rationale].filter(Boolean).join('\n') : '';
+  const empty=row?.status==='unavailable' ? `${title}暂不可用。` : coach && action.requestId ? '暂无本步点评，可稍后刷新查看。' : `本步未记录${coach?'点评':title}。`;
+  return {title,text,empty};
 }
 // Only this projection crosses into the view. All future actions, opponent cards and unopened notes stay in JS.
 function frame(hand, step) {
@@ -21,12 +26,16 @@ function frame(hand, step) {
     return {pos:pos(s.pos),hero,acting:a?.pos===s.pos,folded:folded.has(s.pos),winner,
       cards:hero || final ? cards(s.holeCards) : '未公开',stack:bb(Math.round(stack*10)/10)};
   });
-  const timeline=Object.keys(boardSize).map(street=>{
-    const actions=played.filter(a=>a.street===street);
-    return {street:streets[street],pot:bb(actions.length ? actions[actions.length-1].pot : street==='preflop' ? hand.initial.pot : null),
+  const visibleBoard=final ? hand.board : snap.board.slice(0,boardSize[a?.street] || 0);
+  let streetPot=hand.initial.pot;
+  const timeline=Object.entries(boardSize).map(([street,size])=>{
+    const actions=played.filter(a=>a.street===street), visible=!size || actions.length>0 || visibleBoard.length>=size;
+    if (actions.length) streetPot=actions[actions.length-1].pot;
+    return {street:streets[street],visible,pot:visible ? bb(streetPot) : '',
+      board:visible ? visibleBoard.slice(0,size).map(c=>({label:cards([c]),red:c[1]==='h' || c[1]==='d'})) : [],
       actions:actions.map(a=>{
         const before = a.seq === 1 ? hand.initial : hand.actions[a.seq-2];
-        return {seq:a.seq,text:`${pos(a.pos)} · ${actionText(a)}`,source:a.source || '',
+        return {seq:a.seq,pos:pos(a.pos),hero:a.pos===hand.heroPos,action:actionText(a),
           stack:`${bb(before.stacks[a.pos])} → ${bb(a.stacks[a.pos])}`,pot:bb(a.pot)};
       })};
   });
@@ -37,7 +46,7 @@ function frame(hand, step) {
     summary=`结算原因：${hand.reason || '—'} · 获胜位置：${hand.winners.map(pos).join('、')} · 到账（含退回）：${payouts}${refunds?' · 未跟注退回：'+refunds:''} · 你的盈亏：${bb(hand.net)}`;
   }
   return {step,end,final,stage:final ? '最终结算' : a ? `行动 ${a.seq} · ${streets[a.street]}` : '开局（已下盲注）', seats,timeline,summary,
-    board:cards(final ? hand.board : snap.board.slice(0,boardSize[a?.street] || 0)),pot:bb(final ? hand.pot : snap.pot),
+    board:cards(visibleBoard),pot:bb(final ? hand.pot : snap.pot),
     action:a ? `${pos(a.pos)} · ${actionText(a)} · 来源：${a.source || '—'}` : final ? '' : `盲注：SB ${bb(hand.blinds.sb)} / BB ${bb(hand.blinds.bb)}`,
     canSave:!!a && a.pos===hand.heroPos};
 }
@@ -80,9 +89,15 @@ Page({
     const spot=abRiverCallSpot(this.hand,step); this.spot=spot;
     const excess=spot && Number((spot.pot+spot.cost-spot.finalPot).toFixed(3));
     const price=spot ? `行动前底池 ${bb(spot.pot)} · 需跟注 ${bb(spot.cost)} · 可争夺底池 ${bb(spot.finalPot)} · 盈亏平衡 ${pct(spot.threshold)}${excess>0?` · 已扣除无人跟注的 ${bb(excess)}`:''}` : '';
-    this.hiddenNote=view.final ? this.hand.actions.map(a=>{const n=noteFor(this.hand,this.feedback,a);return n && `#${a.seq} · ${streets[a.street]} · ${pos(a.pos)}\n${n}`;}).filter(Boolean).join('\n\n') : noteFor(this.hand,this.feedback,action);
+    const current=noteFor(this.hand,this.feedback,action);
+    this.hiddenNote=view.final ? this.hand.actions.map(a=>{
+      const n=noteFor(this.hand,this.feedback,a);
+      return n.text && `#${a.seq} · ${streets[a.street]} · ${pos(a.pos)} ${actionText(a)}\n${n.title}：${n.text}`;
+    }).filter(Boolean).join('\n\n') : current?.text || '';
     const gated=!!this.hiddenNote && !view.canSave;
-    this.setData({view,maxSeen:Math.max(step,this.data.maxSeen),gated,note:gated?'':this.hiddenNote,price,analysis:false,range:'',result:'',saving:false,notice:''});
+    this.setData({view,maxSeen:Math.max(step,this.data.maxSeen),gated,note:gated?'':this.hiddenNote,
+      noteTitle:current?.title || '',emptyNote:this.hiddenNote?'':current?.empty || (view.final?'暂无已记录的点评或依据。':''),
+      price,analysis:false,range:'',result:'',saving:false,notice:''});
   },
   pause() { if (this.timer!=null) clearInterval(this.timer); this.timer=null; if (this.data.playing) this.setData({playing:false}); },
   seek(step) { if (this.data.busy || !this.hand || !Number.isInteger(step) || step<0 || step>this.hand.actions.length+1) return; this.pause(); this.render(step); },

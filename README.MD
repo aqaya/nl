@@ -76,7 +76,7 @@ node battle-server.mjs      # 启动本机服务；保持这个终端运行
    | `poker_sessions` | 登录会话；可对 `expiresAt` 设置 TTL，服务端也校验过期时间。 |
    | `poker_wallet` | 练习币余额和签到日。按北京时间每日一次，同日重试不会重复增加 20 枚。 |
    | `poker_rewarded` | 激励视频可选。每个账号的限时观看意图、当日额度与近期回执，默认 `_id` 索引。不能用发币数推算现金收益。 |
-   | `poker_live` | 权威桌使用独立的私有文档槽；完整牌堆、各席底牌和版本留在服务端。保留旧槽，不导入，不设清版本的 TTL。 |
+   | `poker_live` | 权威桌使用独立的私有文档槽；完整牌堆、各席底牌和版本留在服务端。点评队列在同集合的命令回执上，须建组合索引 `(coachQueue ASC, coachDue ASC)`。保留旧槽，不导入，不设清版本的 TTL。 |
    | `poker_hands` | 结算摘要、机会与快照引用；组合索引 `(owner ASC, orderKey DESC)` 和 `(owner ASC, handKey ASC)`。 |
    | `poker_chunks` | 分块存储完整快照；通过块标识读取并校验摘要。 |
    | `poker_feedback` | 与已采用的决策或教练请求关联的反馈；组合索引 `(owner ASC, handId ASC, orderKey ASC)`。 |
@@ -85,7 +85,10 @@ node battle-server.mjs      # 启动本机服务；保持这个终端运行
    | `poker_ai_ops` | 已发起模型请求的状态与去重记录；可按 `expiresAt` 过期，不要提前清理重试期内记录。 |
    | `poker_ai_quota` | 每账号每日 AI 调用计数；可按 `expiresAt` 过期。 |
 
-4. **部署函数。** 先在仓库根目录运行 `node wechat/build-table.mjs --check`，如不一致，运行 `node wechat/build-table.mjs` 后重新检查。部署包须包含 `table.js` 与 `lib/` 共享规则。在 `wechat/cloudfunctions/poker/` 上选择目标环境，执行「上传并部署：云端安装依赖」。函数名为 `poker`，兼容 Node.js 16.13（无原生 `fetch` 时使用内置 HTTPS），云数据库须支持事务，模型请求最多等待 50 秒，函数超时建议至少 60 秒。不要开放未鉴权 HTTP 入口。客户端显式 `wx.login`，函数从 `getWXContext().OPENID` 取得真实身份；后续业务请求还要校验会话。云函数不访问桌面 MySQL。先部署新版函数再分发配套客户端，旧 `live-get/live-put/save` 会被拒绝。
+4. **部署函数。** 先在仓库根目录运行 `node wechat/build-table.mjs --check`，如不一致，运行 `node wechat/build-table.mjs` 后重新检查。部署包须包含 `table.js` 与 `lib/` 共享规则。在 `wechat/cloudfunctions/poker/` 上选择目标环境，执行「上传并部署：云端安装依赖」。函数名为 `poker`，兼容 Node.js 16.13（无原生 `fetch` 时使用内置 HTTPS），云数据库须支持事务，模型请求最多等待 50 秒，函数执行超时须设为至少 60 秒。另按 `wechat/cloudfunctions/poker/config.json` 上传并部署每分钟触发的 `pokerCoach`；在控制台核对触发器与客户端 `cloudEnv` 指向同一环境。上传函数不等于触发器已生效。不要开放未鉴权 HTTP 入口。客户端显式 `wx.login`，函数从 `getWXContext().OPENID` 取得真实身份；后续业务请求还要校验会话。云函数不访问桌面 MySQL。先部署新版函数再分发配套客户端，旧 `live-get/live-put/save` 会被拒绝。
+
+   **异步点评验收。** `table-act` 提交本人行动时，需模型点评的步骤随牌局更新在同一事务写入私有 `poker_live` 命令回执：`coach`、`coachQueue: 'pending'`、`coachDue`（数值毫秒时间戳）。牌局不等点评；定时器未触发也能继续、结算。对手没有教练点评，只有实际采用的模型决策依据（`rationale`）在结算复盘显示，规则说明另标来源。本人点评晚到时，点回放详情已有的「刷新牌局与点评」。**本地测试不连接线上，不能证明触发器生效**；可信来源校验、实机验收及无点评排查见下方清单。
+
 5. **由运营者统一配置云端模型（可选）。** 在 `wechat/cloudfunctions/poker/ai-config.json` 指定唯一模型，例如 `{"provider":"minimax","model":"DeepSeek-Flash"}`；修改后重新部署 `poker`。`provider` 支持 `minimax`、`openai`、`bailian`，`model` 须为对应固定接口兼容且账号获准使用的模型 ID。仅在**云函数环境变量**设置对应的 `MINIMAX_API_KEY`、`OPENAI_API_KEY` 或 `BAILIAN_API_KEY`，以及 `POKER_AI_DAILY_LIMIT`（每用户每天 1–10000 次；不设置不开放模型）。这三项配置对所有在线账号生效，旧 `ai` 偏好（包括 `enabled`）不参与判断。配置不全或无效时，账号桌使用服务器规则策略，不向其他厂商回退；离线练习不请求模型。费用由运营者承担，对手行动和教练点评分别计数，已发出的失败/超时调用也占额度。请另设供应商账单告警；每用户限额不是全站预算。
 6. **按需启用微信流量主激励视频。** 默认关闭。在该 AppID 的微信公众平台核实类目资格、开通流量主并创建「激励视频」广告位；完善结算收款资料。先建私有 `poker_rewarded` 集合，再将真实广告位 ID 填入 `poker` 云函数环境变量 `POKER_REWARDED_AD_UNIT_ID`；删除该变量并让配置生效即可关闭。已登录用户可在「我的数据 → 微信账号」自愿观看，完整观看每次得 **10 训练币、北京时间每日最多 3 次**，不要求点击、不支持提现。运营者收入查看流量主报表和结算单，不保证每次完播都产生收入。[微信流量主接入说明](wechat/部署与验收.txt)
 7. **体验版验收后再发布。** 用账号 A 登录、签到、保存预设、打牌、断网后恢复，再到历史页核对没有重复结算；用账号 B 确认看不到 A 的牌局、进度、收藏和范围预设。在真机检查触摸矩阵、原生选择器、后台倒计时、重启续局和额度耗尽回退。上线前另行核对类目、隐私告知、用户数据删除渠道及厂商授权。[完整双账号与真机验收清单](wechat/部署与验收.txt)

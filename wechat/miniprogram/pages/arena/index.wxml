@@ -53,7 +53,7 @@
     <block wx:if="{{hasHand}}">
       <view class="panel"><view class="sub">公开行动线</view><text wx:if="{{!rows.length}}" class="muted">等待首位行动</text><view wx:for="{{rows}}" wx:key="seq" class="row"><view>{{item.seq}}. {{item.text}} · {{item.source}}</view><button wx:if="{{item.hasNote}}" size="mini" data-hand="{{handId}}" data-seq="{{item.seq}}" bindtap="toggle">{{item.note ? '收起依据' : '查看依据（可能透露底牌）'}}</button><view wx:if="{{item.note}}" class="note">{{item.note}}</view></view></view>
       <view wx:if="{{mode === 'offline'}}" class="panel"><view class="sub">离线教练</view><text wx:if="{{!coachRows.length}}" class="muted">在你行动后点评，不影响牌局进度。</text><view wx:for="{{coachRows}}" wx:key="seq" class="row">{{item.seq}}. {{item.label}} · {{item.text}}</view></view>
-      <view wx:else class="panel"><view class="sub">云端决策与点评</view><navigator wx:if="{{settled}}" class="history" url="{{replayUrl}}">查看本手回放与点评 →</navigator><text wx:else class="muted">公开行动线显示决策来源；对手的策略依据仅在结算后查看。</text></view>
+      <view wx:else class="panel"><view class="sub">本手复盘</view><navigator wx:if="{{settled && replayUrl}}" class="history" url="{{replayUrl}}">查看我的行动点评与对手决策依据 →</navigator><text wx:else class="muted">结算后可逐步复盘：看自己的行动点评，或展开对手当时的模型或规则依据。</text></view>
     </block>
     <view class="panel"><view class="sub">{{mode === 'offline' ? '本次离线练习（不计战绩）' : '本次对战'}}</view>{{stats.hands}} 手 · 胜 {{stats.wins}} 手 · 胜率 {{stats.rate}} · 净收益 {{stats.net}} BB<view wx:if="{{lastSave}}">{{lastSave}}</view><navigator class="history" url="/review/pages/replay/index">查看已结算牌局回放 →</navigator></view>
   </view>

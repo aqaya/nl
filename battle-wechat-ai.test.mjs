@@ -379,6 +379,16 @@ test('absolute vendor deadline aborts an already-open slow response', async t =>
   await rejects(ai(db, owner, input), 'AI_TIMEOUT');
 });
 
+test('a failed coach result becomes terminal only after its unavailable feedback is durable',async t=>{
+  const {db,fetch}=setup(t,()=>new Response('unavailable',{status:503}));
+  const job={...input,kind:'coach'};
+  db.feedbackFailure=true;
+  await assert.rejects(ai(db,owner,job),e=>e.code==='AI_UNAVAILABLE' && !e.feedbackSaved);
+  db.feedbackFailure=false;
+  await assert.rejects(ai(db,owner,job),e=>e.code==='AI_UNAVAILABLE' && e.feedbackSaved===true);
+  assert.equal(db.list(feedback)[0].status,'unavailable'); assert.equal(fetch.mock.callCount(),1);
+});
+
 test('database failures fail closed; feedback repair never repeats a paid call', async t => {
   const { db, fetch } = setup(t); db.readFailure = true;
   await rejects(ai(db, owner, input), 'AI_UNAVAILABLE'); assert.equal(fetch.mock.callCount(), 0);

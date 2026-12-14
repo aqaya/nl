@@ -108,6 +108,29 @@ test('replay pages lists, progressive seeking and autoplay; selective cards, ver
   const call=p.data.view.timeline.at(-1).actions.at(-1);
   assert.equal(call.seq,n);assert.equal(call.stack,'7 BB → 0 BB');assert.equal(call.pot,'77 BB');
 });
+test('replay discloses only linked public notes, distinguishes historical rules, and refreshes the current step',async()=>{
+  const {p,reply,calls}=page('replay'), h=hand();
+  const sources=['云端模型','云端策略','本地策略（模型不可用）','未知旧来源','云端模型','玩家','云端模型','玩家超时'];
+  sources.forEach((source,i)=>h.actions[i].source=source);delete h.actions[2].requestId;
+  const row=(seq,kind,fields)=>({handId:id,seq,requestId:h.actions[seq-1].requestId,kind,status:'ok',...fields});
+  const notes=[row(1,'decision',{rationale:'MODEL',comment:'BAD'}),row(1,'coach',{comment:'BAD'}),
+    row(2,'decision',{rationale:'RULE'}),row(3,'decision',{rationale:'BAD'}),row(4,'decision',{rationale:'OLD'}),
+    row(5,'decision',{status:'unavailable',rationale:'BAD'}),row(6,'coach',{handId:'other',comment:'BAD'}),
+    row(6,'coach',{requestId:'other',comment:'BAD'}),row(7,'coach',{requestId:h.actions[5].requestId,comment:'BAD'}),
+    row(6,'decision',{rationale:'BAD'}),row(8,'coach',{comment:'BAD'})];
+  const refresh=()=>reply('get',{handId:id},{hand:h,feedback:notes});
+  const hidden=()=>assert.doesNotMatch(JSON.stringify(p.data),/MODEL|RULE|OLD|BAD/);
+  p.onLoad({handId:id,step:1});await refresh();hidden();assert.equal(p.data.noteTitle,'模型决策依据');
+  p.toggleNote();assert.equal(p.data.note,'MODEL');p.toggleNote();hidden();
+  p.next();hidden();assert.equal(p.data.noteTitle,'规则依据');p.toggleNote();assert.equal(p.data.note,'RULE');
+  p.next();hidden();assert.equal(p.data.emptyNote,'本步未记录规则依据。');assert.equal(p.data.gated,false);
+  p.next();assert.equal(p.data.noteTitle,'决策依据');p.toggleNote();assert.equal(p.data.note,'OLD');
+  p.next();assert.match(p.data.emptyNote,/不可用/);hidden();p.next();assert.equal(p.data.noteTitle,'我的行动点评');assert.match(p.data.emptyNote,/刷新/);hidden();
+  notes.push(row(6,'coach',{comment:'LATE',rationale:'PRICE'}));p.readHand();await refresh();
+  assert.equal(p.data.view.step,6);assert.equal(p.data.note,'LATE\n点评依据：PRICE');hidden();
+  p.next();assert.equal(p.data.emptyNote,'本步未记录模型决策依据。');p.next();assert.equal(p.data.noteTitle,'超时自动行动');hidden();
+  p.fullRecord();hidden();p.toggleNote();assert.match(p.data.note,/规则依据：RULE/);assert.doesNotMatch(p.data.note,/BAD/);p.toggleNote();hidden();assert.equal(calls.length,0);
+});
 test('notebook pages and exact refs, blind prompt then reveal, stale response and confirmed remove',async()=>{
   const {p,reply,take,calls,modals}=page('training');const ref={handId:id,seq:2}, row={...ref,street:'flop',endedAt,heroPos:'bb'};assert.ok(isNotebookRef(ref));
   p.onLoad({mode:'notebook'});await reply('notebook-list',{page:1},{rows:[row],hasMore:true});p.next();await reply('notebook-list',{page:2},{rows:[row],hasMore:false});

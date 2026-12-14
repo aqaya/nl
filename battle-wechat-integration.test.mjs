@@ -152,6 +152,19 @@ test('entry point authenticates without injecting a model catalog and redacts SD
   const wrong=await exp.main({route:'stats',account:'someone-else',token}); assert.equal(wrong.status,401);
   env.dbDown=true; const error=await exp.main({route:'session',account,token});assert.equal(error.status,503);assert.doesNotMatch(error.error,/private-diagnostics/);
 });
+test('coach timer requires the trusted trigger source, name and no client identity',async()=>{
+  const entry=new URL('./wechat/cloudfunctions/poker/index.js',import.meta.url),req=createRequire(entry),exp={};
+  let ctx={}, runs=0;
+  const cloud={init(){},getWXContext:()=>ctx,database:()=>({})};
+  new Function('exports','require',readFileSync(entry,'utf8'))(exp,p=>p==='wx-server-sdk'?cloud:p==='./coach-worker'?{drainCoach:async()=>{runs++;}}:req(p));
+  const timer={Type:'Timer',TriggerName:'pokerCoach',SOURCE:'wx_trigger'};
+  for (ctx of [{},{OPENID:'A',SOURCE:'wx_client'},{SOURCE:'wx_client'},{OPENID:'A',SOURCE:'wx_trigger'}]) assert.equal((await exp.main(timer)).ok,false);
+  ctx={SOURCE:'wx_trigger'};
+  assert.equal((await exp.main({...timer,TriggerName:'other'})).ok,false);
+  assert.equal((await exp.main({...timer,Type:'other'})).ok,false);
+  assert.equal(runs,0);
+  assert.deepEqual(await exp.main(timer),{ok:true}); assert.equal(runs,1);
+});
 test('all registered native pages load and expose their WXML event handlers',() => {
   const app=JSON.parse(source('app.json'));
   const paths=[...app.pages,...app.subpackages.flatMap(({root,pages})=>pages.map(p=>`${root}/${p}`))];
