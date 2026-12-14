@@ -372,10 +372,10 @@ test('顺序账本：分池平局后按人带入、破产不发牌、短盲全�
   await click('#abStartBtn'); assert.equal(await evaluate('abRound.hands===0 && abRound.stacks.every(n=>n===25)'),true);
 });
 
-test('模型评测：MiniMax 渠道的 DeepSeek Flash 按配置 ID 换位并恢复', options, async t => {
+for (const configured of [false,true]) test(`模型评测：MiniMax 渠道的 DeepSeek Flash ${configured ? '预填' : '手填'} ID 换位并恢复`, options, async t => {
   const id = 'fixture-flash-slot', sent = [];
   const {evaluate,click,waitFor,tab,reload} = await arena(t,'offline',undefined,false,{
-    minimaxDeepSeekFlashModel:id,minimaxApiKey:'fixture-key',minimaxFetch:async (url,init)=>{
+    minimaxDeepSeekFlashModel:configured ? id : '',minimaxApiKey:'fixture-key',minimaxFetch:async (url,init)=>{
       assert.equal(url,'https://api.minimax.cn/anthropic/v1/messages'); sent.push(JSON.parse(init.body));
       return Response.json({content:[{type:'text',text:JSON.stringify({action:'fold',amount:0})}]});
     },
@@ -386,10 +386,20 @@ test('模型评测：MiniMax 渠道的 DeepSeek Flash 按配置 ID 换位并恢�
     for (const [i,card] of [...bmSeats.children].entries()) {
       const f=k=>card.querySelector('[data-field='+k+']');
       f('provider').value='bailian'; f('provider').dispatchEvent(new Event('change'));
-      if ([...f('model').options].some(o=>o.value===${JSON.stringify(id)})) throw Error('模型不应出现在百炼渠道');
+      if ([...f('model').options].some(o=>o.dataset.flash || o.value===${JSON.stringify(id)})) throw Error('模型不应出现在百炼渠道');
       f('provider').value='minimax'; f('provider').dispatchEvent(new Event('change'));
-      f('model').value=i?'MiniMax-M3':${JSON.stringify(id)}; f('model').dispatchEvent(new Event('change'));
-      if (!i && (f('model').selectedOptions[0].textContent!=='DeepSeek Flash（${id}）' || f('effort').checkVisibility() || f('thinking').checkVisibility())) throw Error('Flash 座位配置不正确');
+      if (i) f('model').value='MiniMax-M3';
+      else {
+        const flash=[...f('model').options].filter(o=>o.text.startsWith('DeepSeek Flash（'));
+        if (flash.length!==1) throw Error('MiniMax 必须有一个 Flash 入口');
+        f('model').selectedIndex=flash[0].index;
+      }
+      f('model').dispatchEvent(new Event('change'));
+      if (!i && !${configured}) {
+        if (!f('customModel').checkVisibility() || f('customModel').checkValidity() || !f('customModelLabel').textContent.includes('MiniMax 控制台')) throw Error('未配置时应提示填写真实模型 ID');
+        f('customModel').value=${JSON.stringify(id)}; f('customModel').dispatchEvent(new Event('input'));
+      }
+      if (!i && (f('customModel').checkVisibility() === ${configured} || f('effort').checkVisibility() || f('thinking').checkVisibility())) throw Error('Flash 座位配置不正确');
       f('maxTokens').value='4096';
     }
   }`);
@@ -397,7 +407,8 @@ test('模型评测：MiniMax 渠道的 DeepSeek Flash 按配置 ID 换位并恢�
   assert.deepEqual(sent.map(b=>b.model).sort(),['MiniMax-M3',id].sort());
   assert.deepEqual(await evaluate('bmReadCheckpoint().configs.map(c=>c.model)'),[id,'MiniMax-M3']);
   await reload(); await click(tab('benchmark'));
-  assert.equal(await evaluate(`bmSeats.querySelector('[data-field=model]').selectedOptions[0].textContent`),`DeepSeek Flash（${id}）`);
+  assert.equal(await evaluate(`bmSeats.querySelector('[data-field=model]').value || bmSeats.querySelector('[data-field=customModel]').value`),id);
+  if (configured) assert.equal(await evaluate(`bmSeats.querySelector('[data-field=model]').selectedOptions[0].textContent`),`DeepSeek Flash（${id}）`);
 });
 
 test('模型评测：选择 MiniMax M3/M4 和 GPT-6.2 Sol/Terra 并完成四席轮换', options, async t => {
