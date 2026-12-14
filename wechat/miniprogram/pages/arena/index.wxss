@@ -6,14 +6,12 @@ page,.arena{background:#0c1118;color:#f0f3f2}
 .turn-status.pending{color:#efc66f}
 .screen{position:relative;display:flex;flex-direction:column;box-sizing:border-box;min-height:1140rpx;height:100vh;padding:0 20rpx 12rpx}
 .toolbar{display:flex;align-items:center;justify-content:space-between;height:68rpx;flex:none}
-.table-title,.blinds{font-size:20rpx;letter-spacing:3rpx;font-weight:600;color:#8d9d9b}
 .toolbar .icon{width:68rpx;height:64rpx;background:transparent;color:#b4bfbe;font-size:46rpx}
 .settings{position:absolute;top:62rpx;right:20rpx;z-index:5;box-sizing:border-box;padding:22rpx;width:395rpx;border:1rpx solid #42504e;background:#192329;border-radius:16rpx;box-shadow:0 10rpx 36rpx #070c10}
 .settings picker,.settings button{margin-top:12rpx;padding:14rpx;background:#293630;border-radius:8rpx}.settings .muted{display:block;margin-top:10rpx}
 .stage{position:relative;flex:1;min-height:610rpx;width:100%;max-width:900rpx;margin:auto}
 .rail{position:absolute;top:40rpx;bottom:128rpx;left:13%;right:13%;border:12rpx solid #996936;border-radius:280rpx;background:radial-gradient(ellipse at center,#285438,#1b4029 80%);box-shadow:inset 0 0 0 2rpx #345038,0 0 0 1rpx #674524}
 .center{position:absolute;left:50%;top:calc(50% - 36rpx);transform:translate(-50%,-50%);width:47%;text-align:center}
-.stamp{font-size:40rpx;font-weight:750;letter-spacing:7rpx;color:#86ae90;opacity:.5}.blinds{color:#a8c3ae;letter-spacing:2rpx}
 .pot{display:inline-block;margin-top:14rpx;padding:5rpx 14rpx;color:#f0f5e8;font-size:23rpx;border-radius:20rpx;background:#153522}
 .community{display:flex;justify-content:center;gap:4rpx;margin-top:8rpx}.card,.hole{border-radius:6rpx;background:#fcf7e9;color:#182b2e;font-weight:700}.card{padding:5rpx 4rpx;min-width:32rpx;font-size:26rpx}.red{color:#b8413d}
 .center .deal,.center .reconnect{margin:18rpx auto 0;padding:15rpx 22rpx;width:auto;min-width:160rpx;background:#102e1a;font-size:30rpx;font-weight:700}.center .reconnect{margin-top:8rpx;background:transparent;font-size:22rpx;color:#c2d4c8}

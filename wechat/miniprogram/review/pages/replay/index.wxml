@@ -1,6 +1,11 @@
-<view class="page">
+<view class="page {{detail?'':'history-page'}}">
   <block wx:if="{{!detail}}"><view class="card"><view class="section-title">已保存的牌局</view><view class="controls"><button size="mini" disabled="{{page===1}}" bindtap="prevPage">上一页</button><text>第 {{page}} 页</text><button size="mini" disabled="{{!nextPage}}" bindtap="nextPage">下一页</button><button size="mini" loading="{{busy}}" bindtap="refreshList">刷新</button></view><view class="muted">{{status}}</view></view>
-    <button wx:for="{{hands}}" wx:key="handId" data-id="{{item.handId}}" bindtap="openHand" class="entry"><view>{{item.date}} · {{item.hero}}</view><view>盈亏 {{item.net}} · 获胜者 {{item.winners}} · 底池 {{item.pot}} ›</view></button>
+    <view wx:if="{{hands.length}}" class="hand-list">
+      <view class="hand-grid hand-head"><text>时间</text><text>位置 / 手牌</text><text class="hand-number">盈亏 BB</text><text>赢家</text><text class="hand-number">底池 BB</text><text></text></view>
+      <button wx:for="{{hands}}" wx:key="handId" data-id="{{item.handId}}" bindtap="openHand" class="hand-grid hand-row" hover-class="hand-pressed" aria-label="{{item.date}}，{{item.hero}}，盈亏 {{item.net}} BB，赢家 {{item.winners}}，底池 {{item.pot}} BB">
+        <text>{{item.shortDate}}</text><text class="hand-hero">{{item.hero}}</text><text class="hand-number">{{item.net}}</text><text>{{item.winnerLabel}}</text><text class="hand-number">{{item.pot}}</text><text class="hand-chevron">›</text>
+      </button>
+    </view>
   </block>
   <block wx:else><view class="card"><view class="section-title">只读复盘</view><view class="muted">#{{handId}}</view><view>{{status}}</view><button wx:if="{{view && !view.final}}" bindtap="fullRecord" disabled="{{busy}}">查看完整战报（含对手底牌与结算）</button><button size="mini" bindtap="readHand" loading="{{busy}}">刷新牌局与点评</button></view>
     <block wx:if="{{view}}"><view class="card"><view class="section-title">{{view.step}} / {{view.end}} · {{view.stage}}</view>

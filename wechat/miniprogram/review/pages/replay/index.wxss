@@ -1,4 +1,11 @@
 @import "../../review.wxss";
+.page.history-page{padding-left:0;padding-right:0}.history-page>.card{margin-left:24rpx;margin-right:24rpx}
+.hand-list{background:#fff}
+.hand-grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1.45fr) minmax(0,1fr) minmax(0,.85fr) minmax(0,1fr) 12rpx;align-items:center;gap:8rpx;box-sizing:border-box;padding:0 16rpx;text-align:left;white-space:nowrap;font-variant-numeric:tabular-nums}
+.hand-grid text{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.hand-head{height:52rpx;background:#e7efea;color:#546962;font-size:22rpx}
+.hand-list .hand-row{width:100%;height:38px;margin:0;border:0;border-bottom:1px solid #e0e9e3;border-radius:0;background:#fff;color:#193e30;font-size:24rpx;font-weight:400;line-height:1.25}
+.hand-row::after{border:0}.hand-hero{font-weight:650}.hand-number,.hand-chevron{text-align:right}.hand-chevron{color:#527969}.hand-list .hand-pressed{background:#e2f3e9}
 .board{background:#14513f;color:white;border-radius:12rpx;padding:18rpx;font-size:32rpx}.seats{display:flex;flex-wrap:wrap;gap:8rpx;margin:14rpx 0}.seat{width:32%;box-sizing:border-box;border:1px solid #d3dfd9;border-radius:8rpx;padding:10rpx;font-size:24rpx}.acting{border:2px solid #187753}.folded{background:#eff1ef;color:#63756d}
 
 .tl-hint,.tl-empty{font-size:24rpx;color:#536960}

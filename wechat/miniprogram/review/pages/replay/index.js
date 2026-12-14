@@ -66,7 +66,13 @@ Page({
     this.setData({page,busy:true,hands:[],nextPage:false,status:'正在读取历史牌局…'});
     try {
       const {hands}=await api('list',{page}); if (version!==this.version) return;
-      this.setData({busy:false,nextPage:hands.length>=20,hands:hands.slice(0,20).map(h=>({handId:h.handId,date:date(h.startedAt),hero:`${pos(h.heroPos)} · ${cards(h.heroCards)}`, net:bb(h.net),pot:bb(h.pot),winners:h.winners.map(pos).join('、')})),status:hands.length?'选择一手牌查看回放。':'本页暂无已保存牌局。'});
+      const rows=hands.slice(0,20).map(h=>{
+        const when=new Date(h.startedAt), two=n=>String(n).padStart(2,'0');
+        const shortDate=h.startedAt && Number.isFinite(when.getTime()) ? `${two(when.getMonth()+1)}/${two(when.getDate())} ${two(when.getHours())}:${two(when.getMinutes())}` : '未记录';
+        const winners=h.winners.map(pos);
+        return {handId:h.handId,date:date(h.startedAt),shortDate,hero:`${pos(h.heroPos)} ${cards(h.heroCards)}`,net:Number.isFinite(h.net)?h.net:'—',pot:Number.isFinite(h.pot)?h.pot:'—',winners:winners.join('、'),winnerLabel:winners.length>1?`${winners.length} 人`:winners[0] || '—'};
+      });
+      this.setData({busy:false,nextPage:hands.length>=20,hands:rows,status:rows.length?'选择一手牌查看回放。':'本页暂无已保存牌局。'});
     } catch (e) { if (version===this.version) this.setData({busy:false,status:`牌局列表读取失败，请刷新。${e.message || ''}`}); }
   },
   refreshList() { return this.list(this.data.page); }, prevPage() { return this.list(this.data.page-1); }, nextPage() { if (this.data.nextPage) return this.list(this.data.page+1); },

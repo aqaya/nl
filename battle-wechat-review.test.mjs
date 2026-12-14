@@ -89,7 +89,10 @@ test('opportunity cursor survives empty batch and retry, settlement links to exa
 });
 test('replay pages lists, progressive seeking and autoplay; selective cards, verified notes, bookmark and refund',async()=>{
   const list=page('replay');list.p.onLoad({});const h=hand({cost:7,bet:50}), summary={...h,heroCards:h.seats[5].holeCards};
-  await list.reply('list',{page:1},{hands:Array(20).fill(summary)});assert.ok(list.p.data.nextPage);list.p.nextPage();await list.reply('list',{page:2},{hands:[]});assert.equal(list.p.data.nextPage,false);
+  const tied={...summary,startedAt:'2026-12-14T09:05:00',winners:['bb','utg']};
+  await list.reply('list',{page:1},{hands:[tied,...Array(19).fill(summary)]});assert.ok(list.p.data.nextPage);
+  const first=list.p.data.hands[0];assert.equal(first.shortDate,'12/14 09:05');assert.equal(first.winnerLabel,'2 人');assert.equal(first.winners,'BB、UTG');
+  list.p.nextPage();await list.reply('list',{page:2},{hands:[]});assert.equal(list.p.data.nextPage,false);
   list.p.openHand(tap({id}));assert.match(list.nav[0],/replay\/index\?handId=/);
   const {p,reply,take,timers}=page('replay'), n=h.actions.length;
   const notes=[{handId:id,seq:5,requestId:'request-5',kind:'decision',rationale:'opponent secret'},

@@ -2,7 +2,6 @@
   <view class="screen">
     <view class="toolbar">
       <button class="icon" bindtap="leaveTable" aria-label="{{active ? '停止本手' : '离开牌桌'}}">×</button>
-      <text class="table-title">方寸牌谱　/　六人桌</text>
       <button class="icon" bindtap="toggleSettings" aria-label="牌桌设置">⚙</button>
     </view>
     <view wx:if="{{settingsOpen}}" class="settings">
@@ -16,7 +15,6 @@
     <view class="stage">
       <view class="rail"></view>
       <view class="center">
-        <view class="stamp">{{mode === 'offline' ? '离线练习' : '对战练习'}}</view><view class="blinds">NLH　·　0.5 / 1</view>
         <block wx:if="{{hasHand}}">
           <view class="pot">{{street}}　·　底池 {{pot}} BB</view>
           <view class="community"><text wx:for="{{community}}" wx:key="text" class="card {{item.red ? 'red' : ''}}">{{item.text}}</text></view>
