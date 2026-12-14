@@ -178,6 +178,19 @@ test('avatar labels identify only the hero and live blind seats',async()=>{
   p.onUnload();
 });
 
+test('Check follows the last confirmed action, including a check that closes the street',async()=>{
+  const m=mount(),{p}=m,h=rig({heroPos:'bb'});
+  const checked=()=>p.data.table.filter(s=>s.checked).map(s=>s.pos);
+  while(h.actor!=='bb') move(h);
+  await m.show(view('a',h));m.play('check');assert.deepEqual(checked(),[]);
+  move(h,'check');await m.respond('table-act',view('b',h));
+  assert.equal(h.street,'flop');assert.deepEqual(checked(),['bb']);
+  m.think();move(h,'check');await m.respond('table-next',view('c',h));assert.deepEqual(checked(),['sb']);
+  p.adjustBet(tap({turn:p.data.turn,pot:1}));m.play('size');assert.deepEqual(checked(),['sb']);
+  move(h,'bet',p.data.betTotal);await m.respond('table-act',view('d',h));assert.deepEqual(checked(),[]);
+  p.onUnload();
+});
+
 test('online start and size use only commands, public limits, deadlines and server chips',async()=>{
   for(const [i,seatMode] of ['random','sequential',...POS].entries()) {
     const m=mount(), {p,calls}=m;await m.show(view('',null));

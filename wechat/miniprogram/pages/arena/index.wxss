@@ -27,6 +27,9 @@ page,.arena{background:#0c1118;color:#f0f3f2}
 .seat-0 .paid{bottom:calc(100% + 10rpx)}.seat-3 .paid{top:155rpx}
 .seat-1 .paid,.seat-2 .paid{left:calc(50% + 62rpx);top:19rpx}.seat-4 .paid,.seat-5 .paid{right:calc(50% + 62rpx);top:19rpx}
 .clock,.mark,.hole{margin-top:3rpx;padding:2rpx 7rpx;font-size:19rpx}.clock{border-radius:7rpx;color:#ffe3a6;background:#312918}.mark{color:#d4ddd6}.hole{white-space:pre;font-size:23rpx}
+.check-cue{position:absolute;top:0;left:50%;transform:translate(-50%,-110%);background:#153522;color:#fff2cc;border-radius:12rpx;padding:2rpx 10rpx;font-size:22rpx;font-weight:700}
+.seat-0 .check-cue{top:25rpx;left:auto;right:calc(50% + 48rpx);transform:none}
+.seat-3 .check-cue{top:25rpx;left:calc(50% + 48rpx);transform:none}
 .seat-0 .clock{position:absolute;left:100%;top:72rpx;white-space:nowrap}
 .dock{flex:none;padding:8rpx 0 2rpx}.turn-status{display:flex;justify-content:space-between;align-items:center;gap:10rpx;min-height:40rpx;margin-bottom:4rpx;color:#c4d3cd;font-size:22rpx}.bank{flex:none;color:#e9c988;font-size:20rpx}
 .quick,.actions,.amount-row{display:flex;align-items:stretch;gap:8rpx;margin-top:8rpx}.quick{gap:0;background:#1b232c;border-radius:9rpx}.quick button{flex:1;background:transparent;font-size:23rpx;height:52rpx}

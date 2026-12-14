@@ -265,10 +265,12 @@ Page({
   },
   render() {
     const h = this.hand, r = h.result, hero = h.seats.find(s => s.pos === h.heroPos), mine = !r && h.actor === h.heroPos;
+    const lastAction = h.actions[h.actions.length - 1];
+    const checkedPos = !r && lastAction?.action === 'check' ? lastAction.pos : null;
     const seatSlot = p => (POS.indexOf(p)-POS.indexOf(h.heroPos)+6)%6;
     const table = h.seats.map(s => {
       const show = s === hero || (!this.owner && r);
-      return {slot:seatSlot(s.pos),badge:blindBadges[s.pos] || '',
+      return {slot:seatSlot(s.pos),badge:blindBadges[s.pos] || '',checked:s.pos === checkedPos,
         pos:s.pos,name:s.pos.toUpperCase()+(s === hero ? ' · 你' : ''),stack:s.stack,paid:s.contributed,
         mark:s.folded ? '弃牌' : s.allIn ? '全下' : '',cards:show ? cardText(s.holeCards) : '暗牌',
         strength:!this.owner && r ? require('../../lib/cards').abBestHandFrom7(s.holeCards,h.board).desc : '',

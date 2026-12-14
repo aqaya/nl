@@ -29,6 +29,7 @@
         <view wx:if="{{item.slot === 0}}" class="name">你</view>
         <view class="stack">{{hasHand ? item.stack : stacks[stackIndex]}} <text>BB</text></view>
         <view wx:if="{{active && !settled && item.paid > 0}}" class="paid" aria-label="{{item.slot === 0 ? '你' : (item.badge || '对手')}}本街累计 {{item.paid}} BB"><view class="chip"></view><text>{{item.paid}} BB</text></view>
+        <view wx:if="{{item.checked}}" class="check-cue" aria-label="过牌">Check</view>
         <view wx:if="{{hasHand && (item.slot === 0 || settled)}}" class="hole">{{item.cards}}</view>
         <text wx:if="{{active && item.actor}}" class="clock">{{busy ? '行动中 · 待确认' : '行动中 · ' + seconds + 's'}}</text><text wx:elif="{{item.mark && item.mark !== '弃牌'}}" class="mark">{{item.mark}}</text>
       </view>
