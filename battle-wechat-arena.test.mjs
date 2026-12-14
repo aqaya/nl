@@ -191,6 +191,41 @@ test('Check follows the last confirmed action, including a check that closes the
   p.onUnload();
 });
 
+function assertSizing(p,amount) {
+  const {betTotal,sizeIndex,sizeChoices,sizeMenu}=p.data;
+  assert.equal(betTotal,amount);
+  assert.equal(sizeIndex,sizeChoices.findIndex(s=>s.amount===amount));
+  assert.equal(sizeMenu[sizeIndex+1],sizeIndex<0?'选择本街总额':sizeChoices[sizeIndex].label);
+}
+
+test('online sizing follows the hero turn, not clock ticks or cancelled stop dialogs',async()=>{
+  const m=mount(),{p,calls}=m,h=rig({heroPos:'sb'});
+  await m.show(view('a',h));assertSizing(p,0);
+  move(h,'fold');for(let i=0;i<3;i++) move(h);
+  m.think();await m.respond('table-next',view('b',h));assertSizing(p,2.5);
+  p.selectSize({...tap({turn:p.data.turn}),detail:{value:0}});m.tick(1000);assertSizing(p,0);
+  p.adjustBet(tap({turn:p.data.turn,pot:0.7}));m.tick(1000);assertSizing(p,4.2);
+  m.stop();m.modal().success({confirm:false});assertSizing(p,4.2);
+  m.play('call');move(h);await m.respond('table-act',view('c',h));assertSizing(p,0);
+  move(h,'check');m.think();await m.respond('table-next',view('d',h));
+  assert.equal(h.street,'flop');assert.ok(sizes(h).some(s=>s.amount===2.5));assertSizing(p,0);
+  m.play('size');assert.equal(calls.length,4);p.onUnload();
+});
+
+test('facing an open leaves sizing unset rather than selecting a higher legal raise',async()=>{
+  const m=mount(),{p}=m,h=rig({heroPos:'hj'});move(h,'raise',3);
+  await m.show(view('a',h));assert.ok(p.data.sizeChoices[0].amount>2.5);assertSizing(p,0);
+  m.play('size');assert.equal(m.calls.length,1);p.onUnload();
+});
+
+test('offline open preselects the legal total without acting and clears on settlement',async()=>{
+  const m=mount(''),{p}=m;await m.show();p.useOffline();p.changeSeat({detail:{value:2}});p.start();
+  m.tick(1000);assertSizing(p,2.5);assert.equal(p.hand.actions.length,0);
+  m.play('size');assert.deepEqual(moveOnly(p.hand.actions[0]),{action:'raise',amount:2.5});assertSizing(p,0);
+  m.end();assertSizing(p,2.5);m.stop();m.modal().success({confirm:true});
+  assert.equal(p.data.settled,true);assertSizing(p,0);assert.deepEqual(m.calls,[]);p.onUnload();
+});
+
 test('online start and size use only commands, public limits, deadlines and server chips',async()=>{
   for(const [i,seatMode] of ['random','sequential',...POS].entries()) {
     const m=mount(), {p,calls}=m;await m.show(view('',null));
@@ -200,7 +235,7 @@ test('online start and size use only commands, public limits, deadlines and serv
     assert.equal(p.data.table.find(s=>s.slot===0).pos,h.heroPos);assert.equal(p.data.table.filter(s=>s.cards==='暗牌').length,5);
     assert.equal(p.data.table.find(s=>s.badge==='大盲').pos,'bb');assert.equal(p.data.table.find(s=>s.badge==='小盲').pos,'sb');
     if(h.heroPos==='utg') {
-      const turn=p.data.turn;m.tick(2500);assert.equal(p.data.seconds,28);m.play('size');assert.equal(calls.length,2);
+      const turn=p.data.turn;assertSizing(p,2.5);m.tick(2500);assert.equal(p.data.seconds,28);assert.equal(calls.length,2);
       const adjust=opts=>p.adjustBet(tap({turn,...opts}));adjust({pot:0.3});assert.equal(p.data.betTotal,2);
       adjust({pot:'all'});assert.equal(p.data.betTotal,50);adjust({pot:1});adjust({scale:2});assert.equal(p.data.betTotal,5);
       p.selectSize({...tap({turn}),detail:{value:'2'}});m.play('size');m.play('fold');assert.equal(calls.length,3);

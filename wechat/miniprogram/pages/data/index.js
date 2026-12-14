@@ -82,9 +82,9 @@ Page({
       const ctx = wx.createCanvasContext('trend',this), w=rect.width, h=rect.height;
       const lo = points.reduce((a,b)=>Math.min(a,b),0), hi = points.reduce((a,b)=>Math.max(a,b),0);
       const x = i => points.length===1 ? w/2 : 5+(w-10)*i/(points.length-1), y = n => hi===lo ? h/2 : 5+(h-10)*(hi-n)/(hi-lo);
-      ctx.setStrokeStyle('#bac9c0'); ctx.beginPath(); ctx.moveTo(0,y(0)); ctx.lineTo(w,y(0)); ctx.stroke();
-      ctx.setStrokeStyle('#177351'); ctx.setLineWidth(2); ctx.beginPath(); points.forEach((n,i)=>i ? ctx.lineTo(x(i),y(n)) : ctx.moveTo(x(i),y(n))); ctx.stroke();
-      ctx.setFillStyle('#177351'); ctx.beginPath(); ctx.arc(x(points.length-1),y(points[points.length-1]),3,0,2*Math.PI); ctx.fill(); ctx.draw();
+      ctx.setStrokeStyle('#74858b'); ctx.beginPath(); ctx.moveTo(0,y(0)); ctx.lineTo(w,y(0)); ctx.stroke();
+      ctx.setStrokeStyle('#90dfb5'); ctx.setLineWidth(2); ctx.beginPath(); points.forEach((n,i)=>i ? ctx.lineTo(x(i),y(n)) : ctx.moveTo(x(i),y(n))); ctx.stroke();
+      ctx.setFillStyle('#90dfb5'); ctx.beginPath(); ctx.arc(x(points.length-1),y(points[points.length-1]),3,0,2*Math.PI); ctx.fill(); ctx.draw();
     }).exec();
   },
   opportunity(e) {

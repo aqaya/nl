@@ -5,7 +5,7 @@
     { "root": "review", "pages": ["pages/replay/index", "pages/opportunities/index", "pages/training/index"] }
   ],
   "window": { "navigationBarTitleText": "方寸牌谱", "navigationBarBackgroundColor": "#123e38", "navigationBarTextStyle": "white", "backgroundColor": "#f3f6f4" },
-  "tabBar": { "color": "#53675f", "selectedColor": "#087153", "backgroundColor": "#ffffff", "list": [
+  "tabBar": { "color": "#a9b9b3", "selectedColor": "#90dfb5", "backgroundColor": "#192329", "borderStyle": "black", "list": [
     { "pagePath": "pages/analysis/index", "text": "范围分析" },
     { "pagePath": "pages/arena/index", "text": "AI 对战" },
     { "pagePath": "pages/data/index", "text": "我的数据" }

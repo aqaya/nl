@@ -184,7 +184,7 @@ Page({
     if (!this.owner && h.turnSeq !== h.actions.length+1) {
       h.turnSeq = h.actions.length+1; h.deadline = Date.now()+TURN_MS;
     }
-    this.render(); this.setData({sizeIndex:-1,betTotal:0});
+    this.render();
     // If the device clock runs ahead, the server can reject an early timeout with an unchanged view.
     if (unchangedPoll && Date.now() >= h.deadline) {
       this.clock = setInterval(() => this.tick(epoch),2000); return;
@@ -281,10 +281,17 @@ Page({
       return {seq:a.seq,text:`${streets[a.street]} · ${a.pos.toUpperCase()} ${actionText(a)}`,source:a.source,hasNote:!!note,note:this.openNote === a.seq ? note : ''};
     });
     const choices = mine ? sizes(h) : [];
+    // Restarting the clock (for example after a cancelled dialog) is not a new decision.
+    const sameHeroTurn = mine && this.data.mine && this.data.handId === h.handId && this.data.rows.length === rows.length;
+    let sizing = {};
+    if (!sameHeroTurn) {
+      const sizeIndex = mine && h.street === 'preflop' ? choices.findIndex(s => s.amount === 2.5) : -1;
+      sizing = {sizeIndex,betTotal:choices[sizeIndex]?.amount || 0};
+    }
     this.setData({active:!r,hasHand:true,settled:!!r,handId:h.handId,turn:`${h.handId}/${this.epoch}`,table,rows,coachRows:this.coaches,
       street:streets[h.street],pot:h.pot,mine,timeCardUsed:h.timeCardUsed,call:mine ? limits(h).call : 0,seconds:0,
       community:h.board.map(c=>({text:cardText([c]),red:c[1]==='h'||c[1]==='d'})),raiseLabel:h.highBet ? '加注' : '下注',
-      sizeChoices:choices,sizeMenu:['选择本街总额', ...choices.map(s => s.label)],publicLine:mine ? sinceHero(h) : '',
+      ...sizing,sizeChoices:choices,sizeMenu:['选择本街总额', ...choices.map(s => s.label)],publicLine:mine ? sinceHero(h) : '',
       status:r ? '本手已结束，可开下一手' : mine ? '轮到你行动' : `${hero.folded ? '你已弃牌，旁观中。' : ''}${blindBadges[h.actor] || '对手'}${this.owner ? '行动中' : '思考中'}…`,
       replayUrl:r && this.owner ? `/review/pages/replay/index?handId=${encodeURIComponent(h.handId)}&step=${rows.length+1}` : '',
       result:r ? `${r.reason === 'showdown' ? '摊牌' : r.reason} · ${r.winners.join('、').toUpperCase()} 胜 · 你的净收益 ${signed(r.net)} BB` : '',

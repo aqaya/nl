@@ -8,10 +8,10 @@ const groups = [{id:'pair',label:'对子'},{id:'suited',label:'同花'},{id:'off
 const suits = {s:'♠',h:'♥',d:'♦',c:'♣'};
 const cardLabel = c => c ? c[0] + suits[c[1]] : '选牌';
 const statLabels = {hit:'成牌或听牌',miss:'完全错过',made:'成牌',draw:'听牌',topPair:'顶对',set:'暗三',twoPair:'两对',straight:'顺子',flush:'同花',fh:'葫芦',quads:'四条'};
-const colors = {raise:'#78b5ed',call:'#f2c869',allin:'#f18e86',fold:'#e4e9ef'};
+const colors = {raise:'#285882',call:'#71551e',allin:'#863e44',fold:'#303b44'};
 const cell = (h,a) => {
   const pct = W.pctOf(a), color = colors[W.baseOf(a)];
-  return {h, bg:pct === 100 ? color : `linear-gradient(90deg,${color} ${pct}%,#e4e9ef ${pct}%)`};
+  return {h, bg:pct === 100 ? color : `linear-gradient(90deg,${color} ${pct}%,${colors.fold} ${pct}%)`};
 };
 const ds = e => e.currentTarget.dataset;
 const msg = e => e?.message || e?.errMsg || '云服务暂不可用';
