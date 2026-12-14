@@ -24,7 +24,7 @@
   <view wx:if="{{account && account === adTag && (adEnabled || adPending || adBusy || adMessage)}}" class="card ad-card">
     <view class="section-title">自选视频奖励</view>
     <block wx:if="{{adEnabled}}">
-      <view>完整观看一次视频可获得 10 训练币，不可提现。</view>
+      <view>完整观看一次视频可获得 10 训练币，仅用于练习，不可交易或兑换。</view>
       <view class="muted">每日最多 3 次，今日剩余 {{adRemaining}} 次。</view>
     </block>
     <button wx:if="{{adPending}}" bindtap="confirmAd" disabled="{{adBusy}}">确认上次观看的奖励</button>

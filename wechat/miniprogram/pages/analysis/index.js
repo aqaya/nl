@@ -16,16 +16,17 @@ const cell = (h,a) => {
 const ds = e => e.currentTarget.dataset;
 const msg = e => e?.message || e?.errMsg || '云服务暂不可用';
 const point = e => e.changedTouches?.[0] || e.touches?.[0];
-const seatOptions = game => Object.keys(OPEN_RANGES[game]).map(id => ({id,label:game.startsWith('hu') && id === 'btn' ? 'BTN / SB (按钮兼小盲)' : seatLabels[id]}));
+const seatOrder = ['utg','utg1','mp','lj','hj','co','btn','sb','bb'];
+const seatOptions = game => seatOrder.filter(id => id in OPEN_RANGES[game]).map(id => ({id,label:game.startsWith('hu') && id === 'btn' ? 'BTN / SB' : seatLabels[id].split(' ')[0]}));
 const actions = W.ACTIONS.map(id => ({id,label:W.labels[id]}));
 const weighted = grid => Object.entries(grid).reduce((sum,[h,a]) => sum + comboCount(h)*W.pctOf(a)/100, 0);
 Page({
-  data:{tabs,tools,tab:'preflop',actions,groups,group:'pair',games,situations,gameIdx:0,seatIdx:3,sitIdx:0,seats:seatOptions(games[0].id),
+  data:{tabs,tools,tab:'preflop',actions,groups,group:'pair',games,situations,gameIdx:0,seatIdx:0,sitIdx:0,seats:seatOptions(games[0].id),
     brush:'cycle',weight:'100',rectangle:false,busyAI:false,
     compact:false,editor:null,batch:false,batchRange:'',batchCount:'',slot:-1,feedback:'',prefStatus:'',prefBusy:false,prefReady:false},
   onLoad() {
     this.w = W.newWorkspace(); this.saved = {}; this.revision = 0; this.epoch = 0;
-    this.renderPresets(); this.render();
+    this.renderPresets(); this.applyChart();
   },
   onShow() { this.visible = true; return this.readPrefs(); },
   onHide() {
@@ -129,20 +130,25 @@ Page({
   },
   selectScenario(game,pos,sit) {
     const seats = seatOptions(game), i = seats.findIndex(s => s.id === pos);
-    this.setData({gameIdx:games.findIndex(g => g.id === game),seats,seatIdx:i < 0 ? seats.findIndex(s => s.id === 'btn') : i,sitIdx:situations.findIndex(s => s.id === sit)});
-    this.revision++;
+    this.setData({gameIdx:games.findIndex(g => g.id === game),seats,seatIdx:Math.max(i,0),sitIdx:situations.findIndex(s => s.id === sit)});
+    this.applyChart();
+  },
+  chooseSeat(e) {
+    const {game,sit} = this.scenario();
+    this.selectScenario(game,ds(e).id,sit);
   },
   picker(e) {
     const {game,pos,sit} = this.scenario(), i = Number(e.detail.value), field = ds(e).key;
-    this.selectScenario(field === 'game' ? games[i].id : game,field === 'pos' ? this.data.seats[i].id : pos,field === 'sit' ? situations[i].id : sit);
+    this.selectScenario(field === 'game' ? games[i].id : game,pos,field === 'sit' ? situations[i].id : sit);
   },
   applyChart() {
     const {game,pos,sit} = this.scenario(), str = W.lookup(game,pos,sit);
-    if (str === undefined) { this.tell('该位置或场景暂无内置范围，矩阵未改变。'); return false; }
-    if (!str && sit !== 'open') { this.tell(`${pos.toUpperCase()} 在此场景应弃牌，矩阵未改变。`); return false; }
+    if (str === undefined) { this.revision++; this.tell('该位置或场景暂无内置范围，矩阵未改变。'); return; }
     this.w.grid = W.rangeFrom(str);
-    this.change(pos === 'bb' && sit === 'open' ? '前位全部弃牌，大盲直接赢池，没有首个加注（RFI）机会。' : `${pos.toUpperCase()} · ${situations[this.data.sitIdx].label}：已应用 ${Object.keys(this.w.grid).length} 种手牌。`, true);
-    return true;
+    const note = pos === 'bb' && sit === 'open' ? '前位全部弃牌，大盲直接赢池，没有首个加注（RFI）机会。'
+      : !str ? `${pos.toUpperCase()} 在此场景应弃牌，矩阵已清空。`
+      : `${pos.toUpperCase()} · ${situations[this.data.sitIdx].label}：已应用 ${Object.keys(this.w.grid).length} 种手牌。`;
+    this.change(note,true);
   },
   finishAI(epoch,rev) {
     if (!this.valid(epoch)) return;

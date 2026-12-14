@@ -476,7 +476,7 @@ const RANGE_DB = {
 
 const seatLabels = { utg: 'UTG (枪口)', utg1: 'UTG+1', mp: 'MP (中位)', lj: 'LJ', hj: 'HJ (劫位)', co: 'CO (关煞)', btn: 'BTN (按钮)', sb: 'SB (小盲)', bb: 'BB (大盲)' };
 
-const games = [{"id":"6max-100bb","label":"6 人现金桌 · 100BB"},{"id":"6max-50bb","label":"6 人现金桌 · 50BB"},{"id":"6max-25bb","label":"6 人现金桌 · 25BB"},{"id":"9max-100bb","label":"9 人满员 · 100BB"},{"id":"mtt-25bb","label":"MTT 锦标赛 · 25BB"},{"id":"mtt-15bb","label":"MTT 锦标赛 · 15BB"},{"id":"hu-100bb","label":"单挑 HU · 100BB"},{"id":"hu-25bb","label":"单挑 HU · 25BB"}];
+const games = [{"id":"6max-100bb","label":"6 人训练桌 · 100BB"},{"id":"6max-50bb","label":"6 人训练桌 · 50BB"},{"id":"6max-25bb","label":"6 人训练桌 · 25BB"},{"id":"9max-100bb","label":"9 人满员 · 100BB"},{"id":"mtt-25bb","label":"MTT 锦标赛 · 25BB"},{"id":"mtt-15bb","label":"MTT 锦标赛 · 15BB"},{"id":"hu-100bb","label":"单挑 HU · 100BB"},{"id":"hu-25bb","label":"单挑 HU · 25BB"}];
 
 const situations = [{"id":"open","label":"首个加注 (RFI)"},{"id":"vsOpen","label":"面对加注 (vs Open)"},{"id":"callOpen","label":"跟注加注"},{"id":"vs3bet","label":"面对 3-bet"},{"id":"call3bet","label":"跟注 3-bet"},{"id":"vs4bet","label":"面对 4-bet"},{"id":"steal","label":"偷盲 (vs 弃牌)"},{"id":"defend","label":"大盲防守"},{"id":"bbDefend","label":"大盲 vs 偷盲"},{"id":"push","label":"短码全下"}];
 

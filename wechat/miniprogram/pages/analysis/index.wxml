@@ -7,10 +7,10 @@
   <block wx:if="{{tab==='preflop'}}">
     <view class="panel"><view class="title">内置训练范围</view>
       <picker range="{{games}}" range-key="label" value="{{gameIdx}}" data-key="game" bindchange="picker"><view class="pick"><text>桌型与筹码</text><text>{{games[gameIdx].label}} ›</text></view></picker>
-      <picker range="{{seats}}" range-key="label" value="{{seatIdx}}" data-key="pos" bindchange="picker"><view class="pick"><text>位置</text><text>{{seats[seatIdx].label}} ›</text></view></picker>
+      <view class="help">位置 · 点选即更新矩阵</view>
+      <view class="chips"><button wx:for="{{seats}}" wx:key="id" class="{{index===seatIdx?'chosen':''}}" data-id="{{item.id}}" bindtap="chooseSeat">{{item.label}}</button></view>
       <picker range="{{situations}}" range-key="label" value="{{sitIdx}}" data-key="sit" bindchange="picker"><view class="pick"><text>行动场景</text><text>{{situations[sitIdx].label}} ›</text></view></picker>
       <view class="help" wx:if="{{sitIdx===0}}">首入池加注：前位全部弃牌，只加注或弃牌。教学基线，不考虑特殊 ICM，并非求解器输出。</view>
-      <button class="primary full" bindtap="applyChart">应用建议到矩阵</button>
     </view>
     <view class="panel wide"><view class="title">手牌矩阵</view>
       <view class="chips"><button class="{{brush==='cycle'?'chosen':''}}" data-id="cycle" bindtap="setBrush">循环</button><button wx:for="{{actions}}" wx:key="id" class="brush {{item.id}} {{brush===item.id?'chosen':''}}" data-id="{{item.id}}" bindtap="setBrush">{{item.label}}</button></view>

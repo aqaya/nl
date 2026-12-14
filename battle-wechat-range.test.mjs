@@ -48,26 +48,75 @@ test('shared parser: 169 canonical hands, browser shorthand, frequency priority 
   assert.deepEqual(W.rangeFrom('KAs:100, 1010, 72o:0 AXx AA:.', 'call', 50),{AKs:'call',TT:'call:50','72o':'call:0'});
 });
 
+function pick(p,key,id) {
+  const options=key==='game' ? p.data.games : p.data.situations;
+  const i=options.findIndex(option=>option.id===id);
+  assert.notEqual(i,-1,id);
+  p.picker(evt({key},String(i)));
+}
+
+test('onLoad applies the first UTG opening chart and seeds the independent breakdown', () => {
+  const {p}=harness(), expected=W.rangeFrom(C.OPEN_RANGES['6max-100bb'].utg);
+  assert.deepEqual(p.scenario(),{game:'6max-100bb',pos:'utg',sit:'open'});
+  assert.equal(p.data.seatIdx,0);
+  assert.deepEqual(p.w.grid,expected); assert.deepEqual(p.w.table,expected);
+  assert.equal(p.data.gridCount,Object.keys(expected).length);
+  assert.equal(p.data.tableCount,p.data.gridCount);
+});
+
+test('seat buttons and game picker refresh charts, retaining a valid seat or selecting the first', () => {
+  const {p}=harness(), seed={...p.w.table};
+  const six=['utg','hj','co','btn','sb','bb'], nine=['utg','utg1','mp','lj','hj','co','btn','sb','bb'];
+  const check=(game,seats,pos)=>{
+    assert.deepEqual(p.data.seats.map(s=>s.id),seats);
+    assert.deepEqual(p.scenario(),{game,pos,sit:'open'});
+    const expected=W.rangeFrom(C.OPEN_RANGES[game][pos]);
+    assert.deepEqual(p.w.grid,expected); assert.equal(p.data.gridCount,Object.keys(expected).length);
+    assert.deepEqual(p.w.table,seed);
+  };
+  p.chooseSeat(evt({id:'hj'})); check('6max-100bb',six,'hj');
+  pick(p,'game','9max-100bb'); check('9max-100bb',nine,'hj');
+  p.chooseSeat(evt({id:'lj'})); check('9max-100bb',nine,'lj');
+  pick(p,'game','6max-50bb'); check('6max-50bb',six,'utg'); // BTN is available but is not first.
+  pick(p,'game','hu-100bb'); check('hu-100bb',['btn','bb'],'btn');
+  assert.match(p.data.seats[0].label,/BTN\s*\/\s*SB/i);
+  p.chooseSeat(evt({id:'bb'})); check('hu-100bb',['btn','bb'],'bb');
+});
+
+test('situation picker applies a range, clears an explicit fold and reports a missing chart without changing edits', () => {
+  const {p}=harness();
+  pick(p,'sit','vsOpen');
+  assert.deepEqual(p.w.grid,W.rangeFrom(C.RANGE_DB['6max-100bb'].utg.vsOpen));
+  assert.ok(p.data.gridCount>0);
+  pick(p,'sit','callOpen'); assert.deepEqual(p.w.grid,{}); assert.equal(p.data.gridCount,0);
+
+  pick(p,'sit','open'); pick(p,'game','9max-100bb'); p.chooseSeat(evt({id:'utg1'}));
+  p.setBrush(evt({id:'allin'})); p.paintStart(touch(0,20,90)); p.paintEnd(touch(0,20,90));
+  const edited={...p.w.grid}; assert.equal(edited.AA,'allin');
+  pick(p,'sit','vsOpen');
+  assert.deepEqual(p.scenario(),{game:'9max-100bb',pos:'utg1',sit:'vsOpen'});
+  assert.deepEqual(p.w.grid,edited); assert.match(p.data.feedback,/保留|未改|不变/);
+});
+
 test('all modes, seats and selectable non-RFI situations resolve using the web HJ/MP rule', () => {
   const {p}=harness(); assert.equal(C.games.length,8); assert.equal(C.situations.length,10);
   for (const {id:game} of C.games) for(const pos of Object.keys(C.OPEN_RANGES[game])) for(const {id:sit} of C.situations) {
     const db=C.RANGE_DB[game]; let expected=db[pos]?.[sit];
     if(sit==='open') expected=C.OPEN_RANGES[game][pos];
     else if(expected===undefined && pos==='hj' && /^(6max|mtt)/.test(game)) expected=db.mp?.[sit];
-    p.selectScenario(game,pos,sit); p.w.grid={AA:'call'}; p.applyChart();
-    assert.deepEqual(p.w.grid,sit==='open'||expected ? W.rangeFrom(expected) : {AA:'call'},`${game}/${pos}/${sit}`);
+    p.w.grid={AA:'call'}; p.selectScenario(game,pos,sit);
+    assert.deepEqual(p.w.grid,expected===undefined ? {AA:'call'} : W.rangeFrom(expected),`${game}/${pos}/${sit}`);
     if(pos==='bb' && sit==='open') assert.match(p.data.feedback,/没有.*RFI/);
   }
-  p.selectScenario('9max-100bb','lj','open'); p.picker(evt({key:'game'},6));
-  assert.deepEqual(p.data.seats.map(s=>s.id),['btn','bb']); assert.equal(p.scenario().pos,'btn');
 });
 
-test('native matrix: first stroke seeds the table, weighted cycle, continuous paint, shrinking rectangle and cancellation', () => {
-  const app=harness(), p=app.p;
+test('native matrix: weighted cycle after clear, continuous paint, shrinking rectangle and cancellation', () => {
+  const app=harness(), p=app.p, seed={...p.w.table};
+  p.clearGrid();
   p.field(evt({key:'weight'},'50')); p.paintStart(touch(0,20,90)); p.paintEnd(touch(0,20,90));
-  assert.deepEqual(p.w.table,{AA:'raise:50'}); assert.deepEqual(p.w.table,p.w.grid); assert.equal(p.data.gridCombos,3);
+  assert.deepEqual(p.w.grid,{AA:'raise:50'}); assert.deepEqual(p.w.table,seed); assert.equal(p.data.gridCombos,3);
   p.field(evt({key:'weight'},'60')); p.paintStart(touch(0,20,90)); p.paintEnd(touch(0,20,90));
-  assert.equal(p.w.grid.AA,'call:60'); assert.equal(p.w.table.AA,'raise:50');
+  assert.equal(p.w.grid.AA,'call:60'); assert.deepEqual(p.w.table,seed);
   p.setBrush(evt({id:'allin'})); p.paintStart(touch(1,40,90)); p.paintMove(touch(1,100,90)); app.rect(); p.paintEnd(touch(1,100,90));
   assert.deepEqual(W.HANDS.slice(1,5).map(h=>p.w.grid[h]), Array(4).fill('allin:60'));
   p.rectangle(evt({},true)); p.setBrush(evt({id:'fold'})); p.paintStart(touch(0,20,90)); app.rect();
@@ -77,7 +126,9 @@ test('native matrix: first stroke seeds the table, weighted cycle, continuous pa
 });
 
 test('toolbox tab lists all 15 destinations without leaving the workspace until a tool is selected', () => {
-  const app=harness(), p=app.p; p.applyChart(); const grid={...p.w.grid};
+  const app=harness(), p=app.p;
+  p.setBrush(evt({id:'call'})); p.paintStart(touch(0,20,90)); p.paintEnd(touch(0,20,90));
+  const grid={...p.w.grid}; assert.equal(grid.AA,'call');
   p.goTab(evt({id:'tools'})); assert.equal(app.route,undefined);
   assert.equal(new Set(p.data.tools.map(t=>t.id)).size,15);
   for (const {id} of p.data.tools) {
@@ -176,7 +227,12 @@ test('default preflop tab contains chart, editable matrix and presets; table and
   ]);
   assert.deepEqual(p.data.cells.map(c=>c.h),W.HANDS);
   const preflop=tabMarkup('preflop');
-  for (const name of ['picker','applyChart','paintStart','paintMove','paintEnd','paintCancel','loadPreset','savePreset']) {
+  assert.match(preflop,/wx:for="{{\s*seats\s*}}"/);
+  assert.match(preflop,/<button\b(?=[^>]*\bbindtap="chooseSeat")(?=[^>]*\bdata-id="{{\s*item\.id\s*}}")/);
+  for (const key of ['game','sit']) {
+    assert.match(preflop,new RegExp(`<picker\\b(?=[^>]*\\bdata-key="${key}")(?=[^>]*\\bbindchange="picker")`));
+  }
+  for (const name of ['paintStart','paintMove','paintEnd','paintCancel','loadPreset','savePreset']) {
     assert.match(preflop,new RegExp(`(?:bind|catch)\\w+="${name}"`));
   }
   assert.match(tabMarkup('table'),/bindtap="top70"/); assert.match(tabMarkup('board'),/bindtap="openSlot"/);

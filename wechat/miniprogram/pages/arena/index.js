@@ -195,7 +195,7 @@ Page({
   },
   advance() {
     const h = this.hand;
-    if (this.owner) return this.command('table-next',{handId:h.handId},h.actor === h.heroPos ? '云端正在核对行动时限…' : '云端模型决策中…');
+    if (this.owner) return this.command('table-next',{handId:h.handId},h.actor === h.heroPos ? '云端正在核对行动时限…' : '对手行动中…');
     if (h.actor === h.heroPos) practice().act(h,h.actor,{action:limits(h).call ? 'fold' : 'check'},'玩家超时');
     else {
       const reply = policy().localDecision(practice().perspective(h));
@@ -273,7 +273,7 @@ Page({
       street:streets[h.street],pot:h.pot,mine,timeCardUsed:h.timeCardUsed,call:mine ? limits(h).call : 0,seconds:0,
       community:h.board.map(c=>({text:cardText([c]),red:c[1]==='h'||c[1]==='d'})),raiseLabel:h.highBet ? '加注' : '下注',
       sizeChoices:choices,sizeMenu:['选择本街总额', ...choices.map(s => s.label)],publicLine:mine ? sinceHero(h) : '',
-      status:r ? '本手已结束，可开下一手' : mine ? '轮到你行动' : `${hero.folded ? '你已弃牌，旁观中。' : ''}${h.actor.toUpperCase()} ${this.owner ? '模型决策中' : '思考中'}…`,
+      status:r ? '本手已结束，可开下一手' : mine ? '轮到你行动' : `${hero.folded ? '你已弃牌，旁观中。' : ''}${h.actor.toUpperCase()} ${this.owner ? '对手行动中' : '思考中'}…`,
       replayUrl:r && this.owner ? `/review/pages/replay/index?handId=${encodeURIComponent(h.handId)}&step=${rows.length+1}` : '',
       result:r ? `${r.reason === 'showdown' ? '摊牌' : r.reason} · ${r.winners.join('、').toUpperCase()} 胜 · 你的净收益 ${signed(r.net)} BB` : '',
       potLines:r ? r.pots.map((p,i) => p.refund ? `${p.refund.toUpperCase()} 未被跟注，退回 ${p.amount} BB` : `${i ? '边池 '+i : '主池'} ${p.amount} BB · 有资格：${p.eligible.join('、').toUpperCase()}`) : []});

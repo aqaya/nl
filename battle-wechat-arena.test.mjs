@@ -186,8 +186,8 @@ test('one next per bot/expired hero; no local time card, timeout, opponent ratio
   assert.equal(calls.length,2);assert.equal(p.hand.timeCardUsed,false);assert.equal(p.hand.actions.length,0);
   h.timeCardUsed=true;await m.respond('table-next',view('b',h,100000));assert.equal(p.data.seconds,60);
   m.state.now=100001;m.play('call');assert.equal(calls.at(-1).input.version,'b');assert.equal(calls.at(-1).route,'table-next');
-  move(h,'fold');await m.respond('table-next',view('c',h,130000));assert.match(p.data.status,/旁观.*模型/);
-  const stale=[...m.intervals.values()][0].fn;m.think();stale();assert.equal(calls.length,4);assert.equal(calls.at(-1).input.handId,h.handId);
+  move(h,'fold');await m.respond('table-next',view('c',h,130000));assert.equal(p.data.status,'你已弃牌，旁观中。HJ 对手行动中…');
+  const stale=[...m.intervals.values()][0].fn;m.think();assert.equal(p.data.status,'对手行动中…');stale();assert.equal(calls.length,4);assert.equal(calls.at(-1).input.handId,h.handId);
   move(h,'fold').rationale='PRIVATE';await m.respond('table-next',view('d',h,130000));p.toggle(tap({hand:h.handId,seq:2}));
   assert.ok(!p.data.rows[1].hasNote);assert.ok(!JSON.stringify(p.data).includes('PRIVATE'));
   m.think();while(!h.result)move(h,'fold');await m.respond('table-next',view('e',h));

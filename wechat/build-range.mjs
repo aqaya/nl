@@ -25,8 +25,9 @@ function options(id) {
   const select = html.match(new RegExp(`<select id="${id}">([\\s\\S]*?)</select>`))[1];
   return [...select.matchAll(/<option value="([^"]+)"[^>]*>([^<]+)</g)].map(([, id, label]) => ({id,label}));
 }
+const games = options('gameTypeSel').map(({id,label}) => ({id,label:label.replace('6 人现金桌', '6 人训练桌')}));
 write('range-charts', [...['OPEN_RANGES','RANGE_DB','seatLabels'].map(decl),
-  `const games = ${JSON.stringify(options('gameTypeSel'))};`, `const situations = ${JSON.stringify(options('situationSel'))};`], 'OPEN_RANGES, RANGE_DB, seatLabels, games, situations');
+  `const games = ${JSON.stringify(games)};`, `const situations = ${JSON.stringify(options('situationSel'))};`], 'OPEN_RANGES, RANGE_DB, seatLabels, games, situations');
 write('range-board', ["const {comboCount} = require('./range');", ...['RANKS','SUIT_NAMES','RANK_VAL'].map(decl),
   'const abRankIndex = card => 12 - RANKS.indexOf(card[0]);', ...['handKey','getActionPercent','cardsConflictWithBoard','availableCombosForHand','totalCombosForCell','_abStraightDrawRanks','analyzeCombosVsBoard'].map(fn),
   fn('_buildStatsCombos').replace('(boardCards)', '(range, boardCards)').replaceAll('state.range', 'range')], 'RANKS, SUIT_NAMES, handKey, getActionPercent, availableCombosForHand, totalCombosForCell, analyzeCombosVsBoard, buildStatsCombos: _buildStatsCombos');
