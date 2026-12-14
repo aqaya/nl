@@ -121,7 +121,11 @@ function act(h, pos, request, source, requestId) {
   const step = { seq: h.actions.length + 1, street: h.street, pos, ...move, source, ...snapshot(h) };
   if (requestId) step.requestId = requestId;
   h.actions.push(step);
-  advance(h);
+  if (pos === h.heroPos && source === '玩家' && move.action === 'fold') {
+    const aggressor = h.actions.slice().reverse().find(a => a.street === h.street && ['bet','raise','allin'].includes(a.action));
+    const winner = aggressor ? aggressor.pos : 'bb';
+    settle(h, aggressor ? '玩家弃牌，最后下注或加注者获胜' : '玩家弃牌，无人加注，大盲获胜', [{amount:h.pot, eligible:[winner]}]);
+  } else advance(h);
   return step;
 }
 function resign(h) {

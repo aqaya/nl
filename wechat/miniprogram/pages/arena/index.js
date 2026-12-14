@@ -233,7 +233,7 @@ Page({
     const amount = Math.min(max,Math.max(min,bb(target)));
     this.setData({betTotal:amount,sizeIndex:sizes(h).findIndex(s=>s.amount === amount)});
   },
-  play(e) {
+  async play(e) {
     const h = this.hand, {turn,action} = e.currentTarget.dataset;
     if (!this.heroTurn(turn)) return;
     const {call,min,max,canRaise} = limits(h);
@@ -243,12 +243,21 @@ Page({
       if (!canRaise || !Number.isFinite(amount) || amount < Math.min(min,max) || amount > max) return;
       move = {action:amount === max ? 'allin' : h.highBet ? 'raise' : 'bet',amount};
     } else if (!(call ? ['fold','call'] : ['check']).includes(action)) return;
-    if (this.owner) return this.command('table-act',{handId:h.handId,...move},'正在提交行动…');
+    if (this.owner) {
+      const visit = this.visit;
+      const confirmed = await this.command('table-act',{handId:h.handId,...move},'正在提交行动…');
+      if (action === 'fold' && confirmed && this.visit === visit && this.hand?.handId === h.handId && this.hand.result) {
+        const step = this.hand.actions[h.actions.length];
+        if (step?.action === 'fold' && step.pos === h.heroPos && step.source === '玩家') return this.start();
+      }
+      return confirmed;
+    }
     const ctx = practice().perspective(h), advice = policy().localDecision(ctx);
     const step = practice().act(h,h.heroPos,move,'玩家');
     this.coaches.push({seq:step.seq,label:`${streets[step.street]} · ${actionText(step)}`,
       text:`本地点评（离线模式）· 参考行动：${actionText(practice().legalAction(advice,ctx.limits,ctx.highBet))}。${advice.rationale}`});
     this.runTurn();
+    if (step.action === 'fold' && h.result) return this.start();
   },
   record(h) {
     if (this.lastId === h.handId) return;

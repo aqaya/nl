@@ -124,6 +124,37 @@ test('deadlines use the server clock, one card per hand and an idempotent no-op 
   assert.equal(timed.hand.timeCardUsed,true); assert.equal(timed.hand.actor,'hj'); assert.deepEqual(f.saved,[]);
   await assert.rejects(f.call('table-act',cmd(timed,{action:'call',amount:0})),{status:409});
 });
+test('manual hero fold awards the unopened pot to BB once and keeps the archived fold coachable',async()=>{
+  process.env.POKER_AI_DAILY_LIMIT='5';
+  const f=fixture(), v=await f.start('utg'), req=cmd(v,{action:'fold',amount:0});
+  const end=await f.call('table-act',req), {hand:h}=end;
+  safe(end);
+  assert.equal(h.actor,null); assert.equal(h.deadline,0); assert.deepEqual(h.board,[]);
+  assert.equal(h.actions.length,1);
+  const [step]=h.actions;
+  assert.equal(step.pos,'utg'); assert.equal(step.action,'fold'); assert.equal(step.source,'玩家');
+  assert.equal(h.result.pot,1.5); assert.deepEqual(h.result.winners,['bb']);
+  assert.deepEqual(h.result.payouts,{bb:1.5}); assert.equal(h.seats.find(s=>s.pos==='bb').stack,25.5);
+
+  assert.deepEqual(await f.call('table-act',req),end);
+  assert.deepEqual(await f.get(),end); assert.equal(f.saved.length,1);
+  const replay=()=>history(f.db,f.openid,'get',{handId:v.hand.handId});
+  const {hand,feedback}=await replay();
+  assert.equal(hand.actions.length,1); assert.deepEqual(feedback,[]);
+  const {requestId,...archivedStep}=hand.actions[0];
+  assert.deepEqual(archivedStep,step); assert.ok(id(requestId)); assert.notEqual(requestId,req.requestId);
+
+  const jobs=[];
+  await drainCoach(f.db,async(db,owner,job)=>{
+    jobs.push(job);
+    await saveFeedback(db,owner,{...job,status:'ok',comment:'fold reviewed'});
+  });
+  const ref={handId:hand.handId,seq:step.seq,requestId,kind:'coach'};
+  assert.equal(jobs.length,1);
+  const {prompt,...jobRef}=jobs[0];
+  assert.deepEqual(jobRef,ref); assert.deepEqual(JSON.parse(prompt).actual,{action:'fold',amount:0});
+  assert.deepEqual((await replay()).feedback,[{...ref,status:'ok',comment:'fold reviewed',rationale:''}]);
+});
 test('only legal hero moves commit; concurrent conflicting commands cannot double-act',async()=>{
   const f=fixture(), v=await f.start();
   for (const [action,amount] of [['bet',2],['check',0],['call',2],['raise',1.9],['raise',25.1],['raise',2.01],['raise',Infinity],['size',2]])
