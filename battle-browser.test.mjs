@@ -116,7 +116,7 @@ async function browser(t, url, mobile, orderedDeck = deck) {
   return { evaluate, waitFor, hitPoint, click, arrow, tab, assertPage, start, history, score, hero, reload };
 }
 
-async function arena(t, mode, orderedDeck, mobile = mode === 'offline') {
+async function arena(t, mode, orderedDeck, mobile = mode === 'offline', serverOptions = {}) {
   let sharing = mode === 'error' || mode === 'opponents';
   const decisions = [], coaches = [], queue = [], calls = [], gates = [];
   const saves = [], feedback = [], historyRequests = [], rounds = [], inference = [];
@@ -132,7 +132,7 @@ async function arena(t, mode, orderedDeck, mobile = mode === 'offline') {
     },
     async getStats(period, timeZone) { return { period, timeZone, rows: [] }; }, async close() {},
   };
-  const server = battleServer({ history: store, minimaxApiKey: '', logger: r => { if (r.route === 'battle' && r.event === 'end') calls.push(r.kind); }, client: {
+  const server = battleServer({ history: store, minimaxApiKey: '', ...serverOptions, logger: r => { if (r.route === 'battle' && r.event === 'end') calls.push(r.kind); }, client: {
     getSession: async () => ({ status: sharing ? 'connected' : 'disconnected', sharing }),
     signIn: async () => { sharing = true; }, listModels: async () => mode === 'opponents' ? [{slug:'gpt-6.2-sol'},{slug:'MiniMax-M3'}] : [{slug:'test-model'}],
     streamResponse: async ({ instructions, input, model, effort, maxOutputTokens }) => {
@@ -370,6 +370,34 @@ test('顺序账本：分池平局后按人带入、破产不发牌、短盲全�
   await click('#abRoundsHistory summary'); await click('#abRoundsRefresh'); await waitFor(`abRoundsList.textContent.includes('已结束')`);
   assert.match(await evaluate('abRoundsList.textContent'),/你的净盈亏 -24.7 BB/);
   await click('#abStartBtn'); assert.equal(await evaluate('abRound.hands===0 && abRound.stacks.every(n=>n===25)'),true);
+});
+
+test('模型评测：MiniMax 渠道的 DeepSeek Flash 按配置 ID 换位并恢复', options, async t => {
+  const id = 'fixture-flash-slot', sent = [];
+  const {evaluate,click,waitFor,tab,reload} = await arena(t,'offline',undefined,false,{
+    minimaxDeepSeekFlashModel:id,minimaxApiKey:'fixture-key',minimaxFetch:async (url,init)=>{
+      assert.equal(url,'https://api.minimax.cn/anthropic/v1/messages'); sent.push(JSON.parse(init.body));
+      return Response.json({content:[{type:'text',text:JSON.stringify({action:'fold',amount:0})}]});
+    },
+  });
+  await click(tab('benchmark'));
+  await evaluate(`{
+    bmPlayers.value='2'; bmPlayers.dispatchEvent(new Event('change')); bmCount.value='1'; bmCount.dispatchEvent(new Event('input'));
+    for (const [i,card] of [...bmSeats.children].entries()) {
+      const f=k=>card.querySelector('[data-field='+k+']');
+      f('provider').value='bailian'; f('provider').dispatchEvent(new Event('change'));
+      if ([...f('model').options].some(o=>o.value===${JSON.stringify(id)})) throw Error('模型不应出现在百炼渠道');
+      f('provider').value='minimax'; f('provider').dispatchEvent(new Event('change'));
+      f('model').value=i?'MiniMax-M3':${JSON.stringify(id)}; f('model').dispatchEvent(new Event('change'));
+      if (!i && (f('model').selectedOptions[0].textContent!=='DeepSeek Flash（${id}）' || f('effort').checkVisibility() || f('thinking').checkVisibility())) throw Error('Flash 座位配置不正确');
+      f('maxTokens').value='4096';
+    }
+  }`);
+  await click('#bmStartBtn'); await waitFor(`bmPhase === 'finished'`);
+  assert.deepEqual(sent.map(b=>b.model).sort(),['MiniMax-M3',id].sort());
+  assert.deepEqual(await evaluate('bmReadCheckpoint().configs.map(c=>c.model)'),[id,'MiniMax-M3']);
+  await reload(); await click(tab('benchmark'));
+  assert.equal(await evaluate(`bmSeats.querySelector('[data-field=model]').selectedOptions[0].textContent`),`DeepSeek Flash（${id}）`);
 });
 
 test('模型评测：选择 MiniMax M3/M4 和 GPT-6.2 Sol/Terra 并完成四席轮换', options, async t => {

@@ -12554,6 +12554,7 @@ const bmPanel = (() => {
   const cards = () => Array.from(seats.children);
   const field = (card, id) => card.querySelector(`[data-field="${id}"]`);
   const serverKeyConfigured = document.querySelector('meta[name="benchmark-minimax-key-configured"]')?.content === 'true';
+  const deepSeekFlashModel = document.querySelector('meta[name="benchmark-minimax-deepseek-flash-model"]')?.content;
   const providers = {chatgpt:'ChatGPT 套餐', minimax:LLM_PROVIDERS.minimax.label,
     bailian:LLM_PROVIDERS.bailian.label, openai:'OpenAI 兼容接口'};
   const pending = new Set();
@@ -12623,10 +12624,13 @@ const bmPanel = (() => {
   }
   function setModelOptions(card, provider, selected) {
     const select = field(card,'model'), chat = provider === 'chatgpt';
+    const flash = provider === 'minimax' && deepSeekFlashModel;
     const ids = chat ? [...new Set([...(models || []), ...BM_GPT_MODELS, ...(selected ? [selected] : [])])] : bmModelSuggestions(provider);
+    if (flash && !ids.includes(flash)) ids.push(flash);
     select.replaceChildren(...ids.map(id => {
       const unavailable = chat && models !== null && !models.includes(id);
-      const option = new Option(unavailable ? `${id}（套餐未提供）` : id, id);
+      const label = id === flash ? `DeepSeek Flash（${id}）` : id;
+      const option = new Option(unavailable ? `${label}（套餐未提供）` : label, id);
       option.disabled = unavailable;
       return option;
     }));

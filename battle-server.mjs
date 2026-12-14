@@ -261,7 +261,10 @@ function observe(res, route, logger) {
   };
 }
 
-export function battleServer({ client, arenaGeneration = true, logger = stdoutLogger, history = createHistoryStore(), minimaxFetch = fetch, minimaxApiKey = process.env.MINIMAX_API_KEY } = {}) {
+export function battleServer({ client, arenaGeneration = true, logger = stdoutLogger, history = createHistoryStore(), minimaxFetch = fetch, minimaxApiKey = process.env.MINIMAX_API_KEY, minimaxDeepSeekFlashModel = process.env.MINIMAX_DEEPSEEK_FLASH_MODEL } = {}) {
+  const flashId = minimaxDeepSeekFlashModel?.trim();
+  const flashMeta = benchmarkSlug(flashId) && flashId !== minimaxApiKey?.trim() && !/^(?:sk-|MiniMax-M)/i.test(flashId)
+    ? `<meta name="benchmark-minimax-deepseek-flash-model" content="${flashId}">` : '';
   let model = '';
   async function connection() {
     model = '';
@@ -299,7 +302,7 @@ export function battleServer({ client, arenaGeneration = true, logger = stdoutLo
         const html = await readFile(page, 'utf8');
         const state = await connection().catch(err => problem(err)[1]);
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' });
-        return res.end(html.replace('<head>', `<head><meta name="battle-chatgpt-model" content="${model}"><meta name="battle-chatgpt-status" content="${state}"><meta name="arena-round-archive" content="${Boolean(history?.saveRound)}"><meta name="benchmark-archive" content="${Boolean(history?.saveBenchmarkRecord)}"><meta name="benchmark-minimax-key-configured" content="${Boolean(minimaxApiKey?.trim())}">`));
+        return res.end(html.replace('<head>', `<head>${flashMeta}<meta name="battle-chatgpt-model" content="${model}"><meta name="battle-chatgpt-status" content="${state}"><meta name="arena-round-archive" content="${Boolean(history?.saveRound)}"><meta name="benchmark-archive" content="${Boolean(history?.saveBenchmarkRecord)}"><meta name="benchmark-minimax-key-configured" content="${Boolean(minimaxApiKey?.trim())}">`));
       }
       if (benchmarkRoute && !/^(?:127\.|::ffff:127\.|::1$)/.test(req.socket.remoteAddress)) return json(403, { error: '仅允许本机访问' });
       if ((!route && !historyRoute && !benchmarkRoute) || req.url !== path || req.method !== 'POST') return json(404, { error: '未找到接口' }, 'invalid_route_or_method');

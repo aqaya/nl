@@ -242,6 +242,26 @@ test('MiniMax calls go through the local server, with server or seat credentials
   assert.doesNotMatch(JSON.stringify(logs), /seat-secret|server-secret|upstreamDetail/);
 });
 
+test('DeepSeek Flash uses the configured MiniMax model ID and only the MiniMax endpoint', async t => {
+  const model = 'test-flash-deployment', calls = [];
+  const {origin,post} = await serve(t,{minimaxDeepSeekFlashModel:model,minimaxApiKey:'fixture-key',minimaxFetch:(url,init)=>{
+    calls.push([url,init]); return json({content:[{type:'text',text:JSON.stringify(decision)}]});
+  }});
+  const page = await (await fetch(origin)).text();
+  assert.ok(page.includes(`<meta name="benchmark-minimax-deepseek-flash-model" content="${model}">`));
+  const b = browser((url,opts)=>fetch(url,{...opts,headers:{...opts.headers,Origin:origin}}),origin);
+  assert.deepEqual(plain(await b.bmRequest({provider:'minimax',model,options:{max_tokens:4096}},observation)),decision);
+  const [[url,init]] = calls, body = JSON.parse(init.body);
+  assert.equal(url,'https://api.minimax.cn/anthropic/v1/messages'); assert.equal(init.headers['x-api-key'],'fixture-key');
+  assert.equal(body.model,model); assert.equal(body.max_tokens,4096); assert.ok(!('thinking' in body || 'output_config' in body));
+  assert.equal((await post('minimax',{model,observation,options:{max_tokens:4096,effort:'low'}})).status,400);
+  assert.equal(calls.length,1);
+  for (const value of ['', 'bad\"tag', 'fixture-key', 'MiniMax-M3.1-Flash']) {
+    const other = await serve(t,{minimaxDeepSeekFlashModel:value,minimaxApiKey:'fixture-key'});
+    assert.doesNotMatch(await (await fetch(other.origin)).text(),/<meta name="benchmark-minimax-deepseek-flash-model"/);
+  }
+});
+
 test('MiniMax per-seat options reach only supported wire fields; invalid or extra options never dispatch', async t => {
   const sent = [];
   const {origin,post} = await serve(t,{minimaxApiKey:'test', minimaxFetch:(_url,init) => {
