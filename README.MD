@@ -1,0 +1,199 @@
+# 方寸牌谱 · 德州扑克范围分析与 AI 训练
+
+一套以大盲（BB）为单位的无限注德州扑克训练工具：编辑起手范围、计算权益和 EV、与五位对手练习，并从自己的历史决策复盘。仓库有两个独立入口：**电脑版**是单文件 HTML 配合可选的本机服务；**微信版**是原生小程序，使用独立的微信账号和云开发数据库。两端不会同步桌面登录、数据库或牌局。项目不提供真实下注、充值或资金结算。
+
+| 我想做什么 | 从哪里开始 | 必须配置什么 |
+|---|---|---|
+| 试用电脑版矩阵、工具或离线牌桌 | 用浏览器打开 [`poker-range-analyzer.html`](poker-range-analyzer.html) | 不需 Node、账号、数据库或模型 Key |
+| 用本机 ChatGPT 套餐打牌 | [启动电脑版本机服务](#启动电脑版本机服务)，在浏览器打开服务地址 | Node、Electron/DevKit、本机用户授权 |
+| 持久保存电脑版战绩、顺序轮次或模型评测 | [配置本机 MySQL](#配置本机-mysql) | 本机 MySQL 和专用数据库账号；静态页面本身不能写库 |
+| 比较多个模型的对战成绩 | 电脑版「模型评测」；详见[评测归档](评测归档.md) | 配好各席位所用套餐或 API；MySQL 只用于归档，不提供模型 |
+| 试用或发布微信版 | 在微信开发者工具中导入 [`wechat/`](wechat/) | 离线练习无需云环境；账号、跨设备续局、云端模型等需要自己的 AppID 和云开发环境 |
+
+## 功能与数据边界
+
+- **范围与工具**：八种桌型、13×13 矩阵（169 种起手牌）、独立组合分解表、公共牌阻挡、位置预设和自然语言输入。开池建议是开/不开的二值表；通用范围仍支持 `TT+`、`AKs:50` 等频率表达。15 项工具为：起手牌排名、底池赔率、outs、位置、推弃、下注尺度、扑克知识、权益计算、决策 EV、牌面分析、范围对比、权益分布、SPR、多街 EV、情景回放。
+- **六人对战**：可选筹码深度、随机/指定/顺序位置，支持跨街行动、全下、边池和未跟注退款。普通弃牌可以旁观；提前结算只使用当时已发的牌，随后开下一手。对手决策与玩家教练点评分别请求，行动记录展示模型实际返回的公开策略依据 `rationale`，不是内部推理。
+- **复盘与训练**：按日/周/月/年汇总战绩，从指标的命中数和机会分母定位具体回放步，收藏决策到错题本或按历史场景盲练。单挑河牌跟注 EV 使用行动前价格、可争夺的底池和输入的对手范围，不拿实际对手暗牌代替范围。
+- **电脑版专有**：本机套餐授权、分对手模型参数、顺序轮次筹码账本、多模型同牌换位评测及 MySQL 归档。每手换位置不等于重新抽一副牌：评测固定同一基础牌的底牌和公共牌，轮换参赛者；正式成绩以完整换位轮为准。
+- **微信版专有**：显式微信登录、昵称、每日签到、账号隔离的历史与牌桌进度。游客离线牌局只在内存中，不会在登录后补传。练习币不可交易或兑现，不是模型 API 额度。小程序不包含模型评测，不代理个人 ChatGPT 套餐。
+
+## 启动电脑版本机服务
+
+以下命令均在**仓库根目录**执行，示例按 macOS/Linux shell 编写。桌面全功能安装需要 Git、npm、**Node.js 22.12.0 或以上**（固定版本 DevKit 的要求）、可运行 Electron 的桌面及可用的系统安全存储。首次安装需要联网下载依赖和 Electron；仅打开静态 HTML 无需这些步骤。
+
+```sh
+bash setup-chatgpt.sh       # 安装锁定依赖、初始化子模块、构建运行时并安装 Electron
+node battle-server.mjs      # 启动本机服务；保持这个终端运行
+```
+
+浏览器打开终端打印的地址，默认 `http://127.0.0.1:8787`。进入「AI 对战」，按页面提示完成本机授权；不连接套餐仍可使用本地策略。根项目没有 `npm start`。按 `Ctrl+C` 停止服务；要换端口可用 `PORT=8788 node battle-server.mjs`。
+
+- 套餐登录凭据由 Electron 系统安全存储保护；不要复制凭据、对外转发该端口，或把它当作多人 Web 后端。本机服务会校验 Host/Origin。
+- 安装脚本用 `npm ci` 重建依赖，但**不安装 MySQL 服务、不创建数据库**。已经安装旧运行时、只需启用对战推理强度和 token 参数时，可运行 `node setup-arena-parameters.mjs` 后重启，不用重新登录。
+- [`chatgpt-devkit/LICENSE`](chatgpt-devkit/LICENSE) 对 DevKit 的授权限于非商业用途；其商业使用需另获书面授权。不要把 DevKit 的许可证理解为整个仓库或第三方模型服务的授权。
+
+## 配置本机 MySQL
+
+只需静态分析或离线练习可跳过本节。要在电脑版查询已保存的牌局、历史顺序轮次和数据库评测记录，先启动本机 MySQL，再从以下**两种方式中选一种**。
+
+**方式 A：为本项目新建库和账号。** 先安装根项目依赖（桌面安装脚本已包含），再运行 `bash setup-mysql.sh`。脚本要求交互确认，用管理员权限新建专用数据库和应用账号，验证建表、读写所需权限，然后生成仅本机用户可读写的 `.env`。TCP 配置需要可读的服务端 RSA **公钥**；使用 Unix socket 则输入有效的绝对路径。脚本不会覆盖已有 `.env`，也不会接管同名库或账号；**不要先复制 `.env.example` 再运行向导**。
+
+**方式 B：使用已经准备好的专用库。** 在 `.env` 尚不存在时手动复制 [`.env.example`](.env.example) 为 `.env`，设置文件权限为仅本人可读写，填入下表参数。应用账号只需目标库上的 `CREATE, SELECT, INSERT, DELETE`，不要使用 MySQL 管理员账号运行牌桌。
+
+| 环境变量 | 用途 |
+|---|---|
+| `BATTLE_MYSQL_DATABASE` | 专用库名；留空则关闭 MySQL 存储。 |
+| `BATTLE_MYSQL_USER`、`BATTLE_MYSQL_PASSWORD` | 专用应用账号和密码。 |
+| `BATTLE_MYSQL_HOST`、`BATTLE_MYSQL_PORT` | 本机 TCP 连接，通常为 `127.0.0.1:3306`；不支持远程数据库主机。 |
+| `BATTLE_MYSQL_SERVER_PUBLIC_KEY` | 本机 TCP 认证所需的可信服务器 RSA 公钥路径（按连接方式使用）。 |
+| `BATTLE_MYSQL_SOCKET` | 使用本机 Unix socket 时填写绝对路径，代替 TCP。 |
+| `PORT` | 本机牌桌 HTTP 端口，默认 `8787`；不是数据库端口。 |
+| `MINIMAX_API_KEY` | 可选的本机 MiniMax 评测服务端密钥，与小程序云函数的配置分开。 |
+
+**启动并验收：** `.env` 不会自动加载。执行 `node --env-file=.env battle-server.mjs`，或先在启动 shell 导出变量。首次数据库操作会建表。打一手并结算，然后从历史列表打开回放；要验证评测归档，须先看到「已启用 MySQL 归档」，再开始**新**场次。
+
+| 数据 | 表及用途 |
+|---|---|
+| 个人训练 | `battle_history_hands` 保存结算快照；`battle_history_feedback` 保存对应请求的反馈；`battle_history_notebook` 保存收藏的决策。 |
+| 顺序对战 | `battle_arena_round_events` 追加开轮、结算、补码和结束事件。净盈亏 = 余额 − 起始筹码 − 累计补码；历史页只读。[对战轮次与 SQL 示例](对战轮次.md) |
+| 模型评测 | `battle_benchmark_records` 按 `(run_id, kind, seq)` 保存开始、单手、暂停、结束记录。默认同一副牌最多并行两个轮换，同一手内按顺序行动。[归档格式、查询与恢复](评测归档.md) |
+
+评测会发起真实模型请求，临时失败的自动重试也可能计费。先用少量基础牌验证配置；限流时可暂停后调低并行数。**重试数据库写入不是重跑模型**：尚未确认的归档暂存在当前浏览器，不要先清理浏览器数据。启用归档前的旧场次不会事后补出逐手明细。
+
+## 微信小程序：离线体验与云开发部署
+
+1. **导入工程。** 在微信开发者工具中选择仓库的 `wechat/`，不要选择根目录或 `wechat/miniprogram/`。[`project.config.json`](wechat/project.config.json) 指定客户端与云函数根目录。使用较新的稳定基础库，保留 ES6 转换和增强编译。只试离线功能时将 [`cloudEnv`](wechat/miniprogram/env.js) 设为空，在牌桌选择「离线练习」。
+2. **绑定自己的环境。** 上线前将 `project.config.json` 的 `appid`、`miniprogram/env.js` 的 `cloudEnv` 改为运营者自己的配置，不要假设检出值为空或适合发布。环境 ID 是路由配置，不是密钥。不要将 AppSecret、模型 Key、桌面 `.env` 或套餐凭据打入客户端。
+3. **准备数据库。** 在同一云环境创建下表 **11 个集合**。全部禁止客户端直接读写（自定义安全规则：`{"read":false,"write":false}`），由云函数以服务端身份读写。保留默认 `_id` 索引，按表补建组合索引。
+
+   | 集合 | 用途与额外索引/保留规则 |
+   |---|---|
+   | `poker_users` | 每个微信用户的账号资料、昵称、注册与登录记录。 |
+   | `poker_sessions` | 登录会话；可对 `expiresAt` 设置 TTL，服务端也校验过期时间。 |
+   | `poker_wallet` | 练习币余额和签到日。按北京时间每日一次，同日重试不会重复增加 20 枚。 |
+   | `poker_live` | 每个用户的当前手牌、行动、截止时间和版本；不要定期删除版本记录，否则会破坏跨设备冲突判断。 |
+   | `poker_hands` | 结算摘要、机会与快照引用；组合索引 `(owner ASC, orderKey DESC)` 和 `(owner ASC, handKey ASC)`。 |
+   | `poker_chunks` | 分块存储完整快照；通过块标识读取并校验摘要。 |
+   | `poker_feedback` | 与已采用的决策或教练请求关联的反馈；组合索引 `(owner ASC, handId ASC, orderKey ASC)`。 |
+   | `poker_notebook` | 本人收藏的玩家行动；组合索引 `(owner ASC, orderKey DESC)`。 |
+   | `poker_prefs` | 模型选择、五个位置的范围预设。 |
+   | `poker_ai_ops` | 已发起模型请求的状态与去重记录；可按 `expiresAt` 过期，不要提前清理重试期内记录。 |
+   | `poker_ai_quota` | 每账号每日 AI 调用计数；可按 `expiresAt` 过期。 |
+
+4. **部署函数。** 在 `wechat/cloudfunctions/poker/` 上选择目标环境，执行「上传并部署：云端安装依赖」。函数名为 `poker`，使用支持原生 `fetch` 的 Node.js 18+ 运行时和支持事务的云数据库，函数超时建议至少 40 秒。不要开放未鉴权 HTTP 入口。客户端显式 `wx.login`，函数从 `getWXContext().OPENID` 取得真实身份；后续业务请求还要校验会话。云函数不访问桌面 MySQL。
+5. **按需启用付费模型。** 仅在**云函数环境变量**设置 `OPENAI_API_KEY`、`MINIMAX_API_KEY`、`BAILIAN_API_KEY` 中需要的厂商密钥，以及 `POKER_AI_DAILY_LIMIT`（每用户每天 1–10000 次；不设置不开放模型）。仅已配置的厂商可选，模型清单见 `ai.js`；用户在「模型与云服务」选择并保存后启用。费用由运营者承担，对手行动和教练点评分别计数，已发出的失败/超时调用也占额度。请另设供应商账单告警；每用户限额不是全站预算。
+6. **体验版验收后再发布。** 用账号 A 登录、签到、保存预设、打牌、断网后恢复，再到历史页核对没有重复结算；用账号 B 确认看不到 A 的牌局、进度、收藏和设置。在真机检查触摸矩阵、原生选择器、后台倒计时、重启续局和额度耗尽回退。上线前另行核对类目、隐私告知、用户数据删除渠道及厂商授权。[完整双账号与真机验收清单](wechat/部署与验收.txt)
+
+## 目录与文件索引
+
+索引以本仓库受 Git 管理的文件为范围。同名原生页面四件套按页面合并列出；第三方子模块由其独立文档维护，不把依赖树和生成的 `node_modules/` 当作项目源码。
+
+### 根目录：电脑版、服务与配置
+
+| 文件 / 目录 | 作用 |
+|---|---|
+| `README.MD` | 本文：选择入口、部署、文件索引与验证。 |
+| `poker-range-analyzer.html` | 电脑版页面、样式、范围表、工具、对战与评测引擎及交互的主入口；也是部分微信算法的数据来源。没有独立前端打包步骤。 |
+| `package.json` / `package-lock.json` | 根项目的测试命令、可选 `mysql2` 依赖 / npm 锁定依赖版本。不是小程序云函数的依赖清单。 |
+| `.env.example` / `.gitignore` / `.gitmodules` | 本机服务的配置模板 / 排除私密配置、依赖及个人开发者工具设置 / 声明 DevKit 子模块。真实 `.env` 不属于源码。 |
+| `setup-chatgpt.sh` | 安装本机运行时、构建 DevKit、调用对战参数生成器并准备 Electron。 |
+| `setup-arena-parameters.mjs` | 从已构建的 DevKit 生成独立 `arena-index.js` 副本，使对手/教练请求可传推理强度和输出预算。 |
+| `setup-mysql.sh` | 交互式创建并验证本机专用库、账号、最小权限和 `.env`。 |
+| `chatgpt-devkit/` | Git 子模块，不是主项目的一份拷贝。`packages/local/` 提供本机授权/模型运行时，`packages/react/` 是上游组件；上游示例、构建与许可见[子模块 README](chatgpt-devkit/README.md) 和 [LICENSE](chatgpt-devkit/LICENSE)。 |
+| `battle-server.mjs` | 启动入口及本机 HTTP 路由；提供网页、套餐状态/推理、历史和评测服务，检查同源、请求格式并处理错误。 |
+| `battle-chatgpt.mjs` | Electron 进程入口；初始化安全存储和授权客户端，将本机 HTTP 服务绑定到回环地址。 |
+| `battle-port.mjs` | 启动前检查端口，只释放能确认为当前用户、同项目的旧牌桌，不终止无关服务。 |
+| `battle-history-api.mjs` | 验证历史操作的路由和输入，将保存、查询、训练等请求映射到存储层。 |
+| `battle-history.mjs` | MySQL 连接、建表、结算快照与反馈、统计查询、收藏训练，以及轮次/评测存取。 |
+| `battle-stats.mjs` | 与界面无关的统计口径：按手提取指标机会、场景、时区周期和聚合结果。 |
+| `battle-arena-round.mjs` | 顺序轮次的事件表定义、事件格式与校验，供本机历史服务归档。 |
+| `battle-benchmark-archive.mjs` | 评测归档表定义和记录校验；区分整场、已结算手牌与暂停时的未结算快照。 |
+| `battle-benchmark-minimax.mjs` | 不同 MiniMax 模型的默认预算及可用 `thinking` / `effort` 选项校验。 |
+| [`对战轮次.md`](对战轮次.md) / [`评测归档.md`](评测归档.md) | 顺序轮位、补码、筹码与对手参数说明 / 评测并行、重试、归档结构、复盘和 SQL 示例。 |
+| `wechat/` | 微信开发者工具工程根；目录和文件见下文。 |
+
+### `wechat/`：工程配置、品牌与数据生成
+
+| 相对 `wechat/` 的路径 | 作用 |
+|---|---|
+| `project.config.json` / `部署与验收.txt` | 开发者工具项目设置、AppID、两端源码根 / 部署与验收操作手册。 |
+| `brand/fangcun-paipu.svg` / `brand/fangcun-paipu.png` | 「方寸牌谱」的矢量品牌图和位图资源；不属于云函数。 |
+| `build-cards.mjs` | 从桌面源码提取牌堆、牌力评估和边池算法，生成 `miniprogram/lib/cards.js`。 |
+| `build-range.mjs` | 提取范围解析、场景表和牌面组合算法，生成 `lib/range.js`、`lib/range-charts.js` 和 `lib/range-board.js`（均在 `miniprogram/` 下）。 |
+| `build-tools.mjs` | 提取工具箱的参考数据、说明与计算函数，生成 `miniprogram/tools/reference.js`。 |
+| `build-tools-estimates.mjs` | 用固定种子的模拟补足桌面排名表缺失的 17 种起手牌，重算并写入 `miniprogram/tools/estimates.js`；估值不是实测胜率。 |
+
+### `wechat/miniprogram/`：客户端
+
+| 路径 | 作用 |
+|---|---|
+| `app.js` / `app.json` / `app.wxss` | 启动、前台和重连时核验与同步 / 注册 3 个 Tab、其他主包页面和 2 个分包 / 全局样式。 |
+| `env.js` / `sitemap.json` | 客户端云环境路由配置 / 微信页面搜索索引规则。 |
+| `lib/service.js` | `wx.cloud` 请求、显式登录/退出、会话校验，以及按账号隔离的结算待同步队列。 |
+| `lib/live.js` | 当前手牌的本机检查点、云端版本和重试；处理冷启动续局及跨设备冲突。不同于已结算手牌的历史。 |
+| `lib/arena.js` / `lib/arena-policy.js` | 六人桌的发牌、轮位、合法下注、快照与结算 / 只根据行动者可见信息做决定的本地策略。 |
+| `lib/cards.js` | 共享牌堆、洗牌、牌型强弱和边池计算的生成文件。 |
+| `lib/range.js` / `lib/range-charts.js` / `lib/range-board.js` | 起手牌语法与组合数 / 八桌型范围表与自然语言场景解析 / 公共牌阻挡及成牌、听牌计算。 |
+| `lib/range-workspace.js` | 编辑工作区状态、矩阵与独立分解表之间的同步、预设投影和组合数处理。 |
+| `tools/reference.js` / `tools/estimates.js` | 工具参考数据与纯函数 / 缺失排名的模拟估值。优先修改上游或生成器，不手改生成结果。 |
+| `tools/models.js` / `tools/simulation.js` | 15 项工具的输入、结果和计算分派 / 合法组合、随机输入、加权权益模拟与分布统计。 |
+| `review/format.js` / `review/river.js` / `review/review.wxss` | 复盘共用格式化 / 河牌跟注价格、对加权范围的权益与 EV / 复盘分包共享样式。 |
+
+**原生页面文件怎么读：** 下列每个页面基名都对应四个实际文件：`.js` 是页面状态、事件和请求；`.json` 是该页原生配置；`.wxml` 是布局、列表、条件和事件绑定；`.wxss` 是该页样式。例如 `pages/data/account.wxml` 是账号页布局，不是云端认证代码。
+
+| 页面基名（相对 `wechat/miniprogram/`） | 四件套对应的功能 |
+|---|---|
+| `pages/analysis/index` | 范围矩阵、批量编辑、图表建议与预设、组合分解、公共牌分析及工具箱入口。 |
+| `pages/arena/index` | 移动六人牌桌、下注区、倒计时、加时、模型决策和续局；同目录 `bot.svg`、`player.svg` 分别是机器人和玩家头像。 |
+| `pages/data/index` | 我的数据：周期、趋势、命中/机会及历史复盘和训练入口。 |
+| `pages/data/account` | 显式微信登录、昵称、练习币、每日签到及退出。 |
+| `pages/settings/index` | 选择本地或已配置的云模型、保存账号设置、手动重试待同步牌局。 |
+| `tools/pages/index/index` | 工具分包的统一页面：按工具切换表单、运行/取消模拟并展示结果。 |
+| `review/pages/replay/index` | 历史列表、分街逐步回放、策略依据、决策收藏与河牌跟注 EV。 |
+| `review/pages/opportunities/index` | 分页展示某指标的每次机会，跳转到对应牌局和回放步。 |
+| `review/pages/training/index` | 错题本重做、按场景抽题、提交答案后对照原动作和点评。 |
+
+### `wechat/cloudfunctions/poker/`：服务端
+
+| 文件 | 作用 |
+|---|---|
+| `package.json` | `poker` 函数入口和 `wx-server-sdk` 依赖，部署时在云端安装。 |
+| `index.js` / `router.js` | 初始化云 SDK，从微信上下文取 OPENID、清理错误响应 / 校验会话并分派账号、设置、续局、AI 和历史请求。 |
+| `account.js` | 用户注册/登录、会话签发与撤销、昵称、签到和钱包事务。 |
+| `prefs.js` | 根据服务端所有者读写范围预设与模型偏好。 |
+| `live.js` | 校验当前牌桌、事务比较版本并保存或清除活动进度，防止旧客户端覆盖新进度。 |
+| `history-validation.js` / `history.js` | 校验牌局、动作编号、区间和快照大小 / 分块保存、校验并重组回放，按本人查询历史、反馈、机会和收藏。 |
+| `stats.js` | 云函数可加载的 CommonJS 统计逻辑；测试与桌面 `battle-stats.mjs` 核对一致性。 |
+| `ai.js` | 服务端厂商/模型清单、固定请求地址、额度事务和请求去重，保存可公开展示的决策反馈。 |
+
+### 根目录测试文件
+
+| 测试文件 | 主要覆盖内容 |
+|---|---|
+| `battle-server.test.mjs` / `battle-port.test.mjs` | 本机服务请求、认证边界与错误处理 / 占用端口的旧牌桌识别和无关进程保护。 |
+| `battle-arena-runtime.test.mjs` | 生成的 DevKit 实际请求是否按需携带推理强度、token 预算。 |
+| `battle-history.test.mjs` / `battle-stats.test.mjs` | 历史接口、存储与可选临时 MySQL 集成 / 统计分母、提前结算、场景与周期汇总。 |
+| `battle-browser.test.mjs` / `battle-stats-browser.test.mjs` | 浏览器中真实页面的操作、桌面/窄屏对战和复盘 / 指标面板、机会跳转及相关页面行为。 |
+| `battle-benchmark-engine.test.mjs` / `battle-benchmark-transport.test.mjs` | 固定发牌、轮换、下注与计分 / 模型调用、错误重试、暂停恢复和归档传输。 |
+| `battle-wechat-account.test.mjs` / `battle-wechat-ai.test.mjs` | 账号会话、签到、进度事务 / 厂商选择、输入输出校验、超时、配额及幂等调用。 |
+| `battle-wechat-arena.test.mjs` / `battle-wechat-resume.test.mjs` | 移动牌桌、计时、结算与异步竞态 / 页面到云函数的检查点、冷启动恢复及账号隔离。 |
+| `battle-wechat-history.test.mjs` / `battle-wechat-review.test.mjs` | 云端历史分块、隔离、统计与训练接口 / 数据页、逐步复盘、盲练与河牌 EV。 |
+| `battle-wechat-range.test.mjs` / `battle-wechat-tools.test.mjs` | 原生范围编辑、阻挡与桌面表对照 / 15 个工具、随机输入、模拟和可取消计算。 |
+| `battle-wechat-integration.test.mjs` | 客户端服务与路由、设置、账号切换、结算重试、页面注册和事件绑定的契约。 |
+
+## 验证与排错
+
+```sh
+npm test                                # 根目录全部 battle-*.test.mjs（包括小程序）
+node --test battle-wechat-*.test.mjs    # 仅小程序相关测试
+node wechat/build-cards.mjs --check     # 检查生成文件是否与桌面来源一致；不改文件
+node wechat/build-range.mjs --check
+node wechat/build-tools.mjs --check
+```
+
+- **补齐可选测试**：`BATTLE_HISTORY_TEST_MYSQL=1` 启用隔离的数据库集成测试，需要本机 `mysqld` 和 `mysql2`，会创建临时实例，不要指向个人战绩库。`CHROME_BIN` 指向 Chrome 可执行文件；`CHROME_DEBUG_PORT` 指向**已经运行的本机专用测试 Chrome** 的调试端口。启动它时使用独立临时用户目录和仅回环可访问的调试端口，不要复用已登录的日常浏览器。运行时参数测试需先生成 `arena-index.js`。看测试输出里的 `skipped`，跳过不等于通过。
+- **桌面端口占用**：若提示无法确认旧服务，换 `PORT`，不要直接结束所有 Node/Electron 进程。提示找不到 Electron 或运行时则先执行桌面安装步骤。
+- **有 `.env` 但历史不可用**：核对启动命令是否带 `--env-file=.env`、数据库名是否为空、连接用 TCP 还是 socket、专用账号权限是否正确。直接双击 HTML 不会启用本机归档。
+- **小程序没有模型或无法同步**：依次检查工程 AppID、`cloudEnv`、函数名和目标环境、集合/索引、登录状态，再检查云函数密钥、配额和本人是否启用云模型。不要靠开放数据库权限排错，也不要清缓存来「重试」尚未同步的牌局。
+- **区分验证层级**：Node 测试、桌面 Chrome 回归、微信开发者工具和真实账号/真机是不同层级。自动化测试不证明已经部署云函数、接通付费模型或通过微信审核。
