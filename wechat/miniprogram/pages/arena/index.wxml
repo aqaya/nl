@@ -2,6 +2,7 @@
   <view class="screen">
     <view class="toolbar">
       <button class="icon" bindtap="leaveTable" aria-label="{{active ? '停止本手' : '离开牌桌'}}">×</button>
+      <button wx:if="{{active}}" class="quick-fold" disabled="{{quickGuard || (busy && !polling)}}" data-hand="{{handId}}" bindtap="quickFold">弃牌并开始下一局</button>
       <button class="icon" bindtap="toggleSettings" aria-label="牌桌设置">⚙</button>
     </view>
     <view wx:if="{{settingsOpen}}" class="settings">

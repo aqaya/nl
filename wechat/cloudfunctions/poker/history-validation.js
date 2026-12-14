@@ -1,5 +1,6 @@
 'use strict';
 const { metrics, periodKey } = require('./stats');
+const { QUICK_FOLD, RESIGN } = require('./lib/arena');
 
 const positions = ['utg', 'hj', 'co', 'btn', 'sb', 'bb'];
 const boardSize = { preflop: 0, flop: 3, turn: 4, river: 5 };
@@ -22,7 +23,7 @@ function validHand(h) {
     chips(h.initial?.pot) && cards(h.initial.board, 0) && stacks(h.initial.stacks) && cards(h.board, 5) &&
     Array.isArray(h.seats) && h.seats.length === 6 && new Set(h.seats.map(s => s?.pos)).size === 6 &&
     h.seats.every(s => positions.includes(s?.pos) && chips(s.startStack) && cards(s.holeCards, 2) && s.holeCards.length === 2) &&
-    Array.isArray(h.actions) && (seq(h.actions.length) || (h.actions.length === 0 && h.board.length === 0 && h.reason === '提前弃牌，按当前牌力结算')) &&
+    Array.isArray(h.actions) && (seq(h.actions.length) || (h.actions.length === 0 && h.board.length === 0 && [RESIGN, QUICK_FOLD].includes(h.reason))) &&
     h.actions.every((a, i) => a?.seq === i + 1 && positions.includes(a.pos) && typeof a.street === 'string' && Object.hasOwn(boardSize, a.street) && actions.includes(a.action) &&
       chips(a.amount) && cards(a.board, 5) && chips(a.pot) && stacks(a.stacks) && (a.requestId == null || id(a.requestId))) &&
     Array.isArray(h.winners) && h.winners.length > 0 && h.winners.length === new Set(h.winners).size &&

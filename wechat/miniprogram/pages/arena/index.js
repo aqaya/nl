@@ -6,7 +6,7 @@ const policy = () => require('../../lib/arena-policy');
 const TURN_MS = 30000, CARD_MS = 60000;
 const emptyStats = () => ({hands:0,wins:0,net:0,rate:'—'});
 const emptyTable = {active:false,hasHand:false,settled:false,handId:'',turn:'',table:[],rows:[],coachRows:[],result:'',replayUrl:'',potLines:[],mine:false,publicLine:'',seconds:0,
-  pot:0,street:'',community:[],betTotal:0,raiseLabel:'下注',settingsOpen:false,sizeChoices:[],sizeMenu:[],sizeIndex:-1,call:0,timeCardUsed:false,busy:false};
+  pot:0,street:'',community:[],betTotal:0,raiseLabel:'下注',settingsOpen:false,sizeChoices:[],sizeMenu:[],sizeIndex:-1,call:0,timeCardUsed:false,busy:false,polling:false};
 const modes = ['random','sequential', ...POS];
 const streets = {preflop:'翻牌前', flop:'翻牌', turn:'转牌', river:'河牌'};
 const verbs = {fold:'弃牌', check:'过牌', call:'跟注', raise:'加注到', bet:'下注到', allin:'全下到'};
@@ -30,7 +30,7 @@ function sinceHero(h) {
 
 Page({
   data: { stacks: STACKS, stackIndex: 1, seatsMenu: ['随机','顺序轮转',...POS.map(p => p.toUpperCase())], seatIndex: 0,
-    ...emptyTable, previewSeats, potKeys, mode:'loading', status:'正在核验账号…', stats:emptyStats(), lastSave:'' },
+    ...emptyTable, previewSeats, potKeys, quickGuard:false, mode:'loading', status:'正在核验账号…', stats:emptyStats(), lastSave:'' },
   onLoad() {
     this.visible = false; this.visit = 0; this.epoch = 0; this.resetOwner(null);
     this.networkChange = ({isConnected}) => {
@@ -56,6 +56,7 @@ Page({
   onShow() { this.visible = true; return this.connect(true); },
   onHide() {
     this.visible = false;
+    clearTimeout(this.quickGuardTimer); this.setData({quickGuard:false});
     this.conceal('loading','正在核验账号…');
   },
   onUnload() { this.onHide(); wx.offNetworkStatusChange?.(this.networkChange); this.resetOwner(null); },
@@ -112,19 +113,29 @@ Page({
     return this.visible && ['offline','online'].includes(this.data.mode) && this.checkOwner(this.owner) && !this.data.busy;
   },
   async command(route,input,status) {
-    if (!this.playable() || this.data.mode !== 'online') return false;
-    const visit = this.visit, tag = this.owner;
-    this.clearTimers(); this.setData({busy:true,status});
-    let pending;
+    const quick = route === 'table-quick-fold', polling = route === 'table-next';
+    if (!this.visible || this.data.mode !== 'online' || !this.checkOwner(this.owner) ||
+        (this.data.busy && !(quick && this.data.polling))) return false;
+    const visit = this.visit, tag = this.owner, pending = {tag};
+    this.pending = pending;
+    const current = () => this.pending === pending && visit === this.visit && this.checkOwner(tag);
+    const send = version => service.api(route,{...input,version,requestId:uuid()},tag);
+    this.clearTimers(); this.setData({busy:true,polling,status});
+    let submitted = true;
     try {
-      const work = service.api(route,{...input,version:this.version,requestId:uuid()},tag);
-      this.pending = pending = {tag,work};
-      const view = await work;
-      if (visit !== this.visit || !this.checkOwner(tag)) return false;
-      const unchangedPoll = route === 'table-next' && view.version === this.version;
-      this.accept(view,unchangedPoll); return true;
+      pending.work = send(this.version);
+      if (quick) pending.work = pending.work.catch(async e => {
+        if (e.status !== 409 || !current()) throw e;
+        const latest = await service.api('table-get',{},tag);
+        if (current() && latest.hand?.handId === input.handId && !latest.hand.result) return send(latest.version);
+        submitted = false; return latest;
+      });
+      const view = await pending.work;
+      if (!current()) return false;
+      const unchangedPoll = polling && view.version === this.version;
+      this.accept(view,unchangedPoll); return submitted;
     } catch (e) {
-      if (visit === this.visit && this.checkOwner(tag)) {
+      if (current()) {
         // An entry read may itself be awaiting this command. Replace that connection;
         // never join its promise or replay the intent against a newer version.
         if (e.status === 409) await this.beginConnection(false);
@@ -136,7 +147,7 @@ Page({
   accept({version,hand},unchangedPoll = false) {
     if (version == null || hand === undefined) throw Error('云端牌桌响应不完整。');
     this.version = version; this.hand = hand; this.openNote = 0;
-    this.setData({busy:false,stats:this.stats,lastSave:this.lastSave});
+    this.setData({busy:false,polling:false,stats:this.stats,lastSave:this.lastSave});
     if (!hand) { this.setData({...emptyTable,status:'选择筹码和位置，开始一手。'}); return; }
     this.runTurn(unchangedPoll);
   },
@@ -167,6 +178,22 @@ Page({
     };
     wx.showModal({title:'结算并停止本手？',content:this.owner ? '将按当前牌力提前结算，结果计入战绩。仅离开页面可稍后续局。' : '离线练习将提前结算，不计入账号战绩。',
       confirmText:'结算停止',success:r=>finish(r.confirm),fail:()=>finish(false)});
+  },
+  async quickFold(e) {
+    const handId = e.currentTarget.dataset.hand, visit = this.visit;
+    if (!this.hand || this.hand.handId !== handId || this.hand.result || this.data.quickGuard ||
+        !this.visible || (this.data.busy && !this.data.polling)) return;
+    // A second touch can land on the newly dealt hand at the same screen coordinates.
+    this.setData({quickGuard:true});
+    this.quickGuardTimer = setTimeout(() => this.setData({quickGuard:false}),450);
+    if (this.owner) {
+      const ok = await this.command('table-quick-fold',{handId},'正在云端结算本手…');
+      if (!ok || this.visit !== visit || this.hand?.handId !== handId || this.hand.result?.reason !== '快捷弃牌并开始下一局') return;
+    } else {
+      if (!this.playable()) return;
+      practice().quickFold(this.hand); this.runTurn();
+    }
+    return this.start();
   },
   earlyExit(e) { if (this.canEnd(e)) return this.endHand(true); },
   async endHand(next) {
@@ -233,7 +260,7 @@ Page({
     const amount = Math.min(max,Math.max(min,bb(target)));
     this.setData({betTotal:amount,sizeIndex:sizes(h).findIndex(s=>s.amount === amount)});
   },
-  async play(e) {
+  play(e) {
     const h = this.hand, {turn,action} = e.currentTarget.dataset;
     if (!this.heroTurn(turn)) return;
     const {call,min,max,canRaise} = limits(h);
@@ -243,21 +270,12 @@ Page({
       if (!canRaise || !Number.isFinite(amount) || amount < Math.min(min,max) || amount > max) return;
       move = {action:amount === max ? 'allin' : h.highBet ? 'raise' : 'bet',amount};
     } else if (!(call ? ['fold','call'] : ['check']).includes(action)) return;
-    if (this.owner) {
-      const visit = this.visit;
-      const confirmed = await this.command('table-act',{handId:h.handId,...move},'正在提交行动…');
-      if (action === 'fold' && confirmed && this.visit === visit && this.hand?.handId === h.handId && this.hand.result) {
-        const step = this.hand.actions[h.actions.length];
-        if (step?.action === 'fold' && step.pos === h.heroPos && step.source === '玩家') return this.start();
-      }
-      return confirmed;
-    }
+    if (this.owner) return this.command('table-act',{handId:h.handId,...move},'正在提交行动…');
     const ctx = practice().perspective(h), advice = policy().localDecision(ctx);
     const step = practice().act(h,h.heroPos,move,'玩家');
     this.coaches.push({seq:step.seq,label:`${streets[step.street]} · ${actionText(step)}`,
       text:`本地点评（离线模式）· 参考行动：${actionText(practice().legalAction(advice,ctx.limits,ctx.highBet))}。${advice.rationale}`});
     this.runTurn();
-    if (step.action === 'fold' && h.result) return this.start();
   },
   record(h) {
     if (this.lastId === h.handId) return;

@@ -18,7 +18,7 @@ function frame(hand, step) {
   const end=hand.actions.length+1, final=step===end, played=hand.actions.slice(0,step);
   const a=step && !final ? hand.actions[step-1] : null, snap=played[played.length-1] || hand.initial;
   const folded=new Set(played.filter(a=>a.action==='fold').map(a=>a.pos));
-  if (final && hand.reason==='提前弃牌，按当前牌力结算') folded.add(hand.heroPos);
+  if (final && ['提前弃牌，按当前牌力结算','快捷弃牌并开始下一局'].includes(hand.reason)) folded.add(hand.heroPos);
   const heroIndex=positions.indexOf(hand.heroPos);
   const seats=positions.map((_,i)=>hand.seats.find(s=>s.pos===positions[(heroIndex+i+2)%6])).filter(Boolean).map(s=>{
     const hero=s.pos===hand.heroPos, winner=final && hand.winners.includes(s.pos);

@@ -4,6 +4,7 @@ const POS = ['utg', 'hj', 'co', 'btn', 'sb', 'bb'];
 const POST = ['sb', 'bb', 'utg', 'hj', 'co', 'btn'];
 const STACKS = [200, 100, 50, 25];
 const RESIGN = '提前弃牌，按当前牌力结算';
+const QUICK_FOLD = '快捷弃牌并开始下一局';
 const bb = n => Math.round(n * 10) / 10;
 const uuid = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
   const n = Math.floor(Math.random() * 16);
@@ -121,12 +122,17 @@ function act(h, pos, request, source, requestId) {
   const step = { seq: h.actions.length + 1, street: h.street, pos, ...move, source, ...snapshot(h) };
   if (requestId) step.requestId = requestId;
   h.actions.push(step);
-  if (pos === h.heroPos && source === '玩家' && move.action === 'fold') {
-    const aggressor = h.actions.slice().reverse().find(a => a.street === h.street && ['bet','raise','allin'].includes(a.action));
-    const winner = aggressor ? aggressor.pos : 'bb';
-    settle(h, aggressor ? '玩家弃牌，最后下注或加注者获胜' : '玩家弃牌，无人加注，大盲获胜', [{amount:h.pot, eligible:[winner]}]);
-  } else advance(h);
+  advance(h);
   return step;
+}
+function quickFold(h) {
+  if (h.result) return;
+  seat(h, h.heroPos).folded = true;
+  const live = pos => !seat(h, pos).folded;
+  const aggressor = h.actions.slice().reverse().find(a => ['bet','raise','allin'].includes(a.action) && live(a.pos));
+  // POS starts immediately clockwise from BB; all-in opponents are still live.
+  const winner = aggressor ? aggressor.pos : live('bb') ? 'bb' : POS.find(live);
+  settle(h, QUICK_FOLD, [{ amount: h.pot, eligible: [winner] }]);
 }
 function resign(h) {
   if (h.result) return;
@@ -142,4 +148,4 @@ function perspective(h) {
     seats: h.seats.map(({pos, stack, contributed, totalContrib, folded, allIn}) => ({pos, stack, contributed, totalContrib, folded, allIn})),
     history: h.actions.map(({pos, street, action, amount}) => ({pos, street, action, amount})) };
 }
-module.exports = { POS, STACKS, RESIGN, bb, uuid, chooseSeat, createHand, limits, legalAction, act, resign, perspective };
+module.exports = { POS, STACKS, RESIGN, QUICK_FOLD, bb, uuid, chooseSeat, createHand, limits, legalAction, act, quickFold, resign, perspective };

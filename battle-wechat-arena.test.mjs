@@ -11,7 +11,7 @@ import {handleHistory} from './battle-history-api.mjs';
 import {isHistoryId} from './battle-history.mjs';
 import {handStats} from './battle-stats.mjs';
 
-const {POS, STACKS, chooseSeat, createHand, act, resign, limits, perspective} = arena;
+const {POS, STACKS, chooseSeat, createHand, act, quickFold, resign, limits, perspective} = arena;
 const heroPos = 'utg';
 const order = ['sb','bb','utg','hj','co','btn'];
 function rig({holes={}, board=['2d','3s','7h','9d','Jc'], ...options}={}) {
@@ -90,14 +90,25 @@ test('board ties split odd tenth clockwise, not by hand rank or hero seat',async
   while (!h.result) move(h,'check'); assert.deepEqual(h.result.payouts,{sb:5.8,utg:5.7}); await valid(h);
 });
 
-async function assertPlayerFold(h,winner,net) {
-  assert.equal(h.actor,h.heroPos);
-  const {pot,street}=h, {deck,board,actions}=structuredClone(h);
-  const stacks=Object.fromEntries(h.seats.map(s=>[s.pos,s.stack]));
+test('normal player fold records a real decision and deals the remaining streets to live opponents',async()=>{
+  const h=rig();move(h,'raise',3);move(h,'raise',8);move(h);
+  for(let i=0;i<3;i++) move(h,'fold');
   const step=act(h,h.heroPos,{action:'fold'},'玩家');
-  actions.push({seq:actions.length+1,street,pos:h.heroPos,action:'fold',amount:0,source:'玩家',board,pot,stacks});
-  assert.ok(h.result,'a voluntary player fold must settle inside act()');
-  assert.deepEqual(step,actions.at(-1));assert.deepEqual(h.actions,actions);assert.deepEqual(h.result.actions,actions);
+  assert.equal(step.pos,'utg');assert.equal(step.action,'fold');assert.equal(step.source,'玩家');
+  assert.equal(h.seats.find(s=>s.pos==='utg').folded,true);
+  assert.equal(h.result,null);assert.equal(h.street,'flop');assert.equal(h.actor,'hj');
+  for(let i=0;i<6;i++) move(h,'check');
+  assert.equal(h.result.reason,'showdown');assert.deepEqual(h.result.winners,['hj']);
+  assert.deepEqual(handStats(h.result).foldToThreeBet,{hits:1,opportunities:1});await valid(h);
+});
+
+async function assertQuickFold(h,winner,net) {
+  const {pot,deck,board,actions}=structuredClone(h);
+  const stacks=Object.fromEntries(h.seats.map(s=>[s.pos,s.stack]));
+  quickFold(h);
+  assert.equal(arena.QUICK_FOLD,'快捷弃牌并开始下一局');assert.equal(h.result.reason,arena.QUICK_FOLD);
+  assert.equal(h.seats.find(s=>s.pos===h.heroPos).folded,true);
+  assert.deepEqual(h.actions,actions);assert.deepEqual(h.result.actions,actions);
   assert.equal(h.actor,null);assert.deepEqual(h.deck,deck);assert.deepEqual(h.result.board,board);
   assert.deepEqual(h.result.winners,[winner]);assert.deepEqual(h.result.payouts,{[winner]:pot});
   assert.equal(h.result.pot,pot);assert.deepEqual(h.result.pots.map(p=>p.amount),[pot]);
@@ -106,25 +117,33 @@ async function assertPlayerFold(h,winner,net) {
   await valid(h);
 }
 
-test('player fold after preflop limps awards the whole pot to BB, not the last caller',async()=>{
-  const h=rig({heroPos:'sb'});for(let i=0;i<4;i++) move(h);
-  await assertPlayerFold(h,'bb',-0.5);
-  assert.deepEqual(handStats(h.result).vpip,{hits:0,opportunities:1});
+test('quick fold without an opposing raise prefers BB, else skips folded seats clockwise',async()=>{
+  const h=rig({heroPos:'sb'});move(h);move(h);await assertQuickFold(h,'bb',-0.5);
+  const blind=rig({heroPos:'bb'});move(blind,'fold');move(blind,'fold');move(blind);
+  await assertQuickFold(blind,'co',-1);
+  // Only the hero raised; BB folded. SB is acting but UTG is the first live seat left of BB.
+  const button=rig({heroPos:'btn'});move(button);move(button,'fold');move(button);move(button,'raise',3);
+  move(button);move(button,'fold');move(button);move(button);
+  assert.equal(button.actor,'sb');await assertQuickFold(button,'utg',-3);
 });
 
-for(const aggression of ['raise','allin']) test(`player fold pays the last ${aggression}, not a subsequent capped all-in call`,async()=>{
+for(const aggression of ['raise','allin']) test(`quick fold pays the last ${aggression}, not a subsequent capped all-in call`,async()=>{
   const h=rig({stacks:{utg:100,hj:20,co:5,btn:100,sb:100,bb:100}});
   move(h,'raise',3);assert.equal(move(h,aggression,8).action,aggression);
   assert.deepEqual(moveOnly(move(h,'allin')),{action:'call',amount:5});
-  for(let i=0;i<3;i++) move(h,'fold');
-  await assertPlayerFold(h,'hj',-3);
-  assert.deepEqual(handStats(h.result).foldToThreeBet,{hits:1,opportunities:1});
+  await assertQuickFold(h,'hj',-3);
 });
 
-test('player fold to a flop lead pays the bettor despite the preflop raiser holding live aces',async()=>{
+test('quick fold follows a prior-street raise, skipping the hero and a folded reraiser',async()=>{
+  const h=rig({heroPos:'co'});move(h,'raise',3);move(h,'raise',8);move(h,'raise',16);
+  move(h);move(h,'fold');move(h,'fold');move(h);move(h,'fold');
+  assert.equal(h.street,'flop');await assertQuickFold(h,'utg',-16);
+});
+
+test('a flop lead supersedes the preflop aggressor on quick fold',async()=>{
   const h=rig({heroPos:'bb'});move(h,'raise',3);for(let i=0;i<5;i++) move(h);
   assert.equal(h.street,'flop');assert.equal(move(h,'bet',6).pos,'sb');
-  await assertPlayerFold(h,'sb',-3);
+  await assertQuickFold(h,'sb',-3);
 });
 
 test('early resign does not draw or use side pots: hero excluded, strongest current live hand wins',async()=>{
@@ -173,7 +192,7 @@ const view = (version,h,deadline=40000) => {
   if(hand.result) for(const key of ['actions','seats','initial']) delete hand.result[key];
   hand.deadline=deadline; return {version,hand};
 };
-const fields = {'table-get':[], 'table-start':['stack','seatMode'], 'table-act':['handId','action','amount'], 'table-end':['handId'], 'table-next':['handId']};
+const fields = {'table-get':[], 'table-start':['stack','seatMode'], 'table-act':['handId','action','amount'], 'table-end':['handId'], 'table-next':['handId'], 'table-quick-fold':['handId']};
 function mount(tag='owner-a',onDeal=()=>{}) {
   let p, network, modal, id=0; const calls=[],timers=new Map(),intervals=new Map(),ids=new Set(), state={now:10000,tag};
   const schedule = bucket => (fn,delay) => {bucket.set(++id,{fn,delay});return id;};
@@ -196,6 +215,7 @@ function mount(tag='owner-a',onDeal=()=>{}) {
   return {p,state,calls,timers,intervals,network:b=>network({isConnected:b}),modal:()=>modal,
     async show(baseline){const connect=p.onShow();await flush();if(state.tag){assert.equal(calls.at(-1).route,'table-get');calls.at(-1).resolve(baseline);}await connect;},
     respond:async(route,response)=>{assert.equal(calls.at(-1).route,route);calls.at(-1).resolve(response);await flush();},
+    quick:(hand=p.data.handId)=>p.quickFold(tap({hand})),routes:()=>calls.map(c=>c.route),
     play:action=>p.play(tap({turn:p.data.turn,action})),end:()=>p.earlyExit(tap({hand:p.data.handId})),stop:()=>p.stop(tap({hand:p.data.handId})),
     think(){const [i,t]=[...timers][0];timers.delete(i);t.fn();},tick(n){state.now+=n;[...intervals.values()].forEach(({fn})=>fn());}};
 }
@@ -303,40 +323,89 @@ test('one next per bot/expired hero; no local time card, timeout, opponent ratio
   assert.equal(p.data.stats.hands,1);assert.equal(p.data.active,true);assert.notEqual(p.hand.handId,h.handId);p.onUnload();
 });
 
-test('online player fold waits for settlement, then opens exactly once with the confirmed version',async()=>{
-  const m=mount(),{p,calls}=m,h=rig({heroPos:'sb'});for(let i=0;i<4;i++) move(h);
+test('fold controls submit a turn action or a hand-scoped quick fold',()=>{
+  const wxml=readFileSync(new URL('index.wxml',pageUrl),'utf8');
+  const buttons=wxml.match(/<button\b[^>]*>/g);
+  assert.ok(buttons.some(b=>b.includes('bindtap="play"') && b.includes('data-action="fold"') && b.includes('data-turn="{{turn}}"')));
+  assert.ok(buttons.some(b=>b.includes('bindtap="quickFold"') && b.includes('data-hand="{{handId}}"') && !b.includes('disabled="{{busy}}"')));
+});
+
+for(const terminal of [false,true]) test(`normal online fold stays on the ${terminal?'settled':'active'} hand`,async()=>{
+  const m=mount(),{p,calls}=m,h=rig({heroPos:'bb'});move(h,'raise',3);
+  for(let i=0;i<4;i++) move(h,i===0 && !terminal?'call':'fold');
   await m.show(view('active',h));const turn=p.data.turn;
-  const playing=m.play('fold');m.play('fold');await flush();
-  assert.deepEqual(calls.map(c=>c.route),['table-get','table-act']);
-  assert.equal(calls[1].input.version,'active');assert.equal(calls[1].input.handId,h.handId);assert.equal(calls[1].input.action,'fold');
-  assert.equal(p.hand.result,null);assert.equal(p.data.stats.hands,0);
+  const playing=m.play('fold');m.play('fold');
+  assert.deepEqual(m.routes(),['table-get','table-act']);
+  const {input}=calls[1];assert.equal(input.version,'active');assert.equal(input.handId,h.handId);assert.equal(input.action,'fold');
   act(h,h.heroPos,{action:'fold'},'玩家');await m.respond('table-act',view('folded',h));
-  p.play(tap({turn,action:'fold'}));
-  assert.deepEqual(calls.map(c=>c.route),['table-get','table-act','table-start']);assert.equal(calls[2].input.version,'folded');
-  const next=rig();await m.respond('table-start',view('new',next));await playing;
-  assert.equal(p.hand.handId,next.handId);assert.equal(p.data.stats.hands,1);assert.equal(p.data.stats.net,-0.5);
-  assert.equal(calls.length,3);p.onUnload();
+  p.play(tap({turn,action:'fold'}));assert.deepEqual(m.routes(),['table-get','table-act']);await playing;
+  assert.equal(p.data.handId,h.handId);assert.equal(p.data.settled,terminal);assert.equal(p.data.stats.hands,Number(terminal));
+  assert.equal(p.hand.actions.at(-1).source,'玩家');assert.equal(m.timers.size,terminal?0:1);p.onUnload();
 });
 
-for(const reply of ['timeout','hidden','other hand']) test(`online player fold does not start another hand on ${reply} settlement`,async()=>{
-  // Only UTG and the hero remain, so even an ordinary timeout fold is terminal.
-  const m=mount(),{p,calls}=m,h=rig({heroPos:'bb'});move(h,'raise',3);for(let i=0;i<4;i++) move(h,'fold');
-  await m.show(view('active',h));const playing=m.play('fold');
-  assert.equal(calls.at(-1).route,'table-act');if(reply==='hidden') p.onHide();
-  const confirmed=structuredClone(h);
-  if(reply==='other hand') confirmed.handId=arena.uuid();
-  act(confirmed,confirmed.heroPos,{action:'fold'},reply==='timeout' ? '玩家超时' : '玩家');assert.ok(confirmed.result);
-  await m.respond('table-act',view('ended',confirmed));
-  assert.deepEqual(calls.map(c=>c.route),['table-get','table-act']);await playing;p.onUnload();
+for(const late of ['success','409']) test(`quick fold bypasses an in-flight next; late poll ${late} cannot take over`,async()=>{
+  const m=mount(),{p,calls}=m,h=rig({heroPos:'sb'});await m.show(view('a',h));
+  const active=view('stale',h);m.think();const poll=calls.at(-1);
+  m.quick('obsolete');assert.deepEqual(m.routes(),['table-get','table-next']);
+  const playing=m.quick();m.quick();await flush();
+  assert.deepEqual(m.routes(),['table-get','table-next','table-quick-fold']);
+  const {input}=calls.at(-1);assert.equal(input.handId,h.handId);assert.equal(input.version,'a');
+  assert.equal(p.data.stats.hands,0);assert.equal(p.hand.result,null);
+  quickFold(h);await m.respond('table-quick-fold',view('settled',h));m.quick(h.handId);
+  assert.deepEqual(m.routes(),['table-get','table-next','table-quick-fold','table-start']);
+  assert.equal(calls.at(-1).input.version,'settled');const next=rig();await m.respond('table-start',view('b',next));
+  if(late==='success') poll.resolve(active);else poll.reject(Object.assign(Error('stale poll'),{status:409}));
+  await flush();m.quick(h.handId);await playing;
+  assert.equal(calls.length,4);assert.equal(p.data.mode,'online');assert.equal(p.data.active,true);
+  assert.equal(p.hand.handId,next.handId);assert.equal(p.version,'b');assert.equal(p.data.stats.hands,1);assert.equal(p.data.stats.net,-0.5);p.onUnload();
 });
 
-test('offline player fold records the result before dealing the next practice hand',async()=>{
+for(const reply of ['active','other reason','other hand','hidden']) test(`quick fold cannot start on ${reply} acknowledgement`,async()=>{
+  const m=mount(),{p}=m,h=rig();await m.show(view('a',h));const playing=m.quick();
+  const confirmed=reply==='other hand'?rig():h;
+  if(reply==='hidden') p.onHide();
+  if(reply==='other reason') resign(confirmed);else if(reply!=='active') quickFold(confirmed);
+  await m.respond('table-quick-fold',view('ack',confirmed));
+  assert.deepEqual(m.routes(),['table-get','table-quick-fold']);await playing;p.onUnload();
+});
+
+for(const same of [true,false]) test(`409 on quick fold refreshes and ${same?'retries the same hand':'leaves a newer hand alone'}`,async()=>{
+  const m=mount(),{p,calls}=m,h=rig({heroPos:'bb'});await m.show(view('a',h));
+  m.think();const poll=calls.at(-1);assert.equal(poll.route,'table-next');
+  const playing=m.quick();assert.equal(calls.at(-1).route,'table-quick-fold');
+  calls.at(-1).reject(Object.assign(Error('版本冲突'),{status:409}));await flush();
+  assert.equal(calls.at(-1).route,'table-get');assert.deepEqual(Object.keys(calls.at(-1).input),[]);
+  move(h,'raise',3);poll.resolve(view('b',h));await flush();m.quick(h.handId);
+  const current=same?h:rig();await m.respond('table-get',view('fresh',current));
+  const expected=['table-get','table-next','table-quick-fold','table-get'];
+  if(same) {
+    assert.deepEqual(m.routes(),[...expected,'table-quick-fold']);const {input}=calls.at(-1);
+    assert.equal(input.version,'fresh');assert.equal(input.handId,h.handId);
+    quickFold(h);await m.respond('table-quick-fold',view('c',h));assert.equal(calls.at(-1).input.version,'c');
+    await m.respond('table-start',view('d',rig()));expected.push('table-quick-fold','table-start');
+  } else assert.equal(p.data.handId,current.handId);
+  assert.deepEqual(m.routes(),expected);await playing;p.onUnload();
+});
+
+test('offline normal fold gets the real local coach and stays to watch through settlement',async()=>{
+  const m=mount(''),{p}=m;await m.show();p.useOffline();p.changeSeat({detail:{value:2}});p.start();
+  const h=p.hand,advice=strategy.localDecision(perspective(h));await m.play('fold');
+  assert.equal(p.hand,h);assert.equal(h.result,null);assert.equal(p.data.stats.hands,0);
+  assert.equal(h.actions[0].action,'fold');assert.equal(h.actions[0].source,'玩家');
+  assert.equal(p.data.coachRows[0].seq,1);assert.ok(p.data.coachRows[0].text.includes(advice.rationale));
+  for(let i=0;i<200 && !h.result;i++) m.think();
+  assert.equal(p.hand,h);assert.equal(p.data.settled,true);assert.equal(p.data.stats.hands,1);
+  assert.equal(p.data.coachRows.length,1);assert.deepEqual(m.calls,[]);p.onUnload();
+});
+
+test('offline quick fold ignores rapid taps even after the next hand is displayed',async()=>{
   const deals=[],m=mount('',p=>deals.push(p.data.stats.hands)),{p}=m;await m.show();p.useOffline();
-  p.changeSeat({detail:{value:2}});p.start();const first=p.hand;await m.play('fold');
-  assert.deepEqual(deals,[0,1]);assert.deepEqual(first.result.winners,['bb']);
-  assert.equal(first.result.actions.at(-1).source,'玩家');assert.notEqual(p.hand.handId,first.handId);
-  assert.equal(p.data.active,true);assert.equal(p.hand.actions.length,0);assert.equal(p.data.stats.hands,1);
-  assert.deepEqual(m.calls,[]);p.onUnload();
+  p.changeSeat({detail:{value:2+POS.indexOf('bb')}});p.start();const h=p.hand;
+  const first=m.quick(h.handId);await Promise.all([first,m.quick(h.handId),m.quick(p.hand.handId)]);
+  assert.deepEqual(deals,[0,1]);assert.equal(h.result.reason,arena.QUICK_FOLD);assert.deepEqual(h.result.actions,[]);
+  assert.notEqual(p.hand.handId,h.handId);assert.equal(p.data.stats.net,-1);assert.equal(p.data.stats.hands,1);
+  assert.equal(p.data.coachRows.length,0);assert.deepEqual(m.calls,[]);
+  m.think();assert.equal(p.data.quickGuard,false);await m.quick();assert.deepEqual(deals,[0,1,2]);p.onUnload();
 });
 
 test('stop requires scoring confirmation; early exit waits for end acknowledgement before starting once',async()=>{

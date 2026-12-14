@@ -1,7 +1,7 @@
 'use strict';
 const {randomInt, randomUUID} = require('node:crypto');
 const {abBuildDeck} = require('./lib/cards');
-const {POS, STACKS, chooseSeat, createHand, limits, legalAction, perspective, act, resign} = require('./lib/arena');
+const {POS, STACKS, chooseSeat, createHand, limits, legalAction, perspective, act, quickFold, resign} = require('./lib/arena');
 const {localDecision} = require('./lib/arena-policy');
 const {AccountError, readDoc, userId} = require('./account');
 const {hash} = require('./prefs');
@@ -20,6 +20,7 @@ const fields = {
   'table-get': [], 'table-start': ['version','requestId','stack','seatMode'],
   'table-act': ['version','requestId','handId','action','amount'],
   'table-next': ['version','requestId','handId'], 'table-end': ['version','requestId','handId'],
+  'table-quick-fold': ['version','requestId','handId'],
 };
 function validate(owner, route, input) {
   if (!ownerId(owner) || !Object.hasOwn(fields,route)) bad();
@@ -114,7 +115,8 @@ async function table(deps, route, input) {
       arm(h);
     } else {
       if (!h || h.handId !== input.handId || h.result) conflict();
-      if (route === 'table-end') { resign(h); arm(h); }
+      if (route === 'table-quick-fold') { quickFold(h); arm(h); }
+      else if (route === 'table-end') { resign(h); arm(h); }
       else if (h.actor === h.heroPos) {
         const now = Date.now(), extend = now >= h.deadline && !h.timeCardUsed;
         if (extend) { h.timeCardUsed = true; h.deadline += CARD; }

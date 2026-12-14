@@ -7,6 +7,8 @@ import {mkdtempSync, cpSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {table} from './wechat/cloudfunctions/poker/table.js';
+import {dispatch} from './wechat/cloudfunctions/poker/router.js';
+import {unpackStats} from './wechat/cloudfunctions/poker/stats.js';
 import {drainCoach} from './wechat/cloudfunctions/poker/coach-worker.js';
 import {history,saveFeedback} from './wechat/cloudfunctions/poker/history.js';
 import {id} from './wechat/cloudfunctions/poker/history-validation.js';
@@ -124,10 +126,13 @@ test('deadlines use the server clock, one card per hand and an idempotent no-op 
   assert.equal(timed.hand.timeCardUsed,true); assert.equal(timed.hand.actor,'hj'); assert.deepEqual(f.saved,[]);
   await assert.rejects(f.call('table-act',cmd(timed,{action:'call',amount:0})),{status:409});
 });
-test('manual hero fold awards the unopened pot to BB once and keeps the archived fold coachable',async()=>{
+test('manual hero fold advances normally and stays coachable after a spectator quick fold',async()=>{
   process.env.POKER_AI_DAILY_LIMIT='5';
   const f=fixture(), v=await f.start('utg'), req=cmd(v,{action:'fold',amount:0});
-  const end=await f.call('table-act',req), {hand:h}=end;
+  const turn=await f.call('table-act',req);
+  assert.equal(turn.hand.actor,'hj'); assert.equal(turn.hand.result,null); assert.deepEqual(f.saved,[]);
+  assert.deepEqual(await f.call('table-act',req),turn);
+  const quick=cmd(turn), end=await f.call('table-quick-fold',quick), {hand:h}=end;
   safe(end);
   assert.equal(h.actor,null); assert.equal(h.deadline,0); assert.deepEqual(h.board,[]);
   assert.equal(h.actions.length,1);
@@ -136,7 +141,7 @@ test('manual hero fold awards the unopened pot to BB once and keeps the archived
   assert.equal(h.result.pot,1.5); assert.deepEqual(h.result.winners,['bb']);
   assert.deepEqual(h.result.payouts,{bb:1.5}); assert.equal(h.seats.find(s=>s.pos==='bb').stack,25.5);
 
-  assert.deepEqual(await f.call('table-act',req),end);
+  assert.deepEqual(await f.call('table-quick-fold',quick),end);
   assert.deepEqual(await f.get(),end); assert.equal(f.saved.length,1);
   const replay=()=>history(f.db,f.openid,'get',{handId:v.hand.handId});
   const {hand,feedback}=await replay();
@@ -154,6 +159,43 @@ test('manual hero fold awards the unopened pot to BB once and keeps the archived
   const {prompt,...jobRef}=jobs[0];
   assert.deepEqual(jobRef,ref); assert.deepEqual(JSON.parse(prompt).actual,{action:'fold',amount:0});
   assert.deepEqual((await replay()).feedback,[{...ref,status:'ok',comment:'fold reviewed',rationale:''}]);
+});
+test('router quick fold on hero turn archives a zero-step replay with no feedback or statistical opportunity',async()=>{
+  process.env.POKER_AI_DAILY_LIMIT='5';
+  const f=fixture(), v=await f.start('utg'), req=cmd(v), route='table-quick-fold';
+  const {account,token}=await dispatch(f,{route:'login',input:{code:'test'}});
+  const send=input=>dispatch(f,{account,token,route,input});
+  await assert.rejects(dispatch(f,{account,route,input:req}),{status:401});
+  for (const patch of [{action:'fold'},{requestId:'bad'},{handId:undefined}])
+    await assert.rejects(send({...req,...patch}),{status:400});
+  for (const patch of [{handId:randomUUID()},{version:randomUUID()}])
+    await assert.rejects(send({...req,...patch}),{status:409});
+  const end=await send(req); safe(end);
+  assert.equal(engine.QUICK_FOLD,'快捷弃牌并开始下一局'); assert.equal(end.hand.result.reason,engine.QUICK_FOLD);
+  assert.equal(end.hand.seats.find(s=>s.pos==='utg').folded,true);
+  assert.deepEqual(end.hand.result.payouts,{bb:1.5}); assert.deepEqual(end.hand.actions,[]);
+  assert.deepEqual(await send(req),end); assert.equal(f.saved.length,1);
+  await assert.rejects(f.call('table-end',req),{status:409});
+  await assert.rejects(send(cmd(end)),{status:409});
+  const {hand,feedback}=await history(f.db,f.openid,'get',{handId:req.handId});
+  assert.equal(hand.reason,engine.QUICK_FOLD); assert.deepEqual(hand.actions,[]); assert.deepEqual(feedback,[]);
+  assert.ok(![...f.rows.values()].some(r=>r.coachQueue));
+  const archived=[...f.rows.values()].find(r=>r.handKey && r.stats);
+  assert.deepEqual(archived.trace,{});
+  for (const count of Object.values(unpackStats(archived.stats))) assert.deepEqual(count,{hits:0,opportunities:0});
+});
+test('quick fold on the flop credits the preflop aggressor, without inventing a response to the bet',async()=>{
+  process.env.POKER_AI_DAILY_LIMIT='5';
+  const f=fixture(); let v=await f.start('bb');
+  f.ai=async(_db,_owner,job)=>({action:job.seq===1?'raise':'fold',amount:job.seq===1?4:0});
+  while(v.hand.actor!=='bb') v=await f.call('table-next',cmd(v));
+  v=await f.call('table-act',cmd(v,{action:'call',amount:0}));
+  assert.equal(v.hand.street,'flop'); assert.equal(v.hand.actor,'bb');
+  const end=await f.call('table-quick-fold',cmd(v)), {result}=end.hand;
+  assert.deepEqual(result.payouts,{utg:8.5}); assert.equal(result.net,-4);
+  assert.deepEqual(end.hand.board,v.hand.board); assert.deepEqual(end.hand.actions,v.hand.actions);
+  const {hand}=await history(f.db,f.openid,'get',{handId:v.hand.handId});
+  assert.deepEqual(hand.actions.map(a=>a.action),['raise','fold','fold','fold','fold','call']);
 });
 test('only legal hero moves commit; concurrent conflicting commands cannot double-act',async()=>{
   const f=fixture(), v=await f.start();
@@ -302,15 +344,22 @@ test('coach retry keeps the step ID, respects backoff and expires without dispat
   assert.ok([...f.rows.values()].some(r=>r.coachQueue==='expired' && r.coach===null));
   assert.deepEqual(await f.get(),step);
 });
-test('an in-flight bot inference does not lock the table and cannot commit after end/new hand',async()=>{
+for (const route of ['table-end','table-quick-fold']) test(`in-flight inference and late feedback cannot change the archive after ${route}/new hand`,async()=>{
   process.env.POKER_AI_DAILY_LIMIT='5';
   const f=fixture(); const v=await f.start('bb');
   let entered, release; const launched=new Promise(r=>{entered=r;});
-  f.ai=()=>{entered();return new Promise(r=>{release=r;});};
+  f.ai=async(db,owner,job)=>{
+    entered(); await new Promise(r=>{release=r;});
+    await saveFeedback(db,owner,{...job,status:'ok',rationale:'late inference'});
+    return {action:'allin',amount:25};
+  };
   const bot=f.call('table-next',cmd(v)); await launched;
-  const end=await f.call('table-end',cmd(v)), fresh=await f.start('utg',end.version);
-  release({action:'allin',amount:25}); await assert.rejects(bot,{status:409});
-  assert.equal((await f.get()).hand.handId,fresh.hand.handId); assert.deepEqual(f.saved[0].actions,[]);
+  const end=await f.call(route,cmd(v)), fresh=await f.start('utg',end.version);
+  if (route==='table-quick-fold') assert.deepEqual(end.hand.result.payouts,{utg:1.5});
+  release(); await assert.rejects(bot,{status:409});
+  assert.deepEqual(await f.get(),fresh); assert.equal(f.saved.length,1);
+  const {hand,feedback}=await history(f.db,f.openid,'get',{handId:v.hand.handId});
+  assert.deepEqual(hand.actions,[]); assert.deepEqual(feedback,[]);
 });
 test('archive failures retain settlement, block replacement and repair on original request or get',async()=>{
   const f=fixture(), publish=f.history; let fail=true;

@@ -111,6 +111,13 @@ test('replay pages lists, progressive seeking and autoplay; selective cards, ver
   const call=p.data.view.timeline.at(-1).actions.at(-1);
   assert.equal(call.seq,n);assert.equal(call.stack,'7 BB → 0 BB');assert.equal(call.pot,'77 BB');
 });
+test('quick fold before the first action marks the hero only at settlement without a coach step',async()=>{
+  const arena=require('./wechat/miniprogram/lib/arena'), h=arena.createHand({handId:id,heroPos:'bb'});arena.quickFold(h);
+  const {p,reply}=page('replay');p.onLoad({handId:id});await reply('get',{handId:id},{hand:h.result,feedback:[]});
+  const hero=()=>p.data.view.seats.find(s=>s.hero);
+  assert.equal(hero().folded,false);p.next();assert.equal(hero().folded,true);assert.equal(p.data.view.final,true);
+  assert.match(p.data.view.summary,/快捷弃牌并开始下一局/);assert.equal(p.data.view.canSave,false);assert.deepEqual(p.data.heroNotes,[]);
+});
 test('replay discloses only linked public notes, distinguishes historical rules, and refreshes the current step',async()=>{
   const {p,reply,calls}=page('replay'), h=hand();
   const sources=['云端模型','云端策略','本地策略（模型不可用）','未知旧来源','云端模型','玩家','云端模型','玩家超时'];

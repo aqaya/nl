@@ -3,7 +3,7 @@ const auth = require('./account');
 const {retired} = require('./live');
 const {table} = require('./table');
 const rewarded = require('./rewarded');
-const tableRoutes = new Set(['table-get','table-start','table-act','table-next','table-end']);
+const tableRoutes = new Set(['table-get','table-start','table-act','table-next','table-end','table-quick-fold']);
 const historyRoutes = new Set(['list','get','stats','opportunities','notebook-add','notebook-remove','notebook-list','notebook-prompt','notebook-reveal','drill-list','drill-prompt','drill-reveal']);
 const positions = new Set(['utg','hj','co','btn','sb']);
 class RouteError extends Error {
