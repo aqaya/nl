@@ -62,7 +62,7 @@ test('concurrent daily claims grant once per owner; the next Shanghai date unloc
   assert.equal((await account.checkin(db,'B',end+100)).balance,20);
 });
 test('retired clients cannot read either live slot, forge settlement or drive a table through ai',async () => {
-  const {db,call,login,tables}=setup(), a=await login('A');
+  const {call,login,tables}=setup(), a=await login('A');
   const invoke = (route,input={}) => call('A',{...a,route,input});
   const active = await invoke('table-start',{version:'',requestId:randomUUID(),stack:100,seatMode:'utg'});
   const handId = active.hand.handId;
@@ -75,10 +75,20 @@ test('retired clients cannot read either live slot, forge settlement or drive a 
   assert.deepEqual(await invoke('table-get'),active);
   assert.equal(tables.has('poker_hands'),false);
   assert.equal(tables.has('poker_feedback'),false);
-  await putPreference(db,'A','ai',{enabled:true,provider:'selected',model:'model'});
-  for (const kind of ['range','recommend']) {
-    const ai=(database,owner,input)=>{assert.equal(database,db);assert.equal(owner,'A');return input;};
-    const reply=await dispatch({db,openid:'A',ai},{...a,route:'ai',input:{kind,prompt:'range'}});
-    assert.deepEqual(reply,{kind,prompt:'range'});
+  for (const route of ['ai-config','ai-settings']) {
+    await assert.rejects(invoke(route,route==='ai-settings'?{enabled:false}:{}),{status:400,message:/不支持/});
+  }
+});
+
+test('range and recommend dispatch for both new users and legacy opt-outs',async () => {
+  const {db,login}=setup();
+  await putPreference(db,'legacy','ai',{enabled:false});
+  for (const who of ['new','legacy']) {
+    const credentials=await login(who);
+    for (const kind of ['range','recommend']) {
+      const input={kind,prompt:'BTN range?'}, expected={text:'AA,AKs'};
+      const ai=(database,owner,args)=>{assert.equal(database,db);assert.equal(owner,who);assert.deepEqual(args,input);return expected;};
+      assert.deepEqual(await dispatch({db,openid:who,ai},{...credentials,route:'ai',input}),expected);
+    }
   }
 });

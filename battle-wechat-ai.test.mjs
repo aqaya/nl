@@ -4,10 +4,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import backend from './wechat/cloudfunctions/poker/ai.js';
 
-const { ai, modelOptions } = backend;
+const { ai, configuredModel } = backend;
 const require = createRequire(import.meta.url);
 const deepSeek = { provider: 'minimax', model: 'DeepSeek-Flash' };
-const offline = { options: [], default: null };
 function mutableConfig(t) {
   const config = require('./wechat/cloudfunctions/poker/ai-config.json');
   const saved = { ...config };
@@ -76,13 +75,14 @@ function setup(t, responder = () => reply(JSON.stringify(decision))) {
 }
 const rejects = (promise, code) => assert.rejects(promise, e => e.code === code && !/private|secret|PRIVATE/.test(e.message));
 
-test('catalog exposes only the configured pair; invalid endpoint, key or quota never falls back', async t => {
+test('configuredModel returns only the deployment pair; invalid endpoint, key or quota never falls back', async t => {
   const { db, fetch } = setup(t);
   process.env.OPENAI_API_KEY = 'private-openai-key';
   assert.deepEqual(require('./wechat/cloudfunctions/poker/ai-config.json'), deepSeek);
-  assert.deepEqual(modelOptions(), { options: [deepSeek], default: deepSeek });
+  assert.equal(Object.hasOwn(backend,'modelOptions'), false);
+  assert.deepEqual(configuredModel(), deepSeek);
   async function assertOffline() {
-    assert.deepEqual(modelOptions(), offline);
+    assert.equal(configuredModel(), null);
     await rejects(ai(db, owner, input), 'AI_OFFLINE');
   }
   process.env.MINIMAX_ENDPOINT = 'https://api.minimax.cn.evil.invalid';
@@ -103,12 +103,12 @@ test('malformed provider or model in cloud config fails closed before reservatio
   for (const field of ['provider', 'model']) {
     for (const value of [null, [], {}, 7, '', '  ', 'https://private.invalid/model', ...(field === 'provider' ? ['__proto__', 'unknown'] : [])]) {
       Object.assign(config, deepSeek, { [field]: value });
-      assert.deepEqual(modelOptions(), offline);
+      assert.equal(configuredModel(), null);
       await rejects(ai(db, owner, input), 'AI_OFFLINE');
     }
     Object.assign(config, deepSeek);
     delete config[field];
-    assert.deepEqual(modelOptions(), offline);
+    assert.equal(configuredModel(), null);
     await rejects(ai(db, owner, input), 'AI_OFFLINE');
   }
   assert.equal(fetch.mock.callCount(), 0); assert.equal(db.list(ops).length, 0); assert.equal(db.list(quotas).length, 0);
@@ -158,7 +158,7 @@ test('configured MiniMax and Bailian models: fixed wire, public reply, correlate
     ['coach', 'bailian', 'qwen3.7-plus', coach, 'https://dashscope.aliyuncs.com/apps/anthropic/v1/messages', 'private-bai-key'],
   ]) {
     Object.assign(config, { provider, model });
-    assert.deepEqual(modelOptions(), { options: [{ provider, model }], default: { provider, model } });
+    assert.deepEqual(configuredModel(), { provider, model });
     fetch.mock.mockImplementation(() => reply(JSON.stringify({ ...result, analysis: 'PRIVATE_METADATA' })));
     const req = { ...input, kind, requestId: randomUUID() };
     assert.deepEqual(await ai(db, owner, req), result);
@@ -180,7 +180,7 @@ test('switch to OpenAI replays completed requests without spending; fresh IDs us
   process.env.OPENAI_API_KEY = 'private-openai-key';
   const selected = { provider: 'openai', model: 'gpt-6.3-astra' };
   Object.assign(config, selected);
-  assert.deepEqual(modelOptions(), { options: [selected], default: selected });
+  assert.deepEqual(configuredModel(), selected);
   const next = { ...decision, amount: 12 };
   fetch.mock.mockImplementation(() => Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(next) } }] }));
   assert.deepEqual(await ai(db, owner, input), decision);

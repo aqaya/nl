@@ -52,12 +52,11 @@ function dailyLimit() {
 function configured(v) {
   return !!process.env[v.key]?.trim() && (process.env[v.endpoint] === undefined || process.env[v.endpoint] === v.url);
 }
-function modelOptions() {
+function configuredModel() {
   const {provider, model} = config || {};
-  const active = typeof provider === 'string' && Object.hasOwn(vendors, provider) &&
+  return typeof provider === 'string' && Object.hasOwn(vendors, provider) &&
     typeof model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(model) &&
     dailyLimit() && configured(vendors[provider]) ? {provider, model} : null;
-  return {options: active ? [active] : [], default: active};
 }
 function validate(owner, input) {
   if (!ownerId(owner) || !input || typeof input !== 'object' || Array.isArray(input) ||
@@ -167,7 +166,7 @@ async function callVendor({ provider, model }, { kind, prompt }) {
 async function ai(db, owner, input) {
   try {
     validate(owner, input);
-    const selection = modelOptions().default;
+    const selection = configuredModel();
     const { kind, prompt, handId, seq, requestId = randomUUID() } = input;
     const opId = hash([owner, requestId.toLowerCase()]).slice(0, 32);
     const op = db.collection('poker_ai_ops').doc(opId);
@@ -193,4 +192,4 @@ async function ai(db, owner, input) {
     return record.result;
   } catch (e) { throw e instanceof PublicError ? e : new PublicError('AI_UNAVAILABLE'); }
 }
-module.exports = { ai, modelOptions, PublicError };
+module.exports = { ai, configuredModel, PublicError };

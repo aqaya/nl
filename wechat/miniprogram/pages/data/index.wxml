@@ -1,6 +1,6 @@
 <view class="page">
   <view class="card"><navigator url="/pages/data/account">微信账号 · 登录与每日签到 ›</navigator></view>
-  <view class="card links"><navigator url="/review/pages/replay/index">历史牌局回放 ›</navigator><navigator url="/review/pages/training/index?mode=notebook">错题本 ›</navigator><navigator url="/review/pages/training/index?mode=drill">专项训练 ›</navigator><navigator url="/pages/settings/index">模型设置 ›</navigator></view>
+  <view class="card links"><navigator url="/review/pages/replay/index">历史牌局回放 ›</navigator><navigator url="/review/pages/training/index?mode=notebook">错题本 ›</navigator><navigator url="/review/pages/training/index?mode=drill">专项训练 ›</navigator><navigator url="/pages/settings/index">云端归档 ›</navigator></view>
   <view class="card"><view class="section-title">我的数据</view><view class="muted">统计时区：{{timeZone}}</view>
     <picker range="{{periods}}" value="{{periodIndex}}" bindchange="changePeriod">统计周期：{{periods[periodIndex]}} ▾</picker>
     <picker wx:if="{{rows.length}}" range="{{windows}}" value="{{windowIndex}}" bindchange="changeWindow">指标范围：{{windows[windowIndex]}} ▾</picker>

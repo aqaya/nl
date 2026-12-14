@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync, statSync} from 'node:fs';
 import {createRequire} from 'node:module';
-import {putPreference} from './wechat/cloudfunctions/poker/prefs.js';
 import {dispatch} from './wechat/cloudfunctions/poker/router.js';
 import {history} from './wechat/cloudfunctions/poker/history.js';
 import arena from './wechat/miniprogram/lib/arena.js';
@@ -10,7 +9,7 @@ import arena from './wechat/miniprogram/lib/arena.js';
 const root = new URL('./wechat/miniprogram/',import.meta.url);
 const source = path => readFileSync(new URL(path,root),'utf8');
 function setup() {
-  const rows = new Map(), storage = new Map(), options = [{provider:'minimax',model:'MiniMax-M3'}];
+  const rows = new Map(), storage = new Map();
   const env = {owner:'A',online:true,relaunches:0,wxLogins:0,calls:[]};
   const db = {command:{in:ids=>({ids})},runTransaction:fn => fn(db),collection(name) {
     if (env.dbDown) throw Error('private-diagnostics');
@@ -21,7 +20,7 @@ function setup() {
       add:async ({data}) => { if (env.archiveDown && name==='poker_hands') throw Error('archive unavailable'); t.set(data._id,data); },
       where:q => ({orderBy(){return this;},limit(n) { return {get:async () => ({data:[...t.values()].filter(r => Object.entries(q).every(([k,v]) => v?.ids ? v.ids.includes(r[k]) : r[k]===v)).slice(0,n)})}; }})};
   }};
-  const call = event => dispatch({db,openid:env.owner,history,ai:()=>{throw Error('No network in integration tests');},modelOptions:()=>({options,default:options[0]})},event);
+  const call = event => dispatch({db,openid:env.owner,history,ai:()=>{throw Error('No network in integration tests');}},event);
   const wx = {login:({success})=>{env.wxLogins++;success({code:'test-login-code'});},cloud:{init(){},callFunction:async ({data}) => {
     env.calls.push(data); if (!env.online) throw Error('Offline');
     try { const reply = await call(data); if (env.intercept) return await env.intercept(data,reply); return {result:{ok:true,data:reply}}; }
@@ -35,7 +34,7 @@ function setup() {
   const page = (path,getApp=()=>({retryPending(){}})) => {let p;
     new Function('Page','require','getApp',source(path+'.js'))(o=>{p={...o,data:{...o.data},setData(data){Object.assign(this.data,data);}};},p=>p.endsWith('/service') ? service : p.endsWith('/live') ? live : createRequire(new URL(path+'.js',root))(p),getApp);return p;};
   const pending = () => [...storage.keys()].filter(k=>k.startsWith('poker:pending:'));
-  return {env,service,live,page,call,storage,rows,options,wx,db,restart,pending};
+  return {env,service,live,page,call,storage,rows,wx,db,restart,pending};
 }
 const unauthorized = e => e?.status === 401;
 function settlement() {const h=arena.createHand({heroPos:'bb'});arena.resign(h);return h.result;}
@@ -66,20 +65,18 @@ test('guest local training works offline without cloud calls or a settlement que
   tools.onLoad({tool:'rankings'});assert.equal(tools.data.error,'');assert.ok(tools.data.result.table.rows.length>0);
   assert.deepEqual(env.calls,[]);assert.equal(env.wxLogins,0);assert.equal(storage.size,0);
 });
-test('settings and credentials cannot silently follow a platform account switch',async () => {
-  const {env,service,page,options,call,db} = setup(), settings=page('pages/settings/index');
-  const a=await service.login(); await settings.onShow();
-  assert.deepEqual(settings.data.choices,[null,...options]); assert.equal(settings.data.index,0);
-  settings.select({detail:{value:'1'}}); await settings.save(); await settings.onShow(); assert.equal(settings.data.index,1);
-  await putPreference(db,'A','ai',{enabled:true,provider:'openai',model:'gpt-6.3-astra'});
-  await settings.onShow(); assert.equal(settings.data.index,1);
-  assert.deepEqual(await service.api('ai-config'),{options,default:options[0],settings:{enabled:true,...options[0]}});
-  await assert.rejects(service.api('ai-settings',{enabled:true,model:'not-offered',provider:'minimax'}),/尚未配置/);
+test('cloud archive entry offers no model settings and never requests preferences across account switches',async () => {
+  const {env,service,page,call,rows}=setup(), settings=page('pages/settings/index');
+  assert.match(source('pages/data/index.wxml'),/<navigator\b[^>]*url="\/pages\/settings\/index"[^>]*>\s*云端归档/);
+  assert.doesNotMatch(source('pages/settings/index.wxml'),/<picker\b|模型设置/);
+  const a=await service.login(); await settings.onShow(); await settings.retry();
   env.owner='B'; await assert.rejects(service.session(true),unauthorized); assert.equal(env.relaunches,1); assert.equal(service.currentTag(),'');
-  const count=env.calls.length; await assert.rejects(service.api('ai-config'),unauthorized);assert.equal(env.calls.length,count);
-  const b=await service.login(); await settings.onShow(); assert.equal(settings.data.index,0); assert.notEqual(b.account,a.account);
+  const count=env.calls.length; await assert.rejects(service.api('table-get'),unauthorized); assert.equal(env.calls.length,count);
+  const b=await service.login(); await settings.onShow(); await settings.retry(); assert.notEqual(b.account,a.account);
   await assert.rejects(call({route:'session',account:b.account,token:a.token}),unauthorized);
-  await service.logout(); env.owner='A'; await service.login(); await settings.onShow(); assert.equal(settings.data.index,1);
+  assert.deepEqual(env.calls.filter(c=>c.route==='table-get').map(c=>c.account),[a.account,b.account]);
+  assert.deepEqual(env.calls.filter(c=>['ai-config','ai-settings','prefs-get','prefs-set'].includes(c.route)),[]);
+  assert.equal(rows.has('poker_prefs'),false);
 });
 test('settings reports legacy data only to its owner; retries cannot send, clear or restore it',async () => {
   const {env,service,live,page,storage,rows} = setup(), settings=page('pages/settings/index');
@@ -144,15 +141,16 @@ for (const trigger of ['foreground','settings']) test(`${trigger} repairs a serv
   assert.deepEqual(storage.get(key),stale); assert.ok(env.calls.every(c=>!['save','live-put','live-get'].includes(c.route)));
   env.owner='B';await app.onShow();assert.equal(env.calls.at(-1).route,'session');assert.equal(service.currentTag(),'');assert.equal(env.wxLogins,1);
 });
-test('entry point requires login and returns the catalog without disclosing SDK diagnostics',async () => {
+test('entry point authenticates without injecting a model catalog and redacts SDK diagnostics',async () => {
   const {db,env}=setup(),entry=new URL('./wechat/cloudfunctions/poker/index.js',import.meta.url),req=createRequire(entry),exp={};
   const cloud={init(){},getWXContext:()=>({OPENID:'A'}),database:()=>db};
-  new Function('exports','require',readFileSync(entry,'utf8'))(exp,p=>p==='wx-server-sdk'?cloud:req(p));
+  const router={...req('./router'),dispatch(deps,event){assert.ok(!Object.hasOwn(deps,'modelOptions'));return dispatch(deps,event);}};
+  new Function('exports','require',readFileSync(entry,'utf8'))(exp,p=>p==='wx-server-sdk'?cloud:p==='./router'?router:req(p));
   assert.equal((await exp.main({route:'session'})).status,401);
   const {data:{account,token}}=await exp.main({route:'login',input:{code:'wx-test'}});
-  const config=await exp.main({route:'ai-config',account,token}); assert.ok(Array.isArray(config.data.options));
+  assert.deepEqual(await exp.main({route:'session',account,token}),{ok:true,data:{account}});
   const wrong=await exp.main({route:'stats',account:'someone-else',token}); assert.equal(wrong.status,401);
-  env.dbDown=true; const error=await exp.main({route:'ai-config',account,token});assert.equal(error.status,503);assert.doesNotMatch(error.error,/private-diagnostics/);
+  env.dbDown=true; const error=await exp.main({route:'session',account,token});assert.equal(error.status,503);assert.doesNotMatch(error.error,/private-diagnostics/);
 });
 test('all registered native pages load and expose their WXML event handlers',() => {
   const app=JSON.parse(source('app.json'));

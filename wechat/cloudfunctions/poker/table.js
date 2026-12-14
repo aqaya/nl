@@ -4,7 +4,8 @@ const {abBuildDeck} = require('./lib/cards');
 const {POS, STACKS, chooseSeat, createHand, limits, legalAction, perspective, act, resign} = require('./lib/arena');
 const {localDecision} = require('./lib/arena-policy');
 const {AccountError, readDoc, userId} = require('./account');
-const {hash, docId} = require('./prefs');
+const {hash} = require('./prefs');
+const {configuredModel} = require('./ai');
 const {id, ownerId, exact} = require('./history-validation');
 const {saveFeedback} = require('./history');
 
@@ -60,10 +61,6 @@ function validateMove(h, {action, amount}) {
   if (canRaise && action === 'allin' && (amount === 0 || amount === max)) return;
   if (canRaise && action === (h.highBet ? 'raise' : 'bet') && amount >= Math.min(min,max) && amount <= max && Number.isInteger(amount * 10)) return;
   bad();
-}
-async function aiEnabled(tx, owner) {
-  const prefs = await readDoc(tx.collection('poker_prefs').doc(docId('ai',owner)));
-  return prefs?.owner === owner && prefs.value?.enabled === true;
 }
 const modelRequest = (kind, h, ctx, requestId, actual) => ({kind, handId:h.handId, seq:ctx.history.length+1, requestId,
   prompt:JSON.stringify(actual ? {perspective:ctx, actual:pick(actual,['action','amount'])} : ctx)});
@@ -121,9 +118,9 @@ async function table(deps, route, input) {
         } else if (route === 'table-next') changed = extend;
         else {
           validateMove(h,input);
-          const ctx = perspective(h), enabled = await aiEnabled(tx,openid);
+          const ctx = perspective(h);
           const step = act(h,h.actor,input,'玩家',randomUUID());
-          if (enabled) coach = modelRequest('coach',h,ctx,step.requestId,step);
+          if (configuredModel()) coach = modelRequest('coach',h,ctx,step.requestId,step);
           else {
             const policy = localDecision(ctx), refMove = legalAction(policy,ctx.limits,ctx.highBet);
             note = localNote(h,step,{kind:'coach',comment:`实际行动 ${step.action} ${step.amount} BB；参考行动 ${refMove.action} ${refMove.amount} BB。`,rationale:policy.rationale});
@@ -133,7 +130,7 @@ async function table(deps, route, input) {
       } else {
         if (route !== 'table-next') conflict();
         const ctx = perspective(h), expired = Date.now() >= h.deadline;
-        if (!expired && !decision && await aiEnabled(tx,openid)) return {plan:modelRequest('decision',h,ctx,h.decisionId)};
+        if (!expired && !decision && configuredModel()) return {plan:modelRequest('decision',h,ctx,h.decisionId)};
         if (!expired && decision?.pending) retry();
         const remote = !expired && moves.includes(decision?.action);
         const move = remote ? decision : localDecision(ctx);

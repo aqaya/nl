@@ -9,7 +9,7 @@ const positions = new Set(['utg','hj','co','btn','sb']);
 class RouteError extends Error {
   constructor(message,status = 400) { super(message); this.status = status; }
 }
-async function dispatch({db,openid,history,ai,modelOptions}, event) {
+async function dispatch({db,openid,history,ai}, event) {
   if (!openid) throw new RouteError('请从微信小程序进入，未取得微信身份。',401);
   const {route,input = {},account,token} = event || {};
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new RouteError('请求格式无效。');
@@ -35,20 +35,8 @@ async function dispatch({db,openid,history,ai,modelOptions}, event) {
     if (!p || typeof p !== 'object' || Array.isArray(p) || Object.entries(p).some(([k,v]) => !positions.has(k) || typeof v !== 'string' || v.length > 4096)) throw new RouteError('位置预设无效。');
     await putPreference(db,openid,'range',p); return {ok:true};
   }
-  if (route === 'ai-config') {
-    const catalog = modelOptions(), prefs = await preference(db,openid,'ai');
-    return {...catalog,settings:prefs.enabled === true ? {enabled:true,...catalog.default} : {enabled:false}};
-  }
-  if (route === 'ai-settings') {
-    const {enabled,provider,model} = input;
-    if (typeof enabled !== 'boolean' || (enabled && !modelOptions().options.some(o=>o.provider===provider && o.model===model))) throw new RouteError('该模型尚未配置。');
-    await putPreference(db,openid,'ai',{enabled});
-    return {settings:enabled ? {enabled,provider,model} : {enabled}};
-  }
   if (route === 'ai') {
     if (input.kind !== 'range' && input.kind !== 'recommend') return retired();
-    const settings = await preference(db,openid,'ai');
-    if (settings.enabled !== true) throw new RouteError('当前为离线模式；可在「我的数据 → 模型设置」启用云端 API。');
     return ai(db,openid,input);
   }
   if (!historyRoutes.has(route)) throw new RouteError('不支持的训练操作。');

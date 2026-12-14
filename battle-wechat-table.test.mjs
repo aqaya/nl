@@ -13,6 +13,15 @@ import {hash,docId} from './wechat/cloudfunctions/poker/prefs.js';
 import engine from './wechat/miniprogram/lib/arena.js';
 import {localDecision} from './wechat/miniprogram/lib/arena-policy.js';
 
+// Isolate the deployment from any credentials/quota in the developer's shell.
+// Tests opt into the model by setting a positive quota; f.ai never uses the network.
+test.beforeEach(t => {
+  for (const [key,value] of Object.entries({MINIMAX_API_KEY:'test-only',MINIMAX_ENDPOINT:'https://api.minimax.cn/anthropic/v1/messages',POKER_AI_DAILY_LIMIT:'0'})) {
+    const previous=process.env[key]; process.env[key]=value;
+    t.after(()=>{if (previous===undefined) delete process.env[key]; else process.env[key]=previous;});
+  }
+});
+
 // wx-style document envelopes/collection.add(_id), missing document errors,
 // atomic commit/rollback and SDK transaction callback replay. No SDK credentials.
 function fixture() {
@@ -53,7 +62,7 @@ function fixture() {
   const f = {db, rows, openid:'server-owner', calls:[], saved:[], get inTx(){return inTx;}};
   f.history = async (...args) => { assert.equal(inTx,false); assert.equal(args[2],'save'); assert.ok(args[3].endedAt); f.saved.push(structuredClone(args[3])); return history(...args); };
   f.ai = async () => {throw Error('model disabled');};
-  f.enable = async () => db.collection('poker_prefs').doc(docId('ai',f.openid)).set({data:{owner:f.openid,value:{enabled:true,provider:'minimax',model:'MiniMax-M3'}}});
+  f.legacyPreference = enabled => db.collection('poker_prefs').doc(docId('ai',f.openid)).set({data:{owner:f.openid,value:{enabled,provider:'minimax',model:'MiniMax-M3'}}});
   f.call = (route,input={})=>table(f,route,input);
   f.get = ()=>f.call('table-get');
   f.start = (mode='utg',version='')=>f.call('table-start',start(mode,version));
@@ -128,7 +137,8 @@ test('only legal hero moves commit; concurrent conflicting commands cannot doubl
   await assert.rejects(f.call('table-end',{...cmd(next),requestId:winner.requestId}),{status:409});
 });
 test('cloud policy plays without a model; a normal fold-down/showdown publishes a complete replay and private feedback',async()=>{
-  const f=fixture(); let calls=0; f.ai=async()=>{calls++;throw Error();};
+  const f=fixture(); await f.legacyPreference(true);
+  let calls=0; f.ai=async()=>{calls++;throw Error();};
   let v=await f.start('bb');
   while (!v.hand.result) {
     assert.ok(v.hand.actions.length<100);
@@ -144,10 +154,12 @@ test('cloud policy plays without a model; a normal fold-down/showdown publishes 
   assert.equal(feedback.length,hand.actions.length);
   for (const a of hand.actions) assert.ok(feedback.some(n=>n.seq===a.seq && n.requestId===a.requestId && n.rationale));
 });
-test('decision/coach use only pre-action perspective and internal IDs; cached retries cannot buy another move',async()=>{
-  const f=fixture(); await f.enable();
+for (const user of ['new','legacy opt-out']) test(`${user}: configured decision/coach use pre-action perspective and internal IDs; retries cannot buy another move`,async()=>{
+  process.env.POKER_AI_DAILY_LIMIT='5';
+  const f=fixture(); if (user==='legacy opt-out') await f.legacyPreference(false);
   f.ai=async (db,owner,input)=>{assert.equal(f.inTx,false);assert.equal(db,f.db);assert.equal(owner,f.openid);f.calls.push(input);return {action:'call',amount:0,rationale:'PRIVATE',comment:'PRIVATE'};};
   const v=await f.start('hj'), pre=f.private(), bot=cmd(v), w=await f.call('table-next',bot);
+  assert.equal(w.hand.actions[0].source,'云端模型');
   assert.equal(w.hand.actor,'hj'); assert.deepEqual(await f.call('table-next',bot),w);
   const turn=f.private(), hero=cmd(w,{action:'call',amount:0}), x=await f.call('table-act',hero);
   assert.deepEqual(await f.call('table-act',hero),x); assert.equal(f.calls.length,2);
@@ -161,15 +173,27 @@ test('decision/coach use only pre-action perspective and internal IDs; cached re
   }
   safe(x); assert.doesNotMatch(JSON.stringify(x),/PRIVATE/);
 });
+test('exhausted decision quota plays the rule move once without blocking the hand',async()=>{
+  process.env.POKER_AI_DAILY_LIMIT='1';
+  const f=fixture(); let calls=0;
+  f.ai=async()=>{calls++;throw Object.assign(Error('quota'),{code:'AI_QUOTA'});};
+  const v=await f.start('bb'), req=cmd(v), h=f.private(), ctx=engine.perspective(h);
+  const expected=engine.legalAction(localDecision(ctx),ctx.limits,h.highBet);
+  const next=await f.call('table-next',req), [step]=next.hand.actions;
+  assert.equal(step.source,'云端策略'); assert.deepEqual({action:step.action,amount:step.amount},expected);
+  assert.deepEqual(await f.call('table-next',req),next); assert.equal(calls,1);
+});
 test('an unavailable coach does not mask the acknowledged player action',async()=>{
-  const f=fixture(); await f.enable(); let calls=0;
+  process.env.POKER_AI_DAILY_LIMIT='5';
+  const f=fixture(); let calls=0;
   f.ai=async()=>{calls++;throw Object.assign(Error('unavailable'),{code:'AI_UNAVAILABLE'});};
   const v=await f.start(), move=cmd(v,{action:'call',amount:0});
   const next=await f.call('table-act',move);
   assert.equal(next.hand.actions.length,1); assert.deepEqual(await f.call('table-act',move),next); assert.equal(calls,1);
 });
 test('an in-flight bot inference does not lock the table and cannot commit after end/new hand',async()=>{
-  const f=fixture(); await f.enable(); const v=await f.start('bb');
+  process.env.POKER_AI_DAILY_LIMIT='5';
+  const f=fixture(); const v=await f.start('bb');
   let entered, release; const launched=new Promise(r=>{entered=r;});
   f.ai=()=>{entered();return new Promise(r=>{release=r;});};
   const bot=f.call('table-next',cmd(v)); await launched;

@@ -1,11 +1,7 @@
 <view class="page">
   <view class="card">
-    <text class="section-title">对战与分析模型</text>
-    <view>默认策略不消耗 API 额度。启用云端模型后，本账号的相关牌局信息和分析输入会发送至所选服务商，费用由小程序运营者承担，受每日配额限制。</view>
-    <view wx:if="{{!ready}}" class="muted">当前为离线体验。部署云函数并填写云环境 ID 后可启用云端战绩和模型。</view>
-    <block wx:if="{{loaded}}"><picker range="{{labels}}" value="{{index}}" bindchange="select" disabled="{{busy}}"><view class="pick">模型：{{labels[index]}} ▾</view></picker><button type="primary" bindtap="save" disabled="{{busy}}">保存选择</button></block>
-  </view>
-  <view class="card">
+    <text class="section-title">牌局归档</text>
+    <view wx:if="{{!ready}}" class="muted">离线练习不会上传或计入账号战绩。</view>
     <view>云端牌桌负责归档已结算的牌局。若本手尚未出现在历史记录中，可在此重试。不会上传本机数据，也不会导入电脑战绩。</view>
     <view wx:if="{{legacyNotice}}">{{legacyNotice}}</view>
     <button bindtap="retry" disabled="{{!ready || busy}}">重试云端结算归档</button>

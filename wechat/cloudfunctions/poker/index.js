@@ -2,12 +2,12 @@ const cloud = require('wx-server-sdk');
 const {dispatch,RouteError} = require('./router');
 const {AccountError} = require('./account');
 const {history,HistoryError} = require('./history');
-const {ai,modelOptions,PublicError} = require('./ai');
+const {ai,PublicError} = require('./ai');
 cloud.init({env:cloud.DYNAMIC_CURRENT_ENV});
 exports.main = async event => {
   try {
     const {OPENID} = cloud.getWXContext();
-    const data = await dispatch({db:cloud.database(),openid:OPENID,history,ai,modelOptions},event);
+    const data = await dispatch({db:cloud.database(),openid:OPENID,history,ai},event);
     return {ok:true,data};
   } catch (err) {
     if (err instanceof AccountError || err instanceof RouteError || err instanceof HistoryError || err instanceof PublicError) {
