@@ -156,7 +156,9 @@ async function callVendor({ provider, model }, { kind, prompt }) {
   const timer = setTimeout(() => ctrl.abort(), deadlineMs);
   try {
     const openai = provider === 'openai', key = process.env[v.key].trim();
-    const user = { role: 'user', content: prompt }, budget = summaryKind(kind) ? 1200 : 2048;
+    const user = { role: 'user', content: prompt };
+    const flashDecision = kind === 'decision' && provider === 'minimax' && model === 'DeepSeek-Flash';
+    const budget = flashDecision ? 4096 : summaryKind(kind) ? 1200 : 2048;
     console.info('POKER_AI_REQUEST',kind,provider,model);
     const {status, length, stream} = await postJson(v.url, {
       signal: ctrl.signal,

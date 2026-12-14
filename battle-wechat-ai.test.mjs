@@ -121,13 +121,13 @@ test('malformed provider or model in cloud config fails closed before reservatio
   assert.equal(fetch.mock.callCount(), 0); assert.equal(db.list(ops).length, 0); assert.equal(db.list(quotas).length, 0);
 });
 
-function assertMessagesWire(call, url, model, key) {
+function assertMessagesWire(call, url, model, key, budget) {
   const [target, opts] = call.arguments, headers = new Headers(opts.headers), body = JSON.parse(opts.body);
   assert.equal(target, url); assert.equal(body.model, model);
   assert.equal(headers.get('x-api-key'), key); assert.equal(headers.get('anthropic-version'), '2023-06-01');
   assert.equal(headers.get('authorization'), null); assert.equal(opts.redirect, 'error'); assert.equal(opts.method, 'POST');
   assert.deepEqual(body.messages, [{ role: 'user', content: prompt }]);
-  assert.equal(body.stream, false); assert.ok(body.max_tokens <= 2048);
+  assert.equal(body.stream, false); assert.equal(body.max_tokens, budget);
   return body;
 }
 const miniUrl = 'https://api.minimax.cn/anthropic/v1/messages';
@@ -135,11 +135,11 @@ const miniUrl = 'https://api.minimax.cn/anthropic/v1/messages';
 test('all four AI kinds use DeepSeek on MiniMax even when every vendor has credentials', async t => {
   const { db, fetch } = setup(t);
   process.env.OPENAI_API_KEY = 'private-openai-key';
-  for (const [kind, result] of [['decision', decision], ['coach', coach], ['range', { text: 'AA' }], ['recommend', { text: 'KK' }]]) {
+  for (const [kind, result, budget] of [['decision', decision, 4096], ['coach', coach, 1200], ['range', { text: 'AA' }, 2048], ['recommend', { text: 'KK' }, 2048]]) {
     fetch.mock.mockImplementation(() => reply(result.text || JSON.stringify(result)));
     const args = result.text ? { prompt } : input;
     assert.deepEqual(await ai(db, owner, { ...args, kind, requestId: randomUUID() }), result);
-    assertMessagesWire(fetch.mock.calls.at(-1), miniUrl, deepSeek.model, 'private-mini-key');
+    assertMessagesWire(fetch.mock.calls.at(-1), miniUrl, deepSeek.model, 'private-mini-key', budget);
   }
   assert.equal(fetch.mock.callCount(), 4);
 });
@@ -172,7 +172,7 @@ test('configured MiniMax and Bailian models: fixed wire, public reply, correlate
     });
     const req = { ...input, kind, requestId: randomUUID() };
     assert.deepEqual(await ai(db, owner, req), result);
-    assert.match(assertMessagesWire(fetch.mock.calls.at(-1), url, model, key).system, /策略摘要/);
+    assert.match(assertMessagesWire(fetch.mock.calls.at(-1), url, model, key, 1200).system, /策略摘要/);
     assert.deepEqual(await ai(db, owner, req), result);
     assert.deepEqual(db.list(feedback).at(-1), { ...db.list(feedback).at(-1), owner, handId, seq: 3, requestId: req.requestId,
       kind, status: 'ok', rationale: result.rationale, comment: result.comment || '' });
@@ -186,7 +186,7 @@ test('configured MiniMax and Bailian models: fixed wire, public reply, correlate
 test('switch to OpenAI replays completed requests without spending; fresh IDs use the new model', async t => {
   const { db, fetch } = setup(t), config = mutableConfig(t);
   assert.deepEqual(await ai(db, owner, input), decision);
-  assertMessagesWire(fetch.mock.calls[0], miniUrl, deepSeek.model, 'private-mini-key');
+  assertMessagesWire(fetch.mock.calls[0], miniUrl, deepSeek.model, 'private-mini-key', 4096);
 
   process.env.OPENAI_API_KEY = 'private-openai-key';
   const selected = { provider: 'openai', model: 'gpt-6.3-astra' };
@@ -328,7 +328,7 @@ test('without fetch, HTTPS posts authenticated JSON to MiniMax and replays the c
   assert.equal(req.end.mock.callCount(), 1);
   const body = JSON.parse(req.end.mock.calls[0].arguments[0]);
   assert.equal(body.model, deepSeek.model); assert.equal(body.stream, false);
-  assert.match(body.system, /策略摘要/); assert.equal(body.max_tokens, 1200);
+  assert.match(body.system, /策略摘要/); assert.equal(body.max_tokens, 4096);
   assert.deepEqual(body.messages, [{ role: 'user', content: prompt }]);
   assert.deepEqual(events, [['info', 'POKER_AI_REQUEST', input.kind, deepSeek.provider, deepSeek.model], ['https']]);
   assert.equal(db.list(quotas)[0].count, 1); assert.equal(db.list(feedback).length, 1);
