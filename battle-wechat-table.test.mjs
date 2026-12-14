@@ -287,8 +287,11 @@ test('archive failures retain settlement, block replacement and repair on origin
   const v=await f.start(), req=cmd(v);
   await assert.rejects(f.call('table-end',req),/archive down/);
   const settled=await f.get(); safe(settled); assert.equal(settled.hand.result.reason,engine.RESIGN);
+  assert.deepEqual(await f.call('table-get',{activeOnly:true}),{version:settled.version,hand:null});
   await assert.rejects(f.start('utg',settled.version),/archive down/);
   fail=false;
+  assert.deepEqual(await f.call('table-get',{activeOnly:true}),{version:settled.version,hand:null});
+  assert.equal(f.saved.length,1);
   assert.deepEqual(await f.call('table-end',req),settled);
   assert.deepEqual(await f.call('table-end',req),settled);
   assert.equal(f.saved.length,1); assert.notEqual((await f.start('utg',settled.version)).hand.handId,v.hand.handId);

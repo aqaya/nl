@@ -72,7 +72,14 @@ test('real arena resumes only the server projection after cold start and sends v
   await second.page.endHand(false); assert.equal(second.calls.at(-1).route,'table-end');
   assert.ok(second.page.hand.result);assertPublic(second.page.hand);
   assert.deepEqual(env.storage.get(key),stale); assert.deepEqual([...env.storage.keys()].sort(),['poker:auth:v1',key].sort());
-  second.page.onUnload();
+  const endVersion=second.page.version; second.page.onUnload();
+  const third=mount(env); await third.page.onShow();
+  assert.deepEqual(third.calls.map(c=>c.route),['session','table-get']);
+  assert.deepEqual(third.calls.at(-1).input,{activeOnly:true});
+  assert.equal(third.page.version,endVersion); assert.equal(third.page.hand,null);
+  assert.equal(third.page.data.stats.hands,0); assert.equal(third.page.data.rows.length,0);
+  await third.page.start(); assert.equal(third.calls.at(-1).input.version,endVersion);
+  assert.notEqual(third.page.hand.handId,handId); third.page.onUnload();
 });
 
 test('account switch on a cold device cannot recover the prior account’s table or use a stale token',async () => {

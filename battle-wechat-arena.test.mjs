@@ -141,7 +141,8 @@ function mount(tag='owner-a') {
   const service = {ready:()=>true,currentTag:()=>state.tag,async session(refresh){assert.equal(refresh,true); if(!state.tag) throw Error('未登录');return state.tag;},
     api(route,input,owner){
       assert.ok(state.tag); assert.equal(owner,state.tag); assert.ok(route in fields);
-      assert.deepEqual(Object.keys(input).sort(),[...fields[route],...(route==='table-get'?[]:['version','requestId'])].sort());
+      if(route==='table-get' && input.activeOnly) assert.deepEqual(Object.entries(input),[['activeOnly',true]]);
+      else assert.deepEqual(Object.keys(input).sort(),[...fields[route],...(route==='table-get'?[]:['version','requestId'])].sort());
       if(route!=='table-get') {assert.ok(isHistoryId(input.requestId));assert.ok(!ids.has(input.requestId));ids.add(input.requestId);}
       return new Promise((resolve,reject)=>calls.push({route,input,owner,resolve,reject}));
     }};
@@ -192,7 +193,7 @@ test('one next per bot/expired hero; no local time card, timeout, opponent ratio
   assert.ok(!p.data.rows[1].hasNote);assert.ok(!JSON.stringify(p.data).includes('PRIVATE'));
   m.think();while(!h.result)move(h,'fold');await m.respond('table-next',view('e',h));
   assert.equal(m.timers.size+m.intervals.size,0);assert.equal(p.data.settled,true);assert.equal(p.data.table.filter(s=>s.cards==='暗牌').length,5);
-  assert.equal(p.data.stats.hands,1);p.onHide();await m.show(view('e',h));assert.equal(p.data.stats.hands,1);p.onUnload();
+  assert.equal(p.data.stats.hands,1);p.onHide();await m.show(view('e',null));assert.equal(p.data.stats.hands,1);assert.equal(p.data.settled,false);p.onUnload();
 });
 
 test('stop requires scoring confirmation; early exit waits for end acknowledgement before starting once',async()=>{
@@ -210,6 +211,13 @@ test('hidden mutations are fenced; reconnect waits for same-owner command then r
   p.onShow();p.connect();stale();await flush();assert.equal(calls.length,2);
   move(h);next.resolve(view('b',h));await flush();assert.equal(calls.length,3);assert.equal(p.data.hasHand,false);
   await m.respond('table-get',view('b',h));assert.equal(p.hand.actions.length,1);p.onUnload();
+});
+
+test('manual reconnection can still confirm a settlement after losing the command response',async()=>{
+  const m=mount(),{p,calls}=m,h=rig();await m.show(view('a',h));m.stop();m.modal().success({confirm:true});
+  calls.at(-1).reject(Error('回包丢失'));await flush();assert.equal(p.data.mode,'blocked');
+  const read=p.connect(tap({}));await flush();assert.deepEqual(Object.keys(calls.at(-1).input),[]);
+  resign(h);await m.respond('table-get',view('b',h));await read;assert.equal(p.data.settled,true);p.onUnload();
 });
 
 test('409 refreshes without replay; disconnect clears controls and never takes over play',async()=>{
@@ -232,6 +240,14 @@ test('guest practice is explicit, private, memory-only and never migrated on log
   p.toggle(tap({hand:p.hand.handId,seq:2}));assert.equal(p.data.rows[1].note,'');const old=p.hand;m.end();assert.ok(old.result);assert.notEqual(p.hand.handId,old.handId);
   const next=p.hand;p.onHide();await m.show();assert.equal(p.hand,next);assert.equal(p.data.stats.hands,1);assert.equal(calls.length,0);
   p.onHide();state.tag='owner-b';await m.show(view('',null));assert.equal(calls.length,1);assert.equal(p.hand,null);assert.equal(p.data.stats.hands,0);p.onUnload();
+});
+
+test('returning to offline practice clears a settled hand without dealing or counting it again',async()=>{
+  const m=mount(''), {p}=m;await m.show();p.useOffline();p.changeSeat({detail:{value:2}});p.start();
+  m.stop();m.modal().success({confirm:true});assert.equal(p.data.settled,true);
+  const old=p.hand.handId;p.onHide();await m.show();
+  assert.equal(p.hand,null);assert.equal(p.data.hasHand,false);assert.equal(p.data.stats.hands,1);assert.equal(p.data.rows.length,0);
+  p.start();assert.notEqual(p.hand.handId,old);assert.deepEqual(m.calls,[]);p.onUnload();
 });
 
 test('offline foreground resume honors original deadline and grants at most one time card',async()=>{

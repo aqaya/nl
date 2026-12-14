@@ -53,19 +53,23 @@ Page({
     this.setData({...emptyTable,mode,status,stats:emptyStats(),lastSave:''});
   },
   block(message) { this.conceal('blocked',message); },
-  onShow() { this.visible = true; return this.connect(); },
-  onHide() { this.visible = false; this.conceal('loading','正在核验账号…'); },
+  onShow() { this.visible = true; return this.connect(true); },
+  onHide() {
+    this.visible = false;
+    if (this.owner === '' && this.hand?.result) this.hand = null;
+    this.conceal('loading','正在核验账号…');
+  },
   onUnload() { this.onHide(); wx.offNetworkStatusChange?.(this.networkChange); this.resetOwner(null); },
-  connect() {
+  connect(activeOnly = false) {
     if (!this.visible || this.connecting) return this.connecting;
     this.conceal('loading','正在核验账号…');
     const visit = this.visit;
     this.connecting = Promise.resolve().then(() => {
-      if (visit === this.visit) return this.loadTable(visit);
+      if (visit === this.visit) return this.loadTable(visit,activeOnly === true);
     }).finally(() => { if (visit === this.visit) this.connecting = null; });
     return this.connecting;
   },
-  async loadTable(visit) {
+  async loadTable(visit,activeOnly) {
     let tag;
     try {
       if (!service.ready()) throw Error('尚未配置微信云开发。');
@@ -85,7 +89,7 @@ Page({
       if (this.pending?.tag === tag) await this.pending.work.catch(() => {});
       if (visit !== this.visit || !this.checkOwner(tag)) return;
       if (this.disconnected) throw Error('网络已断开，请重连。');
-      const view = await service.api('table-get',{},tag);
+      const view = await service.api('table-get',activeOnly ? {activeOnly:true} : {},tag);
       if (visit !== this.visit || !this.checkOwner(tag)) return;
       this.setData({mode:'online'}); this.accept(view);
     } catch (e) { if (visit === this.visit) this.block(e.message || '无法读取云端牌局，请重连。'); }

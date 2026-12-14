@@ -85,12 +85,12 @@ test('settings reports legacy data only to its owner; retries cannot send, clear
   storage.set(slot,{hand,dirty:true}); storage.set(queue,hand);
   for (const route of ['live-get','live-put','save']) await assert.rejects(service.api(route,{hand},a),{status:410});
   await settings.onShow(); assert.match(settings.data.legacyNotice,/保留.*不会上传/);
-  await settings.retry(); assert.equal(env.calls.at(-1).route,'table-get');assert.deepEqual(env.calls.at(-1).input,{});
+  await settings.retry(); assert.equal(env.calls.at(-1).route,'table-get');assert.deepEqual(env.calls.at(-1).input,{activeOnly:true});
   assert.match(settings.data.message,/云端.*归档/); assert.equal(rows.has('poker_hands'),false);
   env.online=false; await assert.rejects(live.open(a),/连接云服务/);
   env.online=true; await service.logout();env.owner='B';await service.login();await settings.onShow();
   assert.equal(settings.data.legacyNotice,''); assert.equal(live.legacyNotice(a),'');
-  await settings.retry(); assert.deepEqual(env.calls.at(-1).input,{});
+  await settings.retry(); assert.deepEqual(env.calls.at(-1).input,{activeOnly:true});
   assert.deepEqual(storage.get(slot),{hand,dirty:true}); assert.deepEqual(storage.get(queue),hand);
   assert.ok(env.calls.every(c=>!['live-get','live-put','save'].includes(c.route)));
 });

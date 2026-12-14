@@ -22,7 +22,9 @@ const fields = {
   'table-next': ['version','requestId','handId'], 'table-end': ['version','requestId','handId'],
 };
 function validate(owner, route, input) {
-  if (!ownerId(owner) || !Object.hasOwn(fields,route) || !exact(input,fields[route])) bad();
+  if (!ownerId(owner) || !Object.hasOwn(fields,route)) bad();
+  if (route === 'table-get' && exact(input,['activeOnly']) && input.activeOnly === true) return;
+  if (!exact(input,fields[route])) bad();
   if (route === 'table-get') return;
   if (!id(input.requestId) || typeof input.version !== 'string' || input.version.length > 64) bad();
   if (route === 'table-start') {
@@ -47,9 +49,10 @@ function arm(h) {
   h.decisionId = !h.result && h.actor !== h.heroPos ? randomUUID() : null;
 }
 const pick = (obj, keys) => Object.fromEntries(keys.map(k => [k, obj[k]]));
-function view(row) {
+function view(row, activeOnly = false) {
   if (!row) return {version:'', hand:null};
   const h = JSON.parse(row.json);
+  if (activeOnly && h.result) return {version:row.version, hand:null};
   return {version:row.version, hand:{...pick(h,['handId','startedAt','heroPos','street','actor','board','pot','highBet','minRaise','turnSeq','deadline','timeCardUsed']),
     seats:h.seats.map(s => ({...pick(s,['pos','startStack','stack','contributed','totalContrib','folded','allIn','hasActed']), holeCards:s.pos === h.heroPos ? s.holeCards : []})),
     actions:h.actions.map(a => pick(a,['seq','street','pos','action','amount','source','board','pot','stacks'])),
@@ -85,7 +88,7 @@ async function table(deps, route, input) {
     if (route === 'table-get') {
       // The terminal view remains available even if the archive is temporarily down.
       if (row?.pendingArchive) { try { await publish(deps,row); } catch { /* next get/start/command retries */ } }
-      return view(row);
+      return view(row,input.activeOnly);
     }
     await publish(deps,row);
   }
