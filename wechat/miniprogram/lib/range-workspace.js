@@ -49,12 +49,6 @@ function randomStage(board, stage, rng = Math.random) {
   targets.forEach(i => { next[i] = pool.splice(Math.floor(rng() * pool.length),1)[0]; });
   return next;
 }
-function randomRange() {
-  const pool = HANDS.slice(), out = [];
-  const n = 4 + Math.floor(Math.random() * 12);
-  while (out.length < n) out.push(pool.splice(Math.floor(Math.random() * pool.length),1)[0]);
-  return out.join(', ');
-}
 function newWorkspace() {
   return {grid:{}, table:{}, counts:{}, used:{}, board:['','','','',''], seeded:false};
 }
@@ -128,4 +122,4 @@ function recommendation(w,text) {
   }
   return kept;
 }
-module.exports = {HANDS, DECK, PRESET_POS, ACTIONS, labels, fmt, pctOf, baseOf, actionOf, freq, assign, rangeFrom, serializePreset, preset, lookup, randomStage, randomRange, newWorkspace, syncFromGrid, syncToGrid, resetTable, removeHand, tableRow, breakdown, blockers, gridStats, recommendation};
+module.exports = {HANDS, DECK, PRESET_POS, ACTIONS, labels, fmt, pctOf, baseOf, actionOf, freq, assign, rangeFrom, serializePreset, preset, lookup, randomStage, newWorkspace, syncFromGrid, syncToGrid, resetTable, removeHand, tableRow, breakdown, blockers, gridStats, recommendation};

@@ -1,34 +1,24 @@
 <view class="workspace">
-  <view class="mast"><view><text class="eyebrow">NO LIMIT · RANGE LAB</text><view class="headline">范围分析</view></view><button class="tools" bindtap="openTools">进入工具箱 ›</button></view>
+  <view class="mast"><view><text class="eyebrow">NO LIMIT · RANGE LAB</text><view class="headline">范围分析</view></view></view>
   <view class="tabs"><button wx:for="{{tabs}}" wx:key="id" class="tab {{tab===item.id?'active':''}}" data-id="{{item.id}}" bindtap="goTab">{{item.label}}</button></view>
-  <view class="summary"><view><text class="number">{{gridCount}}</text> 种手牌</view><view><text class="number">{{gridCombos}}</text> / 1326</view><view><text class="number">{{gridPct}}%</text> 矩阵范围</view></view>
-  <view class="feedback" wx:if="{{feedback}}" aria-live="polite">{{feedback}}</view>
+  <view class="summary" wx:if="{{tab!=='tools'}}"><view><text class="number">{{gridCount}}</text> 种手牌</view><view><text class="number">{{gridCombos}}</text> / 1326</view><view><text class="number">{{gridPct}}%</text> 矩阵范围</view></view>
+  <view class="feedback" wx:if="{{feedback && tab!=='tools'}}" aria-live="polite">{{feedback}}</view>
 
-  <block wx:if="{{tab==='matrix'}}">
-    <view class="panel wide"><view class="title">手牌矩阵</view>
-      <view class="chips"><button class="{{brush==='cycle'?'chosen':''}}" data-id="cycle" bindtap="setBrush">循环</button><button wx:for="{{actions}}" wx:key="id" class="brush {{item.id}} {{brush===item.id?'chosen':''}}" data-id="{{item.id}}" bindtap="setBrush">{{item.label}}</button></view>
-      <view class="options"><label>动作频率 %</label><input class="numeric" type="digit" data-key="weight" value="{{weight}}" bindinput="field"/><label>矩形填色</label><switch checked="{{rectangle}}" bindchange="rectangle" color="#16735b"/></view>
-      <view class="matrix" id="matrix" catchtouchmove="paintMove" bindtouchend="paintEnd" bindtouchcancel="paintCancel"><view wx:for="{{cells}}" wx:key="h" class="hand" style="background:{{item.bg}}" data-i="{{index}}" bindtouchstart="paintStart">{{item.h}}</view></view>
-      <view class="foot"><text class="help">点按切换动作，滑动批量填色。上三角同花，下三角异花。</text><button bindtap="clearGrid">清空矩阵</button></view>
-    </view>
-    <view class="panel"><view class="title">快速添加</view><input class="entry" maxlength="-1" data-key="quick" value="{{quick}}" bindinput="field" bindconfirm="quickAdd" placeholder="JJ+, A2s-A5s, KQs:50, AKo"/><view class="chips"><button class="primary" bindtap="quickAdd">按当前动作应用</button><button bindtap="randomQuick">随机范围</button></view><view class="help">不覆盖其他手牌；显式频率优先于画笔，循环模式默认加注。</view></view>
-  </block>
-
-  <block wx:if="{{tab==='charts'}}">
-    <view class="panel"><view class="eyebrow">01 / CHARTS</view><view class="title">内置训练范围</view>
+  <block wx:if="{{tab==='preflop'}}">
+    <view class="panel"><view class="title">内置训练范围</view>
       <picker range="{{games}}" range-key="label" value="{{gameIdx}}" data-key="game" bindchange="picker"><view class="pick"><text>桌型与筹码</text><text>{{games[gameIdx].label}} ›</text></view></picker>
       <picker range="{{seats}}" range-key="label" value="{{seatIdx}}" data-key="pos" bindchange="picker"><view class="pick"><text>位置</text><text>{{seats[seatIdx].label}} ›</text></view></picker>
       <picker range="{{situations}}" range-key="label" value="{{sitIdx}}" data-key="sit" bindchange="picker"><view class="pick"><text>行动场景</text><text>{{situations[sitIdx].label}} ›</text></view></picker>
       <view class="help" wx:if="{{sitIdx===0}}">首入池加注：前位全部弃牌，只加注或弃牌。教学基线，不考虑特殊 ICM，并非求解器输出。</view>
       <button class="primary full" bindtap="applyChart">应用建议到矩阵</button>
     </view>
-    <view class="panel"><view class="eyebrow">02 / ADVISOR</view><view class="title">自然语言顾问</view>
-      <input class="entry" data-key="nl" maxlength="1000" value="{{nl}}" bindinput="field" bindconfirm="analyzeNL" placeholder="例如：MTT 15BB HJ 开池"/>
-      <view class="options"><label>复杂场景使用云端 AI</label><switch checked="{{cloudAI}}" bindchange="setAI" color="#16735b"/></view>
-      <view class="help">标准开池直接查表。启用后，自定义描述与场景会发送到云端；不可用时尝试内置建议。</view>
-      <view class="chips"><button class="primary" loading="{{busyAI}}" disabled="{{busyAI}}" bindtap="analyzeNL">解析并应用</button><button bindtap="openSettings">云端模型设置 ›</button></view>
+    <view class="panel wide"><view class="title">手牌矩阵</view>
+      <view class="chips"><button class="{{brush==='cycle'?'chosen':''}}" data-id="cycle" bindtap="setBrush">循环</button><button wx:for="{{actions}}" wx:key="id" class="brush {{item.id}} {{brush===item.id?'chosen':''}}" data-id="{{item.id}}" bindtap="setBrush">{{item.label}}</button></view>
+      <view class="options"><label>动作频率 %</label><input class="numeric" type="digit" data-key="weight" value="{{weight}}" bindinput="field"/><label>矩形填色</label><switch checked="{{rectangle}}" bindchange="rectangle" color="#16735b"/></view>
+      <view class="matrix" id="matrix" catchtouchmove="paintMove" bindtouchend="paintEnd" bindtouchcancel="paintCancel"><view wx:for="{{cells}}" wx:key="h" class="hand" style="background:{{item.bg}}" data-i="{{index}}" bindtouchstart="paintStart">{{item.h}}</view></view>
+      <view class="foot"><text class="help">点按切换动作，滑动批量填色。上三角同花，下三角异花。</text><button bindtap="clearGrid">清空矩阵</button></view>
     </view>
-    <view class="panel"><view class="eyebrow">03 / PRESETS</view><view class="title">我的快捷开池表</view><view class="help">6 人桌 100BB。保存仅保留加注频率 ≥50% 的牌，载入时为纯加注。标签为开池组合数 / 1326。</view>
+    <view class="panel"><view class="title">我的快捷开池表</view><view class="help">6 人桌 100BB。保存仅保留加注频率 ≥50% 的牌，载入时为纯加注。标签为开池组合数 / 1326。</view>
       <view class="pref" wx:for="{{presets}}" wx:key="id"><view><text class="strong">{{item.label}} · {{item.pct}}%</text><text class="tag">{{item.custom?'我的':'出厂'}}</text></view><view class="chips"><button disabled="{{prefBusy}}" data-id="{{item.id}}" bindtap="loadPreset">载入</button><button disabled="{{prefBusy || !prefReady}}" data-id="{{item.id}}" bindtap="savePreset">保存当前</button></view></view>
       <view class="help">{{prefStatus}}</view><view class="chips"><button disabled="{{prefBusy}}" bindtap="readPrefs">重读云端</button><button disabled="{{prefBusy || !prefReady}}" bindtap="resetPresets">恢复出厂</button></view>
     </view>
@@ -59,6 +49,8 @@
     <view class="panel"><view class="title">阻塞与命中</view><view>矩阵合法组合 {{legal}} · 未计入 {{missing}}</view><view class="help">以下为未被阻塞组合的加权命中率，并非摊牌胜率。至少需要三张公共牌。</view><view class="metrics"><view wx:for="{{metrics}}" wx:key="id"><text>{{item.label}}</text><text class="strong">{{item.value}}</text></view></view></view>
     <view class="panel"><view class="title">更新分解表组合数</view><view class="help">总数 = 理论组合 × 频率 − 被阻塞组合（最低 0）。例如 AKs:50 在 A♠ 7♦ 2♣ 上总数为 1。扣阻会覆盖手工设置，使用数始终不超过总数。</view><view class="chips"><button class="primary" data-op="apply" bindtap="block">扣除阻塞组合</button><button data-op="clear" bindtap="block">还原组合数</button></view></view>
   </block>
+
+  <view wx:if="{{tab==='tools'}}" class="panel toolbox"><view class="title">工具箱</view><view class="tool-list"><button wx:for="{{tools}}" wx:key="id" data-id="{{item.id}}" bindtap="openTool">{{item.title}} ›</button></view></view>
 
   <view class="backdrop" wx:if="{{editor}}"><view class="sheet"><view class="title">编辑分解表 · {{editor.old}}</view><view class="options"><label>手牌</label><input class="numeric handinput" value="{{editor.hand}}" data-key="hand" bindinput="editField"/><button bindtap="randomHand">随机手牌</button></view>
     <view class="chips"><button wx:for="{{actions}}" wx:key="id" class="{{editor.action===item.id?'chosen':''}}" data-id="{{item.id}}" bindtap="editAction">{{item.label}}</button><button class="{{editor.action==='none'?'chosen':''}}" data-id="none" bindtap="editAction">中性</button></view>

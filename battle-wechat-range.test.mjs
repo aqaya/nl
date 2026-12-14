@@ -15,6 +15,7 @@ const W = req('../../lib/range-workspace');
 const C = req('../../lib/range-charts');
 const read = name => readFileSync(new URL(name,import.meta.url),'utf8');
 const pageSource = read('./wechat/miniprogram/pages/analysis/index.js');
+const template = read('./wechat/miniprogram/pages/analysis/index.wxml');
 const evt = (dataset = {},value) => ({currentTarget:{dataset},detail:{value}});
 const touch = (i,x,y) => ({...evt({i}),changedTouches:[{clientX:x,clientY:y}]});
 function harness(api = async () => ({presets:{}})) {
@@ -29,6 +30,11 @@ function harness(api = async () => ({presets:{}})) {
   }};
   page.onLoad();
   return {p:page,rect:() => measured({top:80,left:10,width:260,height:260}), confirm:() => modal.success({confirm:true}), get route(){return navigation;}};
+}
+function openTableWithGrid(p, range) {
+  p.w.grid = W.rangeFrom(range);
+  p.goTab(evt({id:'table'}));
+  p.tableOp(evt({op:'pull'}));
 }
 function deferredReply() { let resolve; const promise = new Promise(r => { resolve = r; }); return {promise,resolve}; }
 const macChrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -56,10 +62,11 @@ test('all modes, seats and selectable non-RFI situations resolve using the web H
   assert.deepEqual(p.data.seats.map(s=>s.id),['btn','bb']); assert.equal(p.scenario().pos,'btn');
 });
 
-test('native matrix: quick add, weighted cycle, continuous paint, shrinking rectangle and cancellation', () => {
-  const app=harness(), p=app.p; p.setData({quick:'AA:50,AKs:25,QAo',weight:'60'}); p.quickAdd();
-  assert.deepEqual(p.w.table,p.w.grid); assert.equal(p.data.gridCombos,11.2);
-  p.paintStart(touch(0,20,90)); p.paintEnd(touch(0,20,90));
+test('native matrix: first stroke seeds the table, weighted cycle, continuous paint, shrinking rectangle and cancellation', () => {
+  const app=harness(), p=app.p;
+  p.field(evt({key:'weight'},'50')); p.paintStart(touch(0,20,90)); p.paintEnd(touch(0,20,90));
+  assert.deepEqual(p.w.table,{AA:'raise:50'}); assert.deepEqual(p.w.table,p.w.grid); assert.equal(p.data.gridCombos,3);
+  p.field(evt({key:'weight'},'60')); p.paintStart(touch(0,20,90)); p.paintEnd(touch(0,20,90));
   assert.equal(p.w.grid.AA,'call:60'); assert.equal(p.w.table.AA,'raise:50');
   p.setBrush(evt({id:'allin'})); p.paintStart(touch(1,40,90)); p.paintMove(touch(1,100,90)); app.rect(); p.paintEnd(touch(1,100,90));
   assert.deepEqual(W.HANDS.slice(1,5).map(h=>p.w.grid[h]), Array(4).fill('allin:60'));
@@ -67,12 +74,21 @@ test('native matrix: quick add, weighted cycle, continuous paint, shrinking rect
   p.paintMove(touch(0,80,130)); p.paintMove(touch(0,40,110)); p.paintEnd(touch(0,40,110));
   assert.ok(!p.w.grid.AA && !p.w.grid.AKs); assert.equal(p.w.grid.AQs,'allin:60');
   const prev={...p.w.grid}; p.paintStart(touch(2,60,90)); app.rect(); p.paintCancel(); assert.deepEqual(p.w.grid,prev);
-  p.randomQuick(); assert.ok(parseRangeString(p.data.quick).size>=4); p.openTools(); assert.equal(app.route,'/tools/pages/index/index?tool=rankings');
+});
+
+test('toolbox tab lists all 15 destinations without leaving the workspace until a tool is selected', () => {
+  const app=harness(), p=app.p; p.applyChart(); const grid={...p.w.grid};
+  p.goTab(evt({id:'tools'})); assert.equal(app.route,undefined);
+  assert.equal(new Set(p.data.tools.map(t=>t.id)).size,15);
+  for (const {id} of p.data.tools) {
+    p.openTool(evt({id})); assert.equal(app.route,'/tools/pages/index/index?tool='+id);
+  }
+  p.goTab(evt({id:'preflop'})); assert.deepEqual(p.w.grid,grid);
 });
 
 test('independent breakdown editing, blocker/weight order, sync, usage, filtering and neutral reset', () => {
-  const {p}=harness(); p.setData({quick:'AA, AKs:50, AKo:25'}); p.quickAdd();
-  p.goTab(evt({id:'table'})); p.w.board=['As','7d','2c','','']; p.render();
+  const {p}=harness(); openTableWithGrid(p,'AA, AKs:50, AKo:25');
+  p.w.board=['As','7d','2c','','']; p.render();
   assert.equal(p.data.possible,4); // AA 6-3; AKs 4×.5-1; AKo 12×.25-3
   p.tableOp(evt({op:'all'})); assert.equal(p.data.used,4);
   p.edit(evt({h:'AKs'})); p.editField(evt({key:'raw'},'1')); p.commitEdit(); assert.equal(p.data.used,3.5);
@@ -87,7 +103,7 @@ test('independent breakdown editing, blocker/weight order, sync, usage, filterin
 });
 
 test('batch selection/counts respect table membership, hand-specific limits and surviving edits on sync', () => {
-  const {p}=harness(); p.setData({quick:'AA, AKs:50, AKo'}); p.quickAdd(); p.goTab(evt({id:'table'}));
+  const {p}=harness(); openTableWithGrid(p,'AA, AKs:50, AKo');
   p.toggleBatch(); p.randomBatch(); assert.ok(Object.keys(W.rangeFrom(p.data.batchRange)).every(h=>h in p.w.table));
   p.setData({batchRange:'AKs, AKo, 72o'}); p.applyBatch(evt({op:'select'}));
   p.setData({batchCount:'7',batchRange:''}); p.applyBatch(evt({op:'count'}));
@@ -122,23 +138,62 @@ test('legacy presets read-only projection, owner read/merge/write, empty save, r
   late.resolve({presets:{utg:'AA'}});await pending;assert.equal(p.data.prefReady,false);assert.equal(p.data.presets[0].custom,false);assert.match(p.data.prefStatus,/offline/);
 });
 
-test('NL and optional AI: local standard RFI, custom mixed range, offline fallback, validated top-70 and late replies', async () => {
-  const calls=[]; let reply; const {p}=harness(async(route,input)=>{ if(route==='prefs-get') return {presets:{}}; calls.push(input);return {text:await reply()}; });await p.onShow();
-  p.setAI(evt({},true));
-  for(const [nl,game,pos] of [['9人 UTG+1 RFI','9max-100bb','utg1'],['MTT 15BB HJ 开池','mtt-15bb','hj'],['HU 25BB 小盲开池','hu-25bb','btn']]) {
-    p.setData({nl}); await p.analyzeNL();assert.deepEqual(p.scenario(),{game,pos,sit:'open'});assert.deepEqual(p.w.grid,W.rangeFrom(C.OPEN_RANGES[game][pos]));
+test('breakdown top-70 validates weighted recommendations and ignores late replies after edits', async () => {
+  const calls=[]; let reply;
+  const {p}=harness(async(route,input)=>{
+    if(route==='prefs-get') return {presets:{}};
+    calls.push([route,input.kind]); return {text:await reply};
+  });
+  await p.onShow(); openTableWithGrid(p,'AA, KQs:50');
+  reply=JSON.stringify({AA:0,KQs:1,'72o':12}); await p.top70();
+  assert.deepEqual(calls,[['ai','recommend']]); assert.deepEqual(p.w.table,{KQs:'raise:50'});
+  assert.equal(W.tableRow(p.w,'KQs').effective,1); assert.equal(p.w.used.KQs,true);
+  assert.deepEqual(p.w.grid,{AA:'raise',KQs:'raise:50'});
+  reply='{"72o":12}'; await p.top70(); assert.equal(W.tableRow(p.w,'KQs').effective,1); assert.match(p.data.feedback,/未改变/);
+  const late=deferredReply(); reply=late.promise; const pending=p.top70(); p.tableOp(evt({op:'none'}));
+  late.resolve('{"KQs":0}'); await pending;
+  assert.deepEqual(p.w.table,{KQs:'raise:50'}); assert.equal(p.data.used,0); assert.equal(p.data.busyAI,false);
+});
+
+// Only inspect controls inside the requested tab, including nested conditional blocks.
+function tabMarkup(id) {
+  let start, depth=0;
+  for (const match of template.matchAll(/<\/?block\b[^>]*>/g)) {
+    const tag=match[0];
+    if (!depth && !new RegExp(`tab\\s*===\\s*'${id}'`).test(tag)) continue;
+    if (!depth) start=match.index;
+    depth+=tag.startsWith('</') ? -1 : 1;
+    if (!depth) return template.slice(start,match.index);
   }
-  assert.equal(calls.length,0);p.setData({nl:'HU BTN 对手特别紧，开到 4bb'});reply=()=> '```\nAA, KQs:50\n```'; await p.analyzeNL();assert.equal(calls[0].kind,'range');assert.deepEqual(p.w.grid,{AA:'raise',KQs:'raise:50'});
-  p.tableOp(evt({op:'pull'}));reply=()=>JSON.stringify({AA:0,KQs:1,'72o':12});await p.top70();assert.equal(calls.at(-1).kind,'recommend');assert.deepEqual(p.w.table,{KQs:'raise:50'});assert.equal(W.tableRow(p.w,'KQs').effective,1); assert.equal(p.w.used.KQs,true);
-  reply=()=>'{"72o":12}';await p.top70();assert.equal(W.tableRow(p.w,'KQs').effective,1);assert.match(p.data.feedback,/未改变/);
-  const deferred=deferredReply();reply=()=>deferred.promise;const pending=p.top70();p.tableOp(evt({op:'none'}));deferred.resolve('{"KQs":0}');await pending;assert.equal(p.w.table.KQs,'raise:50');
-  p.setData({nl:'BTN 加注到五倍'});reply=()=>{throw Error('timeout');};await p.analyzeNL();assert.match(p.data.feedback,/回退/);assert.deepEqual(p.w.grid,W.rangeFrom(C.OPEN_RANGES['hu-25bb'].btn));
+  assert.fail(`No complete WXML block for tab ${id}`);
+}
+
+test('default preflop tab contains chart, editable matrix and presets; table and board remain separate', () => {
+  const {p}=harness();
+  assert.equal(p.data.tab,'preflop');
+  assert.deepEqual(p.data.tabs.map(({id,label})=>[id,label]),[
+    ['preflop','翻前范围表'],['table','分解表'],['board','牌面分析'],['tools','工具箱']
+  ]);
+  assert.deepEqual(p.data.cells.map(c=>c.h),W.HANDS);
+  const preflop=tabMarkup('preflop');
+  for (const name of ['picker','applyChart','paintStart','paintMove','paintEnd','paintCancel','loadPreset','savePreset']) {
+    assert.match(preflop,new RegExp(`(?:bind|catch)\\w+="${name}"`));
+  }
+  assert.match(tabMarkup('table'),/bindtap="top70"/); assert.match(tabMarkup('board'),/bindtap="openSlot"/);
+});
+
+test('quick range and natural-language advisor entries are removed from the analysis page', () => {
+  const {p}=harness();
+  for (const name of ['quickAdd','randomQuick','analyzeNL','setAI']) {
+    assert.equal(p[name],undefined,name); assert.doesNotMatch(template,new RegExp(`\\b${name}\\b`));
+  }
+  assert.doesNotMatch(template,/快速添加|自然语言顾问|data-key="(?:quick|nl)"|checked="{{cloudAI}}"/);
 });
 
 test('all native template event bindings resolve to actual Page methods', () => {
-  const source=read('./wechat/miniprogram/pages/analysis/index.wxml'), {p}=harness();
-  for(const [,name] of source.matchAll(/\b(?:bind|catch)\w+="(\w+)"/g))assert.equal(typeof p[name],'function',name);
-  assert.ok(!source.includes('web-view'));
+  const {p}=harness();
+  for(const [,name] of template.matchAll(/\b(?:bind|catch)\w+="(\w+)"/g))assert.equal(typeof p[name],'function',name);
+  assert.ok(!template.includes('web-view'));
 });
 
 // Exercise the unchanged HTML in a real browser, not a second copy of the chart data.

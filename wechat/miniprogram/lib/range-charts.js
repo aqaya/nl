@@ -476,71 +476,8 @@ const RANGE_DB = {
 
 const seatLabels = { utg: 'UTG (枪口)', utg1: 'UTG+1', mp: 'MP (中位)', lj: 'LJ', hj: 'HJ (劫位)', co: 'CO (关煞)', btn: 'BTN (按钮)', sb: 'SB (小盲)', bb: 'BB (大盲)' };
 
-const NL_FAMILIES = { mtt: /\bmtt\b|锦标赛|\btournament\b/, hu: /\bhu\b|单挑|\bheads[ -]up\b/,
-  '9max': /[9九]\s*人|满员|\b9[ -]?max\b/, '6max': /[6六]\s*人|现金桌|\b6[ -]?max\b|\bcash\b/ };
-
-const NL_SEATS = { utg1: /\butg\s*\+?\s*1\b|枪口\s*\+\s*1/, utg: /\butg\b|枪口|前位/,
-  mp: /\bmp\b|中位/, lj: /\blj\b|\blojack\b/, hj: /\bhj\b|\bhijack\b|劫位/,
-  co: /\bco\b|\bcutoff\b|关煞/, btn: /\bbtn\b(?:\s*\/\s*sb\b)?|\bbutton\b|按钮|后位/,
-  sb: /\bsb\b|小盲/, bb: /\bbb\b|大盲/ };
-
-const NL_SITUATIONS = {
-  '首入池加注': 'open', '首个加注': 'open', '开牌': 'open', 'open raise': 'open', 'open-raise': 'open', 'opening': 'open', 'raise first in': 'open',
-  '加注': 'open', '首加': 'open', 'open': 'open', '开池': 'open', 'rfi': 'open',
-  'vs open': 'vsOpen', '面对加注': 'vsOpen', '被加注': 'vsOpen', '防守加注': 'callOpen', '跟注加注': 'callOpen', 'call open': 'callOpen',
-  '3bet': 'vs3bet', '3-bet': 'vs3bet', '面对3bet': 'vs3bet', '被3bet': 'vs3bet', '面对3-bet': 'vs3bet',
-  '跟注3bet': 'call3bet', 'call 3bet': 'call3bet', '跟注3-bet': 'call3bet',
-  '4bet': 'vs4bet', '4-bet': 'vs4bet', '面对4bet': 'vs4bet',
-  '偷盲': 'steal', 'steal': 'steal',
-  '防守': 'defend', '大盲防守': 'defend', 'bb防守': 'defend',
-  'bb vs 偷': 'bbDefend',
-  '全下': 'push', 'push': 'push', '全推进': 'push',
-};
-
-function parseNaturalLanguage(text, game = '6max-100bb', currentSituation = 'open') {
-  const lower = text.normalize('NFKC').toLowerCase().trim();
-  let rest = lower;
-  const familyEntry = Object.entries(NL_FAMILIES).find(([, re]) => re.test(rest));
-  let family = familyEntry?.[0];
-  if (familyEntry) rest = rest.replace(familyEntry[1], ' ');
-  const depth = rest.match(/\b(\d+(?:\.\d+)?)\s*bb\b|极短码|短码|中筹码|深码/);
-  const stack = depth && (depth[1] || ({ 极短码:15, 短码:25, 中筹码:50, 深码:100 })[depth[0]]);
-  if (depth) rest = rest.replace(depth[0], ' '); // A stack like 25 BB is not the BB seat.
-
-  let position = null, seatMatch = null;
-  for (const [seat, re] of Object.entries(NL_SEATS)) {
-    const match = rest.match(re);
-    if (match && (!seatMatch || match.index < seatMatch.index)) { position = seat; seatMatch = match; }
-  }
-  if (seatMatch) rest = rest.replace(seatMatch[0], ' ');
-  if (!family && ['utg1', 'lj'].includes(position)) family = '9max';
-  if (!family && stack) {
-    const current = game.split('-')[0];
-    family = Object.keys(OPEN_RANGES).includes(`${current}-${stack}bb`) ? current : Number(stack) === 15 ? 'mtt' : '6max';
-  }
-  const gameType = family ? `${family}-${stack || (family === 'mtt' ? 25 : 100)}bb` : null;
-  const effectiveFamily = family || game.split('-')[0];
-  if (effectiveFamily === 'hu' && position === 'sb') position = 'btn';
-  if (['6max','mtt'].includes(effectiveFamily) && position === 'mp') position = 'hj';
-
-  let situation = null;
-  for (const keyword of Object.keys(NL_SITUATIONS).sort((a, b) => b.length - a.length)) {
-    const re = /^[a-z0-9 -]+$/.test(keyword) ? new RegExp(`\\b${keyword}\\b`) : new RegExp(keyword);
-    if (re.test(lower)) {
-      situation = NL_SITUATIONS[keyword];
-      rest = rest.replace(re, ' ');
-      break;
-    }
-  }
-  rest = rest.replace(/\b(?:what|is|the|my|a|please|show|me|give|for|from|in|preflop|range|ranges|chart|strategy|position|rfi)\b/g, '')
-    .replace(/请问|请|给我|帮我|一个|推荐|显示|查看|生成|提供|标准|训练|翻前|起手牌|手牌|范围|表格|位置|策略|应该|哪些|什么|如何|怎么|多少|我|是|的|在|位|桌|表|牌/g, '')
-    .replace(/[\s.,?!，。？！、·:：()\-]/g, '');
-  const standardOpen = !rest && Boolean(position || gameType || situation === 'open') && (situation || currentSituation) === 'open';
-  return { gameType, position, situation, standardOpen };
-}
-
 const games = [{"id":"6max-100bb","label":"6 人现金桌 · 100BB"},{"id":"6max-50bb","label":"6 人现金桌 · 50BB"},{"id":"6max-25bb","label":"6 人现金桌 · 25BB"},{"id":"9max-100bb","label":"9 人满员 · 100BB"},{"id":"mtt-25bb","label":"MTT 锦标赛 · 25BB"},{"id":"mtt-15bb","label":"MTT 锦标赛 · 15BB"},{"id":"hu-100bb","label":"单挑 HU · 100BB"},{"id":"hu-25bb","label":"单挑 HU · 25BB"}];
 
 const situations = [{"id":"open","label":"首个加注 (RFI)"},{"id":"vsOpen","label":"面对加注 (vs Open)"},{"id":"callOpen","label":"跟注加注"},{"id":"vs3bet","label":"面对 3-bet"},{"id":"call3bet","label":"跟注 3-bet"},{"id":"vs4bet","label":"面对 4-bet"},{"id":"steal","label":"偷盲 (vs 弃牌)"},{"id":"defend","label":"大盲防守"},{"id":"bbDefend","label":"大盲 vs 偷盲"},{"id":"push","label":"短码全下"}];
 
-module.exports = { OPEN_RANGES, RANGE_DB, seatLabels, games, situations, parseNaturalLanguage };
+module.exports = { OPEN_RANGES, RANGE_DB, seatLabels, games, situations };

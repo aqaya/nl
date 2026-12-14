@@ -1,8 +1,9 @@
 const {api}=require('../../lib/service');
 const {comboCount} = require('../../lib/range');
-const {OPEN_RANGES, games, situations, seatLabels, parseNaturalLanguage} = require('../../lib/range-charts');
+const {OPEN_RANGES, games, situations, seatLabels} = require('../../lib/range-charts');
 const W = require('../../lib/range-workspace');
-const tabs = [{id:'matrix',label:'矩阵'},{id:'charts',label:'建议与预设'},{id:'table',label:'分解表'},{id:'board',label:'牌面分析'}];
+const tools = require('../../lib/tool-catalog');
+const tabs = [{id:'preflop',label:'翻前范围表'},{id:'table',label:'分解表'},{id:'board',label:'牌面分析'},{id:'tools',label:'工具箱'}];
 const groups = [{id:'pair',label:'对子'},{id:'suited',label:'同花'},{id:'off',label:'异花'}];
 const suits = {s:'♠',h:'♥',d:'♦',c:'♣'};
 const cardLabel = c => c ? c[0] + suits[c[1]] : '选牌';
@@ -19,8 +20,8 @@ const seatOptions = game => Object.keys(OPEN_RANGES[game]).map(id => ({id,label:
 const actions = W.ACTIONS.map(id => ({id,label:W.labels[id]}));
 const weighted = grid => Object.entries(grid).reduce((sum,[h,a]) => sum + comboCount(h)*W.pctOf(a)/100, 0);
 Page({
-  data:{tabs,tab:'matrix',actions,groups,group:'pair',games,situations,gameIdx:0,seatIdx:3,sitIdx:0,seats:seatOptions(games[0].id),
-    brush:'cycle',weight:'100',rectangle:false,quick:'',nl:'',cloudAI:false,busyAI:false,
+  data:{tabs,tools,tab:'preflop',actions,groups,group:'pair',games,situations,gameIdx:0,seatIdx:3,sitIdx:0,seats:seatOptions(games[0].id),
+    brush:'cycle',weight:'100',rectangle:false,busyAI:false,
     compact:false,editor:null,batch:false,batchRange:'',batchCount:'',slot:-1,feedback:'',prefStatus:'',prefBusy:false,prefReady:false},
   onLoad() {
     this.w = W.newWorkspace(); this.saved = {}; this.revision = 0; this.epoch = 0;
@@ -36,18 +37,13 @@ Page({
   onUnload() { this.visible = false; this.epoch++; this.gesture = null; },
   valid(epoch) { return this.visible && this.epoch === epoch; },
   tell(feedback) { this.setData({feedback}); },
-  field(e) {
-    const key = ds(e).key;
-    if (key === 'nl') this.revision++;
-    this.setData({[key]:e.detail.value});
-  },
+  field(e) { this.setData({[ds(e).key]:e.detail.value}); },
   goTab(e) { this.setData({tab:ds(e).id,editor:null,slot:-1}); this.render(); },
-  openTools() { wx.navigateTo({url:'/tools/pages/index/index?tool=rankings'}); },
-  openSettings() { wx.navigateTo({url:'/pages/settings/index'}); },
+  openTool(e) { wx.navigateTo({url:'/tools/pages/index/index?tool='+ds(e).id}); },
   render() {
     const w = this.w, total = weighted(w.grid), tab = this.data.tab;
     const view = {gridCount:Object.keys(w.grid).length,tableCount:Object.keys(w.table).length,gridCombos:W.fmt(total),gridPct:(total/1326*100).toFixed(2)};
-    if (tab === 'matrix') view.cells = W.HANDS.map(h => cell(h,w.grid[h]));
+    if (tab === 'preflop') view.cells = W.HANDS.map(h => cell(h,w.grid[h]));
     if (tab === 'table') {
       const b = W.breakdown(w);
       view.rows = b.rows.filter(r => r.group === this.data.group && (!this.data.compact || r.active))
@@ -128,14 +124,6 @@ Page({
   },
   paintCancel() { this.gesture = null; this.render(); },
   clearGrid() { this.w.grid = {}; this.change('已清空矩阵，分解表不变。'); },
-  randomQuick() { this.setData({quick:W.randomRange()}); },
-  quickAdd() {
-    if (!W.freq(this.data.weight)) return this.tell('频率须为 0 至 100 的数字。');
-    const a = this.data.brush === 'cycle' ? 'raise' : this.data.brush;
-    const entries = Object.entries(W.rangeFrom(this.data.quick,a,Number(this.data.weight)));
-    if (!entries.length) return this.tell('未识别手牌，例如 JJ+, A2s-A5s, KQs:50。');
-    entries.forEach(([h,v]) => W.assign(this.w.grid,h,v)); this.setData({quick:''}); this.change(`已应用 ${entries.length} 种手牌。`,true);
-  },
   scenario() {
     const d = this.data; return {game:games[d.gameIdx].id,pos:d.seats[d.seatIdx].id,sit:situations[d.sitIdx].id};
   },
@@ -158,36 +146,9 @@ Page({
   },
   finishAI(epoch,rev) {
     if (!this.valid(epoch)) return;
-    const pending = this.data.feedback === '云端顾问正在分析…' || this.data.feedback === '正在按当前牌面分析分解表…';
+    const pending = this.data.feedback === '正在按当前牌面分析分解表…';
     if (this.revision !== rev && pending) this.tell('输入或范围已改变，已忽略旧的 AI 答复。');
     this.setData({busyAI:false});
-  },
-  setAI(e) { this.revision++; this.setData({cloudAI:e.detail.value}); },
-  async analyzeNL() {
-    const input = this.data.nl.trim(); if (!input) return this.tell('请先输入场景描述。');
-    if (this.data.busyAI) return;
-    const cur = this.scenario(), parsed = parseNaturalLanguage(input,cur.game,cur.sit);
-    const game = parsed.gameType || cur.game, open = OPEN_RANGES[game];
-    const pos = parsed.position || (open && cur.pos in open ? cur.pos : 'btn'), sit = parsed.situation || cur.sit;
-    const valid = !!open && pos in open;
-    if (valid) this.selectScenario(game,pos,sit);
-    if (!this.data.cloudAI || (parsed.standardOpen && valid)) {
-      if (!valid) return this.tell('该桌型、筹码深度或位置没有内置范围。');
-      if (!(parsed.gameType || parsed.position || parsed.situation)) return this.tell('未识别场景；请指定位置、场景，或启用云端 AI。');
-      return this.applyChart();
-    }
-    const rev = this.revision, epoch = this.epoch;
-    this.setData({busyAI:true,feedback:'云端顾问正在分析…'});
-    try {
-      const {text} = await api('ai',{kind:'range',prompt:`你是德州扑克范围顾问。桌型 ${game}，位置 ${pos}，场景 ${sit}。用户描述：${input}\n仅输出逗号分隔范围，例如 JJ+, AQs, A5s:50, AKo。边缘牌用 :百分比 表示频率，不要解释。`});
-      if (!this.valid(epoch) || rev !== this.revision) return;
-      const range = W.rangeFrom(String(text || '').replace(/```[a-z]*|```/gi,' ').trim());
-      if (!Object.keys(range).length) throw Error('未返回可识别范围');
-      this.w.grid = range; this.change(`云端顾问已生成 ${Object.keys(range).length} 种手牌。`,true);
-    } catch (e) {
-      if (!this.valid(epoch) || rev !== this.revision) return;
-      const applied = valid && this.applyChart(); this.tell(`AI 不可用：${msg(e)}。${applied ? '已回退到内置建议。' : '未修改矩阵。'}`);
-    } finally { this.finishAI(epoch,rev); }
   },
   renderPresets() {
     this.setData({presets:W.PRESET_POS.map(id => ({id,label:id.toUpperCase(),custom:typeof this.saved[id] === 'string',pct:(weighted(W.preset(id,this.saved))/1326*100).toFixed(1)}))});

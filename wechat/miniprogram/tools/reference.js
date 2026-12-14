@@ -2,6 +2,8 @@
 
 const { comboCount } = require('../lib/range');
 
+const tools = require('../lib/tool-catalog');
+
 const RANKS = ['A','K','Q','J','T','9','8','7','6','5','4','3','2'];
 
 const SUITS = [
@@ -451,69 +453,6 @@ function _calcMultiStreetEV(streets) {
   }
   return { rows, cumulative };
 }
-
-const tools = [
-  {
-    "id": "rankings",
-    "title": "起手牌胜率表"
-  },
-  {
-    "id": "potodds",
-    "title": "底池赔率"
-  },
-  {
-    "id": "outs",
-    "title": "Outs 听牌"
-  },
-  {
-    "id": "position",
-    "title": "位置时钟"
-  },
-  {
-    "id": "pushfold",
-    "title": "Push/Fold 图表"
-  },
-  {
-    "id": "betting",
-    "title": "下注尺寸"
-  },
-  {
-    "id": "knowledge",
-    "title": "基础知识"
-  },
-  {
-    "id": "equity",
-    "title": "范围胜率"
-  },
-  {
-    "id": "ev",
-    "title": "EV 决策"
-  },
-  {
-    "id": "board",
-    "title": "牌面分析"
-  },
-  {
-    "id": "rangeviz",
-    "title": "范围对比"
-  },
-  {
-    "id": "eqdist",
-    "title": "胜率分布"
-  },
-  {
-    "id": "spr",
-    "title": "SPR 策略"
-  },
-  {
-    "id": "mev",
-    "title": "多街 EV"
-  },
-  {
-    "id": "replayer",
-    "title": "手牌回放器"
-  }
-];
 
 const fields = {
   "rankings": [],
