@@ -52,7 +52,7 @@ node battle-server.mjs      # 启动本机服务；保持这个终端运行
 | `BATTLE_MYSQL_SOCKET` | 使用本机 Unix socket 时填写绝对路径，代替 TCP。 |
 | `PORT` | 本机牌桌 HTTP 端口，默认 `8787`；不是数据库端口。 |
 | `MINIMAX_API_KEY` | 可选的本机 MiniMax 评测服务端密钥，与小程序云函数的配置分开。 |
-| `MINIMAX_DEEPSEEK_FLASH_MODEL` | 可选，预填桌面评测 MiniMax 座位的 DeepSeek Flash 模型 ID；不设置也可在页面选择后手填。仅适用于已获授权的 MiniMax 账号及其 Anthropic 兼容接口。[配置说明](评测归档.md) |
+| `MINIMAX_DEEPSEEK_FLASH_MODEL` | 可选，覆盖桌面评测 MiniMax 座位的 DeepSeek Flash 模型 ID；默认 `deepseek-v4.1-flash`。仅适用于已获授权的 MiniMax 账号及其 Anthropic 兼容接口。[配置说明](评测归档.md) |
 
 **启动并验收：** `.env` 不会自动加载。执行 `node --env-file=.env battle-server.mjs`，或先在启动 shell 导出变量。首次数据库操作会建表。打一手并结算，然后从历史列表打开回放；要验证评测归档，须先看到「已启用 MySQL 归档」，再开始**新**场次。
 

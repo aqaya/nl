@@ -3390,7 +3390,7 @@
         <label>参赛名称 <input data-field="name" required></label>
         <label>服务商 <select data-field="provider"></select></label>
         <label>模型 ID <select data-field="model"></select></label>
-        <label><span data-field="customModelLabel">自定义模型 ID</span> <input data-field="customModel" spellcheck="false" required></label>
+        <label>自定义模型 ID <input data-field="customModel" spellcheck="false" required></label>
         <label hidden>输出预算（含思考 token）<select data-field="maxTokens"><option>2048</option><option>4096</option><option>8192</option><option>16384</option><option>32768</option><option>65536</option><option value="131072" selected>131072（最高）</option></select></label>
         <label hidden>思考模式<select data-field="thinking"><option value="adaptive">开启（adaptive）</option><option value="disabled">关闭</option></select></label>
         <label hidden>思考深度<select data-field="effort"><option>low</option><option>medium</option><option>high</option><option>xhigh</option><option>max</option></select></label>
@@ -12554,7 +12554,7 @@ const bmPanel = (() => {
   const cards = () => Array.from(seats.children);
   const field = (card, id) => card.querySelector(`[data-field="${id}"]`);
   const serverKeyConfigured = document.querySelector('meta[name="benchmark-minimax-key-configured"]')?.content === 'true';
-  const deepSeekFlashModel = document.querySelector('meta[name="benchmark-minimax-deepseek-flash-model"]')?.content;
+  const deepSeekFlashModel = document.querySelector('meta[name="benchmark-minimax-deepseek-flash-model"]')?.content || 'deepseek-v4.1-flash';
   const providers = {chatgpt:'ChatGPT 套餐', minimax:LLM_PROVIDERS.minimax.label,
     bailian:LLM_PROVIDERS.bailian.label, openai:'OpenAI 兼容接口'};
   const pending = new Set();
@@ -12596,8 +12596,6 @@ const bmPanel = (() => {
     if (source.selectedOptions[0]?.disabled) source.value = 'manual';
     get('name').disabled = get('provider').disabled = get('model').disabled = fixed;
     syncMini(card);
-    get('customModelLabel').textContent = get('model').selectedOptions[0]?.dataset.flash === 'manual'
-      ? 'DeepSeek Flash 模型 ID（来自 MiniMax 控制台，不是 API Key）' : '自定义模型 ID';
     showField(get('customModel'), !chat && !get('model').value, fixed);
     showField(get('endpoint'), !chat, fixed); showField(source, !chat, secretLocked);
     const key = get('key'), useSaved = !chat && source.value === 'saved';
@@ -12637,14 +12635,7 @@ const bmPanel = (() => {
       return option;
     }));
     if (chat) select.prepend(new Option('请选择套餐模型', ''));
-    else {
-      select.add(new Option('自定义模型 ID…', ''));
-      if (provider === 'minimax' && !flash) {
-        const manual = new Option('DeepSeek Flash（手动填写模型 ID）', '');
-        manual.dataset.flash = 'manual';
-        select.add(manual);
-      }
-    }
+    else select.add(new Option('自定义模型 ID…', ''));
     select.required = chat;
     select.value = ids.includes(selected) ? selected : (chat && models?.[0]) || '';
     if (!chat) field(card,'customModel').value = select.value ? '' : selected;
@@ -12673,10 +12664,7 @@ const bmPanel = (() => {
     configure(card, config); seats.append(card);
     provider.onchange = () => { configure(card); controls(); };
     field(card,'customModel').oninput = () => syncMini(card);
-    field(card,'model').onchange = e => {
-      if (e.target.selectedOptions[0]?.dataset.flash === 'manual') field(card,'customModel').value = '';
-      syncCard(card);
-    };
+    field(card,'model').onchange = () => syncCard(card);
     field(card,'endpoint').oninput = () => { field(card,'key').value = ''; syncCard(card); };
     field(card,'source').onchange = () => { field(card,'key').value = ''; syncCard(card); };
   }
@@ -12736,7 +12724,7 @@ const bmPanel = (() => {
       if (provider === 'minimax') {
         bmLocalRoute('minimax');
         if (endpoint !== LLM_PROVIDERS.minimax.defaultBase) fail('MiniMax 评测仅支持服务器固定的官方端点，请重新配置评测。');
-        if (field(card,'model').selectedOptions[0]?.dataset.flash === 'manual' && (/^(?:sk-|MiniMax-M)/i.test(model) || model === key)) fail('请填写 MiniMax 控制台为 DeepSeek Flash 提供的模型 ID，不要填写密钥或 M 系列模型。');
+        if (/^sk-/i.test(model) || model === key) fail('模型 ID 不能填写 API Key。');
         if (!bmSlug(model)) fail('MiniMax 模型 ID 无效。');
       }
       const serverKey = provider === 'minimax' && val('source') === 'server';
