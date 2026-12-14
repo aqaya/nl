@@ -12554,7 +12554,7 @@ const bmPanel = (() => {
   const cards = () => Array.from(seats.children);
   const field = (card, id) => card.querySelector(`[data-field="${id}"]`);
   const serverKeyConfigured = document.querySelector('meta[name="benchmark-minimax-key-configured"]')?.content === 'true';
-  const deepSeekFlashModel = document.querySelector('meta[name="benchmark-minimax-deepseek-flash-model"]')?.content || 'deepseek-v4.1-flash';
+  const deepSeekFlashModel = document.querySelector('meta[name="benchmark-minimax-deepseek-flash-model"]')?.content || 'DeepSeek-Flash';
   const providers = {chatgpt:'ChatGPT 套餐', minimax:LLM_PROVIDERS.minimax.label,
     bailian:LLM_PROVIDERS.bailian.label, openai:'OpenAI 兼容接口'};
   const pending = new Set();

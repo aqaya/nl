@@ -373,7 +373,7 @@ test('顺序账本：分池平局后按人带入、破产不发牌、短盲全�
 });
 
 for (const configured of [false,true]) test(`模型评测：MiniMax 渠道的 DeepSeek Flash ${configured ? '覆盖' : '默认'} ID 换位并恢复`, options, async t => {
-  const id = configured ? 'fixture-flash-slot' : 'deepseek-v4.1-flash', sent = [];
+  const id = configured ? 'fixture-flash-slot' : 'DeepSeek-Flash', sent = [];
   const {evaluate,click,waitFor,tab,reload} = await arena(t,'offline',undefined,false,{
     minimaxDeepSeekFlashModel:configured ? id : '',minimaxApiKey:'fixture-key',minimaxFetch:async (url,init)=>{
       assert.equal(url,'https://api.minimax.cn/anthropic/v1/messages'); sent.push(JSON.parse(init.body));
