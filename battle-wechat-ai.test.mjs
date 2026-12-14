@@ -70,13 +70,16 @@ function setup(t, responder = () => reply(JSON.stringify(decision))) {
   for (const k of env) delete process.env[k];
   t.after(() => { for (const [k,v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
   Object.assign(process.env, { MINIMAX_API_KEY: 'private-mini-key', BAILIAN_API_KEY: 'private-bai-key', POKER_AI_DAILY_LIMIT: '5' });
+  const events = [];
+  for (const level of ['info', 'warn', 'log', 'error'])
+    t.mock.method(console, level, (...args) => events.push([level, ...args]));
   const fetch = t.mock.method(globalThis, 'fetch', responder);
-  return { db: database(), fetch };
+  return { db: database(), fetch, events };
 }
 const rejects = (promise, code) => assert.rejects(promise, e => e.code === code && !/private|secret|PRIVATE/.test(e.message));
 
 test('configuredModel returns only the deployment pair; invalid endpoint, key or quota never falls back', async t => {
-  const { db, fetch } = setup(t);
+  const { db, fetch, events } = setup(t);
   process.env.OPENAI_API_KEY = 'private-openai-key';
   assert.deepEqual(require('./wechat/cloudfunctions/poker/ai-config.json'), deepSeek);
   assert.equal(Object.hasOwn(backend,'modelOptions'), false);
@@ -95,6 +98,7 @@ test('configuredModel returns only the deployment pair; invalid endpoint, key or
     process.env.POKER_AI_DAILY_LIMIT = v;
     await assertOffline();
   }
+  assert.deepEqual(events, []);
   assert.equal(fetch.mock.callCount(), 0); assert.equal(db.list(quotas).length, 0);
 });
 
@@ -151,7 +155,7 @@ test('rejects untrusted selectors, transport fields, oversized prompts and bad r
 });
 
 test('configured MiniMax and Bailian models: fixed wire, public reply, correlated feedback only', async t => {
-  const { db, fetch } = setup(t), config = mutableConfig(t);
+  const { db, fetch, events } = setup(t), config = mutableConfig(t);
   db.missingThrows = true;
   for (const [kind, provider, model, result, url, key] of [
     ['decision', 'minimax', 'MiniMax-M3', decision, miniUrl, 'private-mini-key'],
@@ -159,7 +163,10 @@ test('configured MiniMax and Bailian models: fixed wire, public reply, correlate
   ]) {
     Object.assign(config, { provider, model });
     assert.deepEqual(configuredModel(), { provider, model });
-    fetch.mock.mockImplementation(() => reply(JSON.stringify({ ...result, analysis: 'PRIVATE_METADATA' })));
+    fetch.mock.mockImplementation(() => {
+      events.push(['fetch']);
+      return reply(JSON.stringify({ ...result, analysis: 'PRIVATE_METADATA' }));
+    });
     const req = { ...input, kind, requestId: randomUUID() };
     assert.deepEqual(await ai(db, owner, req), result);
     assert.match(assertMessagesWire(fetch.mock.calls.at(-1), url, model, key).system, /策略摘要/);
@@ -167,6 +174,7 @@ test('configured MiniMax and Bailian models: fixed wire, public reply, correlate
     assert.deepEqual(db.list(feedback).at(-1), { ...db.list(feedback).at(-1), owner, handId, seq: 3, requestId: req.requestId,
       kind, status: 'ok', rationale: result.rationale, comment: result.comment || '' });
     await rejects(ai(db, owner, { ...req, seq: 4 }), 'AI_CONFLICT');
+    assert.deepEqual(events.splice(0), [['info', 'POKER_AI_REQUEST', kind, provider, model], ['fetch']]);
   }
   assert.equal(fetch.mock.callCount(), 2); assert.equal(db.list(feedback).length, 2); assert.equal(db.list(quotas)[0].count, 2);
   assert.doesNotMatch(JSON.stringify([db.list(ops), db.list(feedback)]), /PRIVATE|BTN open|private-.*key/);
@@ -238,6 +246,16 @@ test('daily limit resets at Beijing midnight; op cache survives rollover', async
   assert.deepEqual(db.list(quotas).map(q => [q.day, q.count]), [['2026-12-11', 1], ['2026-12-12', 1]]); assert.equal(fetch.mock.callCount(), 2);
 });
 
+test('a single fenced JSON decision is accepted without accepting surrounding text or invalid actions', async t => {
+  const fence = value => '```json\n' + JSON.stringify(value) + '\n```';
+  const {db,fetch} = setup(t, () => reply(fence(decision)));
+  assert.deepEqual(await ai(db,owner,input),decision);
+  for (const text of [fence(decision)+'\nextra', fence({...decision,action:'dance'}), fence(decision)+'\n'+fence(decision)]) {
+    fetch.mock.mockImplementation(() => reply(text));
+    await rejects(ai(db,owner,{...input,requestId:randomUUID()}),'AI_OUTPUT');
+  }
+});
+
 test('wire/decoded output limits, invalid actions, inline thinking, vendor errors stay private; no paid retry', async t => {
   const { db, fetch } = setup(t); process.env.POKER_AI_DAILY_LIMIT = '40';
   for (const [respond, code] of [
@@ -253,6 +271,34 @@ test('wire/decoded output limits, invalid actions, inline thinking, vendor error
     assert.equal(fetch.mock.callCount(), before + 1); assert.equal(db.list(feedback).at(-1).status, 'unavailable');
   }
   assert.doesNotMatch(JSON.stringify([db.list(ops), db.list(feedback)]), /secret|private endpoint/);
+});
+
+test('HTTP refusal logs only the request metadata and status, not the body or cached retries', async t => {
+  const { db, fetch, events } = setup(t);
+  process.env.POKER_AI_DAILY_LIMIT = '1';
+  fetch.mock.mockImplementation(() => {
+    events.push(['fetch']);
+    return new Response('secret vendor diagnostics', { status: 403, statusText: 'private reason' });
+  });
+  await rejects(ai(db, owner, input), 'AI_UNAVAILABLE');
+  assert.deepEqual(events.splice(0), [
+    ['info', 'POKER_AI_REQUEST', input.kind, deepSeek.provider, deepSeek.model],
+    ['fetch'], ['warn', 'POKER_AI_HTTP', 403],
+  ]);
+  await rejects(ai(db, owner, input), 'AI_UNAVAILABLE');
+  await rejects(ai(db, owner, { ...input, requestId: randomUUID() }), 'AI_QUOTA');
+  assert.deepEqual(events, []); assert.equal(fetch.mock.callCount(), 1);
+});
+
+test('missing fetch reports only a runtime warning and preserves the public error', async t => {
+  const { db, fetch, events } = setup(t);
+  globalThis.fetch = undefined;
+  try {
+    await rejects(ai(db, owner, input), 'AI_UNAVAILABLE');
+  } finally { globalThis.fetch = fetch; }
+  assert.deepEqual(events.splice(0), [['warn', 'POKER_AI_RUNTIME', 'FETCH_MISSING']]);
+  await rejects(ai(db, owner, input), 'AI_UNAVAILABLE');
+  assert.deepEqual(events, []); assert.equal(fetch.mock.callCount(), 0);
 });
 
 test('absolute vendor deadline aborts an already-open slow response', async t => {

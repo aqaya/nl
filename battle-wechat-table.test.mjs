@@ -173,15 +173,39 @@ for (const user of ['new','legacy opt-out']) test(`${user}: configured decision/
   }
   safe(x); assert.doesNotMatch(JSON.stringify(x),/PRIVATE/);
 });
-test('exhausted decision quota plays the rule move once without blocking the hand',async()=>{
+// The fixture re-runs each transaction callback before committing. Capture the
+// transaction state as well as the complete arguments (no private diagnostics).
+function fallbackWarnings(t, f) {
+  const entries=[];
+  for (const level of ['warn','info','log','error'])
+    t.mock.method(console,level,(...args)=>entries.push({level,inTx:f.inTx,committedSteps:f.private().actions.length,args}));
+  return reason=>assert.deepEqual(entries,[{level:'warn',inTx:false,committedSteps:1,args:['POKER_AI_FALLBACK',reason]}]);
+}
+for (const reason of ['KEY_MISSING','LIMIT_DISABLED','TURN_EXPIRED']) test(`decision: ${reason} logs once and skips inference`,async t=>{
+  if (reason!=='LIMIT_DISABLED') process.env.POKER_AI_DAILY_LIMIT='5';
+  if (reason==='KEY_MISSING') delete process.env.MINIMAX_API_KEY;
+  let now=1700000000000; t.mock.method(Date,'now',()=>now);
+  const f=fixture(), check=fallbackWarnings(t,f);
+  f.ai=t.mock.fn(f.ai);
+  const v=await f.start('bb'), req=cmd(v);
+  if (reason==='TURN_EXPIRED') now=v.hand.deadline;
+  const next=await f.call('table-next',req);
+  assert.equal(next.hand.actions[0].source,'云端策略');
+  check(reason);
+  assert.deepEqual(await f.call('table-next',req),next);
+  check(reason); assert.equal(f.ai.mock.callCount(),0);
+});
+for (const [code,reason] of [['AI_QUOTA','AI_QUOTA'],['AI_TIMEOUT','AI_TIMEOUT'],['private vendor code','AI_UNAVAILABLE']])
+  test(`rejected decision plays the rule move once and logs ${reason}`,async t=>{
   process.env.POKER_AI_DAILY_LIMIT='1';
-  const f=fixture(); let calls=0;
-  f.ai=async()=>{calls++;throw Object.assign(Error('quota'),{code:'AI_QUOTA'});};
+  const f=fixture(), check=fallbackWarnings(t,f); let calls=0;
+  f.ai=async()=>{calls++;throw Object.assign(Error('private vendor diagnosis'),{code});};
   const v=await f.start('bb'), req=cmd(v), h=f.private(), ctx=engine.perspective(h);
   const expected=engine.legalAction(localDecision(ctx),ctx.limits,h.highBet);
   const next=await f.call('table-next',req), [step]=next.hand.actions;
   assert.equal(step.source,'云端策略'); assert.deepEqual({action:step.action,amount:step.amount},expected);
-  assert.deepEqual(await f.call('table-next',req),next); assert.equal(calls,1);
+  check(reason);
+  assert.deepEqual(await f.call('table-next',req),next); assert.equal(calls,1); check(reason);
 });
 test('an unavailable coach does not mask the acknowledged player action',async()=>{
   process.env.POKER_AI_DAILY_LIMIT='5';

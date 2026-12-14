@@ -5,7 +5,7 @@ const {POS, STACKS, chooseSeat, createHand, limits, legalAction, perspective, ac
 const {localDecision} = require('./lib/arena-policy');
 const {AccountError, readDoc, userId} = require('./account');
 const {hash} = require('./prefs');
-const {configuredModel} = require('./ai');
+const {modelConfigIssue} = require('./ai');
 const {id, ownerId, exact} = require('./history-validation');
 const {saveFeedback} = require('./history');
 
@@ -100,6 +100,7 @@ async function table(deps, route, input) {
       return {row, coach:prior.coach, note:prior.note}; // return current view, never rewind a client
     }
     if ((row?.version || '') !== input.version) conflict();
+    let fallback;
     let h = row && JSON.parse(row.json), nextPos = row?.nextPos || null, changed = true, coach = null, note = null;
     if (route === 'table-start') {
       if (h && (!h.result || row.pendingArchive)) conflict();
@@ -120,7 +121,7 @@ async function table(deps, route, input) {
           validateMove(h,input);
           const ctx = perspective(h);
           const step = act(h,h.actor,input,'玩家',randomUUID());
-          if (configuredModel()) coach = modelRequest('coach',h,ctx,step.requestId,step);
+          if (!modelConfigIssue()) coach = modelRequest('coach',h,ctx,step.requestId,step);
           else {
             const policy = localDecision(ctx), refMove = legalAction(policy,ctx.limits,ctx.highBet);
             note = localNote(h,step,{kind:'coach',comment:`实际行动 ${step.action} ${step.amount} BB；参考行动 ${refMove.action} ${refMove.amount} BB。`,rationale:policy.rationale});
@@ -130,12 +131,16 @@ async function table(deps, route, input) {
       } else {
         if (route !== 'table-next') conflict();
         const ctx = perspective(h), expired = Date.now() >= h.deadline;
-        if (!expired && !decision && configuredModel()) return {plan:modelRequest('decision',h,ctx,h.decisionId)};
+        const skipped = expired ? 'TURN_EXPIRED' : !decision ? modelConfigIssue() : null;
+        if (!skipped && !decision) return {plan:modelRequest('decision',h,ctx,h.decisionId)};
         if (!expired && decision?.pending) retry();
         const remote = !expired && moves.includes(decision?.action);
         const move = remote ? decision : localDecision(ctx);
         const step = act(h,h.actor,move,remote ? '云端模型' : '云端策略',remote ? h.decisionId : randomUUID());
-        if (!remote) note = localNote(h,step,{kind:'decision',rationale:move.rationale});
+        if (!remote) {
+          fallback = skipped || decision?.failure || 'AI_OUTPUT';
+          note = localNote(h,step,{kind:'decision',rationale:move.rationale});
+        }
         arm(h);
       }
     }
@@ -146,15 +151,19 @@ async function table(deps, route, input) {
     // Even a no-op poll is idempotent across a deadline. Never store a duplicate
     // snapshot per command or use a client command ID as a model correlation ID.
     await ack.set({data:{owner:openid,fingerprint,coach,note,expiresAt:new Date(Date.now()+7*86400000)}});
-    return {row,coach,note};
+    return {row,coach,note,fallback};
   });
   let done = await apply();
   if (done.plan) {
     let move;
     try { move = await ai(db,openid,done.plan); }
-    catch (e) { move = {pending:e?.code === 'AI_PENDING'}; }
+    catch (e) {
+      const code = e?.code;
+      move = {pending:code === 'AI_PENDING',failure:['AI_INPUT','AI_OFFLINE','AI_QUOTA','AI_CONFLICT','AI_TIMEOUT','AI_OUTPUT'].includes(code) ? code : 'AI_UNAVAILABLE'};
+    }
     done = await apply(move || {});
   }
+  if (done.fallback) console.warn('POKER_AI_FALLBACK',done.fallback);
   if (done.note) {
     await saveFeedback(db,openid,done.note);
     await receipt(db,openid,input.requestId).update({data:{note:null}});

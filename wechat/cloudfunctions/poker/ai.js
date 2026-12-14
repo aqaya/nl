@@ -49,14 +49,17 @@ function dailyLimit() {
   const v = process.env.POKER_AI_DAILY_LIMIT;
   return /^\d{1,5}$/.test(v || '') && +v <= 10000 ? +v : 0;
 }
-function configured(v) {
-  return !!process.env[v.key]?.trim() && (process.env[v.endpoint] === undefined || process.env[v.endpoint] === v.url);
+function modelConfigIssue() {
+  const {provider, model} = config || {};
+  if (typeof provider !== 'string' || !Object.hasOwn(vendors,provider) || typeof model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(model)) return 'MODEL_CONFIG_INVALID';
+  const vendor = vendors[provider];
+  if (!process.env[vendor.key]?.trim()) return 'KEY_MISSING';
+  if (process.env[vendor.endpoint] !== undefined && process.env[vendor.endpoint] !== vendor.url) return 'ENDPOINT_MISMATCH';
+  if (!dailyLimit()) return 'LIMIT_DISABLED';
+  return null;
 }
 function configuredModel() {
-  const {provider, model} = config || {};
-  return typeof provider === 'string' && Object.hasOwn(vendors, provider) &&
-    typeof model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(model) &&
-    dailyLimit() && configured(vendors[provider]) ? {provider, model} : null;
+  return modelConfigIssue() ? null : {provider:config.provider, model:config.model};
 }
 function validate(owner, input) {
   if (!ownerId(owner) || !input || typeof input !== 'object' || Array.isArray(input) ||
@@ -123,7 +126,8 @@ function parseReply(kind, body, openai) {
   }
   if (!summaryKind(kind)) return { text };
   let obj;
-  try { obj = JSON.parse(text); } catch { fail('AI_OUTPUT'); }
+  const json = text.match(/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i)?.[1] ?? text;
+  try { obj = JSON.parse(json); } catch { fail('AI_OUTPUT'); }
   const rationale = publicText(obj?.rationale, 4096);
   if (kind === 'coach') return { comment: publicText(obj.comment, 2048), rationale };
   const { action, amount = 0 } = obj;
@@ -133,12 +137,17 @@ function parseReply(kind, body, openai) {
 }
 async function callVendor({ provider, model }, { kind, prompt }) {
   const v = vendors[provider];
+  if (modelConfigIssue()) fail('AI_OFFLINE');
+  if (typeof fetch !== 'function') {
+    console.warn('POKER_AI_RUNTIME','FETCH_MISSING');
+    fail('AI_UNAVAILABLE');
+  }
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), deadlineMs);
   try {
-    if (!configured(v)) fail('AI_OFFLINE');
     const openai = provider === 'openai', key = process.env[v.key].trim();
     const user = { role: 'user', content: prompt }, budget = summaryKind(kind) ? 1200 : 2048;
+    console.info('POKER_AI_REQUEST',kind,provider,model);
     const res = await fetch(v.url, {
       method: 'POST', redirect: 'error', signal: ctrl.signal,
       headers: { 'content-type': 'application/json', ...(openai ? { Authorization: `Bearer ${key}` } : { 'anthropic-version': '2023-06-01', 'x-api-key': key }) },
@@ -146,7 +155,10 @@ async function callVendor({ provider, model }, { kind, prompt }) {
         ? { messages: [{ role: 'system', content: systemEn[kind] }, user], max_completion_tokens: budget }
         : { system: system[kind], messages: [user], max_tokens: budget, ...(provider === 'bailian' ? { thinking: { type: 'disabled' } } : {}) }) }),
     });
-    if (!res.ok) fail('AI_UNAVAILABLE'); // Do not read or log provider error details.
+    if (!res.ok) {
+      console.warn('POKER_AI_HTTP',res.status);
+      fail('AI_UNAVAILABLE');
+    }
     if (!res.body || Number(res.headers.get('content-length')) > wireBytes) fail('AI_OUTPUT');
     const chunks = [];
     let total = 0;
@@ -156,10 +168,13 @@ async function callVendor({ provider, model }, { kind, prompt }) {
     }
     let body;
     try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { fail('AI_OUTPUT'); }
+    if (body?.stop_reason === 'max_tokens' || body?.choices?.[0]?.finish_reason === 'length') console.warn('POKER_AI_OUTPUT','TOKEN_LIMIT');
     return parseReply(kind, body, openai);
   } catch (e) {
     if (ctrl.signal.aborted) fail('AI_TIMEOUT');
-    throw e instanceof PublicError ? e : new PublicError('AI_UNAVAILABLE');
+    if (e instanceof PublicError) throw e;
+    console.warn('POKER_AI_TRANSPORT','REQUEST_FAILED');
+    fail('AI_UNAVAILABLE');
   } finally { clearTimeout(timer); ctrl.abort(); }
 }
 
@@ -190,6 +205,10 @@ async function ai(db, owner, input) {
     }
     if (record.state === 'failed') fail(Object.hasOwn(messages, record.errorCode) ? record.errorCode : 'AI_UNAVAILABLE');
     return record.result;
-  } catch (e) { throw e instanceof PublicError ? e : new PublicError('AI_UNAVAILABLE'); }
+  } catch (e) {
+    if (e instanceof PublicError) throw e;
+    console.warn('POKER_AI_STORAGE','OP_OR_FEEDBACK_FAILED');
+    fail('AI_UNAVAILABLE');
+  }
 }
-module.exports = { ai, configuredModel, PublicError };
+module.exports = { ai, configuredModel, modelConfigIssue, PublicError };
