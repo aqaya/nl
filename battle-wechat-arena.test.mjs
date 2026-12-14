@@ -193,7 +193,11 @@ test('one next per bot/expired hero; no local time card, timeout, opponent ratio
   assert.ok(!p.data.rows[1].hasNote);assert.ok(!JSON.stringify(p.data).includes('PRIVATE'));
   m.think();while(!h.result)move(h,'fold');await m.respond('table-next',view('e',h));
   assert.equal(m.timers.size+m.intervals.size,0);assert.equal(p.data.settled,true);assert.equal(p.data.table.filter(s=>s.cards==='暗牌').length,5);
-  assert.equal(p.data.stats.hands,1);p.onHide();await m.show(view('e',null));assert.equal(p.data.stats.hands,1);assert.equal(p.data.settled,false);p.onUnload();
+  assert.equal(p.data.stats.hands,1);assert.ok(p.data.replayUrl.includes(h.handId));
+  p.onHide();const entry=p.onShow();await flush();await m.respond('table-get',view('e',null));
+  assert.equal(p.onShow(),entry);p.start();assert.equal(calls.at(-1).input.version,'e');
+  await m.respond('table-start',view('f',rig()));await entry;
+  assert.equal(p.data.stats.hands,1);assert.equal(p.data.active,true);assert.notEqual(p.hand.handId,h.handId);p.onUnload();
 });
 
 test('stop requires scoring confirmation; early exit waits for end acknowledgement before starting once',async()=>{
@@ -211,6 +215,24 @@ test('hidden mutations are fenced; reconnect waits for same-owner command then r
   p.onShow();p.connect();stale();await flush();assert.equal(calls.length,2);
   move(h);next.resolve(view('b',h));await flush();assert.equal(calls.length,3);assert.equal(p.data.hasHand,false);
   await m.respond('table-get',view('b',h));assert.equal(p.hand.actions.length,1);p.onUnload();
+});
+
+test('a stale entry read cannot deal; a hidden automatic start is reconciled before the next entry',async()=>{
+  const m=mount(),{p,calls}=m;const stale=p.onShow();await flush();p.onHide();
+  await m.respond('table-get',view('ended',null));await stale;assert.equal(calls.length,1);
+  const opening=p.onShow();await flush();await m.respond('table-get',view('ended',null));
+  assert.equal(calls.at(-1).route,'table-start');p.onHide();const returning=p.onShow();await flush();assert.equal(calls.length,3);
+  const h=rig();await m.respond('table-start',view('new',h));await opening;
+  assert.equal(p.data.hasHand,false);await m.respond('table-get',view('new',h));await returning;
+  assert.equal(p.hand.handId,h.handId);assert.equal(calls.length,4);p.onUnload();
+});
+
+test('conflicting entry start refreshes even while onShow awaits it; never retries the start',async()=>{
+  const m=mount(),{p,calls}=m;const entry=p.onShow();await flush();await m.respond('table-get',view('archiving',null));
+  assert.equal(calls.at(-1).route,'table-start');calls.at(-1).reject(Object.assign(Error('版本冲突'),{status:409}));await flush();
+  assert.equal(calls.at(-1).route,'table-get');assert.deepEqual(Object.keys(calls.at(-1).input),[]);
+  const h=rig();resign(h);await m.respond('table-get',view('archiving',h));await entry;
+  assert.equal(calls.length,3);assert.equal(p.connecting,null);assert.equal(p.data.settled,true);p.onUnload();
 });
 
 test('manual reconnection can still confirm a settlement after losing the command response',async()=>{
@@ -242,12 +264,13 @@ test('guest practice is explicit, private, memory-only and never migrated on log
   p.onHide();state.tag='owner-b';await m.show(view('',null));assert.equal(calls.length,1);assert.equal(p.hand,null);assert.equal(p.data.stats.hands,0);p.onUnload();
 });
 
-test('returning to offline practice clears a settled hand without dealing or counting it again',async()=>{
-  const m=mount(''), {p}=m;await m.show();p.useOffline();p.changeSeat({detail:{value:2}});p.start();
-  m.stop();m.modal().success({confirm:true});assert.equal(p.data.settled,true);
-  const old=p.hand.handId;p.onHide();await m.show();
-  assert.equal(p.hand,null);assert.equal(p.data.hasHand,false);assert.equal(p.data.stats.hands,1);assert.equal(p.data.rows.length,0);
-  p.start();assert.notEqual(p.hand.handId,old);assert.deepEqual(m.calls,[]);p.onUnload();
+test('offline re-entry deals after settlement without counting the old hand again',async()=>{
+  const m=mount(''), {p}=m;await m.show();p.useOffline();assert.equal(p.hand,null);
+  p.changeSeat({detail:{value:2}});p.start();m.play('call');m.stop();m.modal().success({confirm:true});
+  assert.equal(p.data.settled,true);assert.equal(p.data.rows.length,1);
+  const old=p.hand.handId,stats=structuredClone(p.data.stats);p.onHide();await m.show();
+  assert.notEqual(p.hand.handId,old);assert.equal(p.data.active,true);assert.equal(p.data.rows.length,0);
+  assert.equal(stats.hands,1);assert.deepEqual(p.data.stats,stats);assert.deepEqual(m.calls,[]);p.onUnload();
 });
 
 test('offline foreground resume honors original deadline and grants at most one time card',async()=>{

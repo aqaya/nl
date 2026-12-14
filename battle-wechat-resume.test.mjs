@@ -30,6 +30,7 @@ function mount(env) {
     removeStorageSync:k=>env.storage.delete(k),login:({success})=>success({code:'test-code'}),reLaunch(){},
     cloud:{callFunction:async ({data})=>{
       calls.push(structuredClone(data));
+      if (data.route==='table-start' && env.beforeStart) await env.beforeStart();
       try { const reply=await dispatch({db:env.db,openid:env.owner,history,ai:()=>assert.fail('unexpected AI')},data);
         return {result:{ok:true,data:structuredClone(reply)}};
       } catch(e) {return {result:{ok:false,status:e.status,error:e.message}};}
@@ -73,13 +74,19 @@ test('real arena resumes only the server projection after cold start and sends v
   assert.ok(second.page.hand.result);assertPublic(second.page.hand);
   assert.deepEqual(env.storage.get(key),stale); assert.deepEqual([...env.storage.keys()].sort(),['poker:auth:v1',key].sort());
   const endVersion=second.page.version; second.page.onUnload();
-  const third=mount(env); await third.page.onShow();
-  assert.deepEqual(third.calls.map(c=>c.route),['session','table-get']);
-  assert.deepEqual(third.calls.at(-1).input,{activeOnly:true});
-  assert.equal(third.page.version,endVersion); assert.equal(third.page.hand,null);
-  assert.equal(third.page.data.stats.hands,0); assert.equal(third.page.data.rows.length,0);
-  await third.page.start(); assert.equal(third.calls.at(-1).input.version,endVersion);
-  assert.notEqual(third.page.hand.handId,handId); third.page.onUnload();
+  // Hold both devices at start until each has read the same terminal version.
+  let arrivals=0,release;const gate=new Promise(resolve=>{release=resolve;});
+  env.beforeStart=()=>{if (++arrivals===2) release();return gate;};
+  const devices=[mount(env),mount({...env,storage:new Map(env.storage)})];
+  await Promise.all(devices.map(d=>d.page.onShow()));
+  assert.deepEqual(devices.map(d=>d.calls.length).sort(),[3,5]);
+  const newId=devices[0].page.hand.handId;assert.notEqual(newId,handId);
+  for (const {page,calls} of devices) {
+    assert.deepEqual(calls.slice(0,3).map(c=>c.route),['session','table-get','table-start']);
+    assert.deepEqual(calls[1].input,{activeOnly:true});assert.equal(calls[2].input.version,endVersion);
+    if (calls.length>3) {assert.deepEqual(calls.slice(3).map(c=>c.route),['session','table-get']);assert.deepEqual(calls[4].input,{});}
+    assert.equal(page.hand.handId,newId);assertPublic(page.hand);assert.equal(page.data.stats.hands,0);page.onUnload();
+  }
 });
 
 test('account switch on a cold device cannot recover the prior account’s table or use a stale token',async () => {

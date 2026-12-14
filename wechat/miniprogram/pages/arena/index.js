@@ -56,16 +56,18 @@ Page({
   onShow() { this.visible = true; return this.connect(true); },
   onHide() {
     this.visible = false;
-    if (this.owner === '' && this.hand?.result) this.hand = null;
     this.conceal('loading','正在核验账号…');
   },
   onUnload() { this.onHide(); wx.offNetworkStatusChange?.(this.networkChange); this.resetOwner(null); },
   connect(activeOnly = false) {
     if (!this.visible || this.connecting) return this.connecting;
+    return this.beginConnection(activeOnly === true);
+  },
+  beginConnection(activeOnly) {
     this.conceal('loading','正在核验账号…');
     const visit = this.visit;
     this.connecting = Promise.resolve().then(() => {
-      if (visit === this.visit) return this.loadTable(visit,activeOnly === true);
+      if (visit === this.visit) return this.loadTable(visit,activeOnly);
     }).finally(() => { if (visit === this.visit) this.connecting = null; });
     return this.connecting;
   },
@@ -92,13 +94,15 @@ Page({
       const view = await service.api('table-get',activeOnly ? {activeOnly:true} : {},tag);
       if (visit !== this.visit || !this.checkOwner(tag)) return;
       this.setData({mode:'online'}); this.accept(view);
+      if (activeOnly && view.hand === null && view.version) await this.start();
     } catch (e) { if (visit === this.visit) this.block(e.message || '无法读取云端牌局，请重连。'); }
   },
   useOffline() {
     if (!this.visible || this.data.mode !== 'guest' || service.currentTag() || service.hasSession?.()) return;
     if (this.owner !== '') this.resetOwner('');
     this.setData({...emptyTable,mode:'offline',status:'离线练习，仅本次有效，不计战绩。',stats:this.stats,lastSave:this.lastSave});
-    if (this.hand) this.runTurn();
+    if (this.hand?.result) this.start();
+    else if (this.hand) this.runTurn();
   },
   checkOwner(tag) {
     if (service.currentTag() === tag) return true;
@@ -121,7 +125,9 @@ Page({
       this.accept(view,unchangedPoll); return true;
     } catch (e) {
       if (visit === this.visit && this.checkOwner(tag)) {
-        if (e.status === 409) await this.connect(); // Discard the intent, never replay against a new version.
+        // An entry read may itself be awaiting this command. Replace that connection;
+        // never join its promise or replay the intent against a newer version.
+        if (e.status === 409) await this.beginConnection(false);
         else this.block(`${e.message || '云端未确认操作'} 请重连确认牌局。`);
       }
       return false;
