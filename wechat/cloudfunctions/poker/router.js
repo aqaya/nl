@@ -1,8 +1,10 @@
 const {preference,putPreference} = require('./prefs');
 const auth = require('./account');
-const live = require('./live');
+const {retired} = require('./live');
+const {table} = require('./table');
 const rewarded = require('./rewarded');
-const historyRoutes = new Set(['save','list','get','stats','opportunities','notebook-add','notebook-remove','notebook-list','notebook-prompt','notebook-reveal','drill-list','drill-prompt','drill-reveal']);
+const tableRoutes = new Set(['table-get','table-start','table-act','table-next','table-end']);
+const historyRoutes = new Set(['list','get','stats','opportunities','notebook-add','notebook-remove','notebook-list','notebook-prompt','notebook-reveal','drill-list','drill-prompt','drill-reveal']);
 const positions = new Set(['utg','hj','co','btn','sb']);
 class RouteError extends Error {
   constructor(message,status = 400) { super(message); this.status = status; }
@@ -25,8 +27,8 @@ async function dispatch({db,openid,history,ai,modelOptions}, event) {
   if (route === 'ad-cancel') return rewarded.cancel(db,openid,input);
   if (route === 'ad-claim') return rewarded.claim(db,openid,input);
   if (route === 'profile-set') return auth.updateProfile(db,openid,input);
-  if (route === 'live-get') return live.get(db,openid);
-  if (route === 'live-put') return live.put(db,openid,input);
+  if (route === 'live-get' || route === 'live-put' || route === 'save') return retired();
+  if (tableRoutes.has(route)) return table({db,openid,ai,history},route,input);
   if (route === 'prefs-get') return {presets:await preference(db,openid,'range')};
   if (route === 'prefs-set') {
     const p = input.presets;
@@ -41,11 +43,12 @@ async function dispatch({db,openid,history,ai,modelOptions}, event) {
     await putPreference(db,openid,'ai',value); return {settings:value};
   }
   if (route === 'ai') {
+    if (input.kind !== 'range' && input.kind !== 'recommend') return retired();
     const settings = await preference(db,openid,'ai');
     if (!settings.enabled) throw new RouteError('当前为离线模式；可在「我的数据 → 模型设置」启用云端 API。');
     return ai(db,openid,{...input,provider:settings.provider,model:settings.model});
   }
   if (!historyRoutes.has(route)) throw new RouteError('不支持的训练操作。');
-  return history(db,openid,route,route === 'save' ? input.hand : input);
+  return history(db,openid,route,input);
 }
 module.exports = {dispatch,RouteError};

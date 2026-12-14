@@ -1,116 +1,86 @@
-import assert from 'node:assert/strict';
 import test from 'node:test';
+import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {dispatch} from './wechat/cloudfunctions/poker/router.js';
 import {history} from './wechat/cloudfunctions/poker/history.js';
-import arena from './wechat/miniprogram/lib/arena.js';
 
 const root = new URL('./wechat/miniprogram/',import.meta.url);
 const source = path => readFileSync(new URL(path,root),'utf8');
-const liveUrl = new URL('./wechat/miniprogram/lib/live.js',import.meta.url), liveCode = readFileSync(liveUrl,'utf8');
-const liveRequire = createRequire(liveUrl), arenaRequire = createRequire(new URL('./wechat/miniprogram/lib/arena.js',import.meta.url));
-const pageUrl = new URL('./wechat/miniprogram/pages/arena/index.js',import.meta.url), pageCode = readFileSync(pageUrl,'utf8');
-const pageRequire = createRequire(pageUrl);
-
-// A database close enough to the wx SDK for the real router, history and checkpoint modules.
 function database() {
   const rows = new Map(); let tail = Promise.resolve();
   const db = {runTransaction(fn) { const work = tail.then(() => fn(db)); tail = work.catch(() => {}); return work; },collection(name) {
     if (!rows.has(name)) rows.set(name,new Map());
     const t = rows.get(name);
     return {doc:_id => ({get:async () => ({data:structuredClone(t.get(_id) || null)}),
-        set:async ({data}) => t.set(_id,structuredClone({...data,_id})),remove:async () => t.delete(_id)}),
+        set:async ({data}) => t.set(_id,structuredClone({...data,_id})),update:async ({data}) => Object.assign(t.get(_id),data),remove:async () => t.delete(_id)}),
       add:async ({data}) => t.set(data._id,structuredClone(data)),
       where:q => ({limit(n) { return {get:async () => ({data:[...t.values()].filter(r=>Object.entries(q).every(([k,v])=>r[k]===v)).slice(0,n)})}; }})};
   }};
-  return {db,rows};
+  return db;
 }
 const tap = dataset => ({currentTarget:{dataset}});
-const flush = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise(resolve => setImmediate(resolve)); };
 
-// Mount the real page against the real client checkpoint store and the real cloud function.
-function mount(env, shared) {
-  let page, network; const calls = [], timers = new Map(), intervals = new Map();
-  const timer = bucket => (fn,delay) => { const id = bucket.size + 1; bucket.set(id,{fn,delay}); return id; };
-  const service = {
-    ready:() => true, currentTag:() => env.tag,
-    async session(){ if (!env.tag) throw Error('未登录'); return env.tag; },
-    enqueueHand(tag,hand){ if (tag !== env.tag) throw Error('账号已变更'); env.queued.push(hand.handId); },
-    api(route,input,tag){ if (tag !== env.tag) throw Error('账号已变更');
-      calls.push({route,input});
-      return dispatch({db:env.db,openid:env.owner,history,ai:()=>{throw Error('offline');},modelOptions:()=>({options:[],default:null})},
-        {...env.credentials,route,input});
-    }};
-  const liveModule = {exports:{}};
-  new Function('module','require','wx',liveCode)(liveModule,p => p === './service' ? service : p === './arena' ? arena : liveRequire(p), shared.wx);
-  const wx = {...shared.wx,onNetworkStatusChange:fn=>{network=fn;},offNetworkStatusChange:()=>{network=null;}};
-  vm.runInNewContext(pageCode,{Page:obj=>{page=obj;},wx,Date:{now:()=>env.now},
-    require:p => p.endsWith('/service') ? service : p.endsWith('/live') ? liveModule.exports : p.endsWith('/arena') ? arena : pageRequire(p),
-    setTimeout:timer(timers),clearTimeout:id=>timers.delete(id),setInterval:timer(intervals),clearInterval:id=>intervals.delete(id)});
-  page.setData = function(data){ Object.assign(this.data,structuredClone(data)); };
-  return {p:page,calls,timers,intervals,env,runAI(){ const entry = [...timers].find(([,v]) => v.delay === 300); if (!entry) return null;
-    timers.delete(entry[0]); entry[1].fn(); return calls.at(-1); }};
+// Only wx transport, storage, timers and CloudBase are simulated. A new mount gets a
+// fresh service/credential cache and page instance, never a hand from the old page.
+function mount(env) {
+  let page; const calls=[];
+  const wx={getStorageSync:k=>structuredClone(env.storage.get(k)),setStorageSync:(k,v)=>env.storage.set(k,structuredClone(v)),
+    removeStorageSync:k=>env.storage.delete(k),login:({success})=>success({code:'test-code'}),reLaunch(){},
+    cloud:{callFunction:async ({data})=>{
+      calls.push(structuredClone(data));
+      try { const reply=await dispatch({db:env.db,openid:env.owner,history,ai:()=>assert.fail('unexpected AI')},data);
+        return {result:{ok:true,data:structuredClone(reply)}};
+      } catch(e) {return {result:{ok:false,status:e.status,error:e.message}};}
+    }}};
+  const svc={exports:{}};
+  new Function('module','require','wx',source('lib/service.js'))(svc,()=>({cloudEnv:'test'}),wx);
+  const path='pages/arena/index.js', req=createRequire(new URL(path,root));
+  vm.runInNewContext(source(path),{Page:o=>{page=o;},wx,require:p=>p.endsWith('/service') ? svc.exports : req(p),
+    setTimeout:()=>1,clearTimeout(){},setInterval:()=>1,clearInterval(){}});
+  page.setData=function(patch){Object.assign(this.data,structuredClone(patch));}; page.onLoad();
+  return {page,service:svc.exports,calls};
+}
+function assertPublic(hand) {
+  assert.ok(hand.handId);
+  assert.doesNotMatch(JSON.stringify(hand),/"(?:deck|decisionId|pendingRequestId|localFeedback)":/);
+  assert.equal(hand.seats.find(s=>s.pos===hand.heroPos).holeCards.length,2);
+  assert.ok(hand.seats.filter(s=>s.pos!==hand.heroPos).every(s=>!s.holeCards?.length));
 }
 
-test('a real page checkpoint survives a cold restart through the real cloud function',async() => {
-  const {db,rows} = database();
-  const storage = new Map();
-  const shared = {wx:{getStorageSync:k=>structuredClone(storage.get(k)),setStorageSync:(k,v)=>storage.set(k,structuredClone(v)),removeStorageSync:k=>storage.delete(k)}};
-  const env = {db,rows,owner:'A',tag:'',now:1000,queued:[]};
-  const login = await dispatch({db,openid:'A',history,ai:()=>{throw Error('offline');},modelOptions:()=>({options:[],default:null})},
-    {route:'login',input:{code:'wx-code'}});
-  env.credentials = {account:login.account,token:login.token}; env.tag = login.account;
+test('real arena resumes only the server projection after cold start and sends versioned actions, not snapshots',async () => {
+  const env={db:database(),storage:new Map(),owner:'A'}, first=mount(env);
+  await first.page.onShow(); assert.equal(first.page.data.mode,'guest'); assert.deepEqual(first.calls,[]);
+  const {account}=await first.service.login();
+  const stale={hand:{handId:'untrusted-old-deal'},dirty:true}, key=`poker:live:v1:${account}`;env.storage.set(key,stale);
+  await first.page.onShow(); assert.equal(first.page.data.mode,'online'); assert.equal(first.page.hand,null);
+  first.page.changeSeat({detail:{value:2}}); await first.page.start(); assertPublic(first.page.hand);
+  const start=first.calls.at(-1); assert.equal(start.route,'table-start');
+  assert.deepEqual(start.input,{version:'',requestId:start.input.requestId,stack:100,seatMode:'utg'});
+  const initial=first.page.version, handId=first.page.hand.handId;
+  await first.page.play(tap({turn:first.page.data.turn,action:'call'}));
+  const move=first.calls.at(-1); assert.equal(move.route,'table-act');
+  assert.deepEqual(move.input,{version:initial,handId,action:'call',amount:1,requestId:move.input.requestId});
+  const version=first.page.version, view=structuredClone(first.page.hand);first.page.onUnload();
 
-  const first = mount(env,shared);
-  first.p.onLoad(); await first.p.onShow();
-  assert.equal(first.p.data.mode,'online');
-  first.p.changeSeat({detail:{value:2}}); // UTG: the hero acts first.
-  first.p.start();
-  const handId = first.p.hand.handId;
-  first.p.play(tap({turn:first.p.data.turn,action:'call'}));
-  assert.equal(first.p.hand.actions.length,1);
-  const actor = first.p.hand.actor;
-  await flush(20);
-  // The cloud function accepted the page's own hand shape.
-  const live = rows.get('poker_live').get([...rows.get('poker_live').keys()][0]);
-  assert.equal(live.handId,handId);
-  assert.equal(rows.get('poker_users').get(live.userId).owner,env.owner);
-  assert.equal(live.json ? JSON.parse(live.json).actions.length : 0,1);
-
-  // A cold restart: new page, same storage and same cloud account.
-  const second = mount(env,shared);
-  second.p.onLoad(); await second.p.onShow();
-  assert.equal(second.p.data.mode,'online');
-  assert.equal(second.p.hand.handId,handId);
-  assert.equal(second.p.hand.actions.length,1);
-  assert.deepEqual(second.p.hand.seats.map(s=>s.stack),first.p.hand.seats.map(s=>s.stack));
-  assert.equal(second.p.hand.actor,actor);
-  assert.equal(second.p.data.stats.hands,0);
-  // The restored hand is playable and keeps writing to the same cloud record.
-  const ai = second.runAI();
-  assert.ok(ai && ai.route === 'ai');
-  ai.input && assert.equal(ai.input.handId,handId);
-  second.p.onUnload(); first.p.onUnload();
+  const second=mount(env); assert.equal(second.service.currentTag(),'');
+  await second.page.onShow(); assert.deepEqual(second.calls.map(c=>c.route),['session','table-get']);
+  assert.equal(second.page.version,version); assert.deepEqual(second.page.hand,view);assertPublic(second.page.hand);
+  await second.page.advance(); assert.equal(second.calls.at(-1).route,'table-next');
+  assert.equal(second.page.hand.actions.length,2);assertPublic(second.page.hand);
+  await second.page.endHand(false); assert.equal(second.calls.at(-1).route,'table-end');
+  assert.ok(second.page.hand.result);assertPublic(second.page.hand);
+  assert.deepEqual(env.storage.get(key),stale); assert.deepEqual([...env.storage.keys()].sort(),['poker:auth:v1',key].sort());
+  second.page.onUnload();
 });
 
-test('the server rejects a forged hand and keeps another account out of the checkpoint',async() => {
-  const {db,rows} = database();
-  const a = await dispatch({db,openid:'A',history,ai:()=>{throw Error('offline');},modelOptions:()=>({options:[],default:null})},{route:'login',input:{code:'wx'}});
-  const b = await dispatch({db,openid:'B',history,ai:()=>{throw Error('offline');},modelOptions:()=>({options:[],default:null})},{route:'login',input:{code:'wx'}});
-  const hand = arena.createHand({heroPos:'utg'});
-  Object.assign(hand,{turnSeq:1,deadline:Date.now()+30000,timeCardUsed:false,pendingRequestId:null});
-  const put = (who,credentials,body) => dispatch({db,openid:who,history,ai:()=>{throw Error('offline');},modelOptions:()=>({options:[],default:null})},
-    {...credentials,route:'live-put',input:body});
-  await assert.rejects(put('A',{account:a.account,token:a.token},{base:'',writer:arena.uuid(),seq:1,hand:{...hand,seats:'nope'}}),{status:400});
-  await assert.rejects(put('B',{account:a.account,token:a.token},{base:'',writer:arena.uuid(),seq:1,hand}),{status:401});
-  await assert.rejects(put('A',{account:a.account,token:a.token},{base:'',writer:arena.uuid(),seq:1,
-    hand:{...hand,deck:[...hand.deck.slice(0,-1),hand.deck[0]]}}),{status:400});
-  assert.equal((rows.get('poker_live') || new Map()).size,0);
-  await put('A',{account:a.account,token:a.token},{base:'',writer:arena.uuid(),seq:1,hand});
-  assert.equal(rows.get('poker_live').size,1);
-  const bView = await dispatch({db,openid:'B',history,ai:()=>{throw Error('offline');},modelOptions:()=>({options:[],default:null})},
-    {route:'live-get',account:b.account,token:b.token});
-  assert.equal(bView.hand,null);
+test('account switch on a cold device cannot recover the prior account’s table or use a stale token',async () => {
+  const env={db:database(),storage:new Map(),owner:'A'}, a=mount(env);
+  await a.service.login();await a.page.onShow();await a.page.start();assertPublic(a.page.hand);
+  a.page.onUnload();env.owner='B';
+  const b=mount(env);await b.page.onShow();assert.deepEqual(b.calls.map(c=>c.route),['session']);
+  assert.equal(b.page.hand,null);assert.equal(b.page.data.hasHand,false);assert.equal(b.service.currentTag(),'');
+  await b.service.login();await b.page.onShow();assert.equal(b.page.data.mode,'online');assert.equal(b.page.hand,null);
+  assert.deepEqual(b.calls.slice(-2).map(c=>c.route),['session','table-get']);b.page.onUnload();
 });

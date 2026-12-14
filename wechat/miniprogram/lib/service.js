@@ -1,8 +1,7 @@
 const {cloudEnv} = require('../env');
-const AUTH = 'poker:auth:v1', prefix = tag => `poker:pending:${tag}:`;
+const AUTH = 'poker:auth:v1';
 const unauthorized = () => Object.assign(Error('请先在「我的数据 → 微信账号」登录。'), {status:401});
 const changed = () => Object.assign(Error('微信账号已变更，请重新登录。'), {status:401});
-const flushes = new Map();
 let auth, verified = false, needsCheck = true, checking, generation = 0;
 function ready() { return Boolean(cloudEnv && wx.cloud); }
 function valid(a) {
@@ -71,49 +70,15 @@ async function session(refresh = false) {
   }).finally(() => { if (checking === work) checking = null; });
   checking = work; return work;
 }
-function enqueueHand(tag,hand) {
-  if (!tag || currentTag() !== tag) throw changed();
-  if (!hand?.handId || typeof hand.handId !== 'string') throw Error('牌局编号无效。');
-  try { wx.setStorageSync(prefix(tag) + hand.handId,hand); }
-  catch { throw Error('本机无法缓存本手，请检查剩余空间后重试。'); }
-}
-function confirmSave(data) {
-  if (data?.saved !== true) throw Object.assign(Error('云端尚未确认保存本手。'),{status:503});
-}
-async function retrySaves(expectedTag) {
-  const a = cached(), tag = await session(); assertCurrent(a);
-  if (expectedTag !== undefined && expectedTag !== tag) throw changed();
-  if (flushes.has(a)) return flushes.get(a);
-  const work = (async () => {
-    for (const key of wx.getStorageInfoSync().keys.filter(k => k.startsWith(prefix(tag)))) {
-      assertCurrent(a);
-      const hand = wx.getStorageSync(key);
-      if (!hand) continue;
-      confirmSave(await protectedCall('save',{hand},a)); assertCurrent(a); wx.removeStorageSync(key);
-    }
-  })().finally(() => flushes.delete(a));
-  flushes.set(a,work); return work;
-}
 async function api(route,input = {},expectedTag) {
   if (route === 'login' || route === 'logout') throw Error('请在微信账号页面登录或退出。');
   const a = cached();
   if (!a) throw unauthorized();
   if (expectedTag !== undefined && a.account !== expectedTag) throw changed();
-  const pinnedSave = route === 'save' && expectedTag !== undefined;
-  if (pinnedSave) enqueueHand(expectedTag,input.hand); // synchronous, even if verification or upload fails
-  let sending = false;
-  try {
-    await session(); assertCurrent(a); sending = true;
-    const data = await protectedCall(route,input,a); assertCurrent(a);
-    if (route === 'save') { confirmSave(data); wx.removeStorageSync(prefix(a.account) + input.hand.handId); }
-    return data;
-  } catch (e) {
-    if (pinnedSave && e.status === 400 && auth === a) wx.removeStorageSync(prefix(a.account) + input.hand.handId);
-    if (route === 'save' && (!e.status || e.status >= 500) && (pinnedSave || (sending && auth === a))) {
-      if (!pinnedSave) enqueueHand(a.account,input.hand);
-      throw Error('尚未保存到云端，已加入本账号的本机重试队列。');
-    }
-    throw e;
+  if (route === 'save' || route === 'live-get' || route === 'live-put') {
+    throw Object.assign(Error('旧版牌桌同步已停用，请使用云端牌桌。'),{status:410});
   }
+  await session();
+  return protectedCall(route,input,a);
 }
-module.exports = {api,session,login,logout,hasSession:() => Boolean(cached()),currentTag,enqueueHand,retrySaves,ready};
+module.exports = {api,session,login,logout,hasSession:() => Boolean(cached()),currentTag,ready};

@@ -2,7 +2,8 @@ page,.arena{background:#0c1118;color:#f0f3f2}
 .arena{font-size:26rpx;line-height:1.45}
 .arena button{margin:0;padding:0;border:0;border-radius:10rpx;background:#28313b;color:#f0f3f2;font-size:26rpx;line-height:1.2}
 .arena button::after{border:0}
-.arena button[disabled]{opacity:.47}
+.arena button[disabled],.amount-row picker[disabled]{opacity:.47}
+.turn-status.pending{color:#efc66f}
 .screen{position:relative;display:flex;flex-direction:column;box-sizing:border-box;min-height:990rpx;height:100vh;padding:0 20rpx 12rpx}
 .toolbar{display:flex;align-items:center;justify-content:space-between;height:68rpx;flex:none}
 .table-title,.blinds{font-size:20rpx;letter-spacing:3rpx;font-weight:600;color:#8d9d9b}

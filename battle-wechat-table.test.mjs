@@ -1,0 +1,190 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {mkdtempSync, cpSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {table} from './wechat/cloudfunctions/poker/table.js';
+import {history} from './wechat/cloudfunctions/poker/history.js';
+import {id} from './wechat/cloudfunctions/poker/history-validation.js';
+import {hash,docId} from './wechat/cloudfunctions/poker/prefs.js';
+import engine from './wechat/miniprogram/lib/arena.js';
+import {localDecision} from './wechat/miniprogram/lib/arena-policy.js';
+
+// wx-style document envelopes/collection.add(_id), missing document errors,
+// atomic commit/rollback and SDK transaction callback replay. No SDK credentials.
+function fixture() {
+  const rows = new Map(); let lock = Promise.resolve(), inTx = false;
+  function collection(store, name) {
+    const key = id => `${name}/${id}`;
+    return {doc:k => ({
+      async get() {
+        if (!store.has(key(k))) throw Object.assign(Error('no document'),{code:'DATABASE_DOCUMENT_NOT_EXIST'});
+        return {data:structuredClone(store.get(key(k)))};
+      },
+      async set({data}) { assert.ok(!Object.hasOwn(data,'_id')); store.set(key(k),structuredClone({...data,_id:k})); },
+      async update({data}) { assert.ok(store.has(key(k))); Object.assign(store.get(key(k)),structuredClone(data)); },
+    }), async add({data}) {
+      if (store.has(key(data._id))) throw Error('duplicate');
+      store.set(key(data._id),structuredClone(data));
+    }, where(filter) {
+      let list = [...store.entries()].filter(([k])=>k.startsWith(name+'/')).map(([,v])=>v).filter(v=>Object.entries(filter).every(([k,match])=>
+        match?.in ? match.in.includes(v[k]) : match?.gt ? v[k]>match.gt : v[k]===match));
+      return {orderBy(k) {list.sort((a,b)=>String(a[k]).localeCompare(String(b[k])));return this;},limit(n) {list=list.slice(0,n);return this;},async get(){return {data:structuredClone(list)};}};
+    }};
+  }
+  const db = {collection:n=>collection(rows,n),command:{in:xs=>({in:xs}),gt:k=>({gt:k})},runTransaction(fn) {
+    const run = lock.then(async () => {
+      inTx = true;
+      try {
+        // Throw away the first attempt, as if CloudBase reported a conflict.
+        const attempt = async () => { const writes = structuredClone(rows); return {writes, result:await fn({collection:n=>collection(writes,n)})}; };
+        await attempt();
+        const {writes,result} = await attempt();
+        // The only concurrent out-of-transaction operations write feedback/AI/history.
+        for (const [k,v] of writes) if (k.startsWith('poker_live/')) rows.set(k,v);
+        return result;
+      } finally { inTx = false; }
+    });
+    lock = run.catch(()=>{}); return run;
+  }};
+  const f = {db, rows, openid:'server-owner', calls:[], saved:[], get inTx(){return inTx;}};
+  f.history = async (...args) => { assert.equal(inTx,false); assert.equal(args[2],'save'); assert.ok(args[3].endedAt); f.saved.push(structuredClone(args[3])); return history(...args); };
+  f.ai = async () => {throw Error('model disabled');};
+  f.enable = async () => db.collection('poker_prefs').doc(docId('ai',f.openid)).set({data:{owner:f.openid,value:{enabled:true,provider:'minimax',model:'MiniMax-M3'}}});
+  f.call = (route,input={})=>table(f,route,input);
+  f.get = ()=>f.call('table-get');
+  f.start = (mode='utg',version='')=>f.call('table-start',start(mode,version));
+  f.private = ()=>JSON.parse(rows.get('poker_live/'+hash('table:'+f.openid)).json);
+  return f;
+}
+const start = (seatMode,version='') => ({requestId:randomUUID(),version,stack:25,seatMode});
+const cmd = (v, plus={}) => ({version:v.version,handId:v.hand.handId,requestId:randomUUID(),...plus});
+function safe(v) {
+  assert.deepEqual(Object.keys(v).sort(),['hand','version']);
+  assert.ok(id(v.version));
+  const h=v.hand;
+  for (const s of h.seats) assert.equal(s.holeCards.length,s.pos===h.heroPos?2:0);
+  assert.doesNotMatch(JSON.stringify(h),/"(?:initial|deck|decisionId|requestId|prompt|rationale|comment|pendingArchive|localFeedback)":/);
+  if (h.result) assert.ok(!h.result.seats);
+}
+
+test('shared engine is byte-current and works with just the function deployment directory', t=>{
+  execFileSync(process.execPath,[fileURLToPath(new URL('./wechat/build-table.mjs',import.meta.url)),'--check']);
+  const dir=mkdtempSync(join(tmpdir(),'poker-table-')); t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  cpSync(new URL('./wechat/cloudfunctions/poker/',import.meta.url),dir,{recursive:true,filter:p=>!p.endsWith('node_modules')});
+  execFileSync(process.execPath,['-e',"if (typeof require('./table').table !== 'function') process.exit(1)"],{cwd:dir});
+});
+test('strict input, trusted deal, public view, legacy isolation, rotation and no hand replacement',async t=>{
+  const f=fixture(), legacy=hash('live:'+f.openid); f.rows.set('poker_live/'+legacy,{json:'never load or overwrite'});
+  assert.deepEqual(await f.get(),{version:'',hand:null});
+  for (const bad of [{seatMode:'UTG'},{stack:1},{requestId:'1'},{version:2},{deck:[]},{owner:'other'}])
+    await assert.rejects(f.call('table-start',{...start('utg'),...bad}),{status:400});
+  t.mock.method(Math,'random',()=>{throw Error('insecure randomness');});
+  const req=start('sequential'), v=await f.call('table-start',req); safe(v);
+  assert.deepEqual(await f.call('table-start',req),v);
+  await assert.rejects(f.call('table-start',{...req,stack:100}),{status:409});
+  await assert.rejects(f.start('utg',v.version),{status:409});
+  await assert.rejects(f.call('table-end',{...cmd(v),handId:randomUUID()}),{status:409});
+  const h=f.private(); assert.equal(new Set(h.deck.concat(...h.seats.map(s=>s.holeCards))).size,52);
+  assert.deepEqual(await table({...f,openid:'another'},'table-get',{}),{version:'',hand:null});
+  assert.deepEqual(f.saved,[]);
+  const end=await f.call('table-end',cmd(v)); safe(end); assert.deepEqual(end.hand.board,[]);
+  assert.deepEqual(await f.get(),end); assert.equal(f.saved.length,1);
+  assert.equal(f.saved[0].reason,engine.RESIGN); assert.equal(f.saved[0].actions.length,0);
+  const {hand:replay}=await history(f.db,f.openid,'get',{handId:h.handId});
+  assert.deepEqual(replay.seats.map(s=>s.holeCards),h.seats.map(s=>s.holeCards)); assert.deepEqual(replay.initial,h.initial);
+  const next=await f.start('sequential',end.version);
+  assert.equal(next.hand.heroPos,engine.POS[(engine.POS.indexOf(h.heroPos)+5)%6]);
+  assert.notEqual(next.hand.handId,h.handId); assert.equal(f.rows.get('poker_live/'+legacy).json,'never load or overwrite');
+});
+test('deadlines use the server clock, one card per hand and an idempotent no-op poll',async t=>{
+  let now=1700000000000; t.mock.method(Date,'now',()=>now);
+  const f=fixture(), v=await f.start(), early=cmd(v);
+  assert.equal(v.hand.deadline,now+30000);
+  assert.deepEqual(await f.call('table-next',early),v);
+  now+=31000; assert.deepEqual(await f.call('table-next',early),v);
+  const extended=await f.call('table-next',cmd(v)); assert.notEqual(v.version,extended.version); assert.equal(extended.hand.timeCardUsed,true);
+  assert.equal(extended.hand.deadline,v.hand.deadline+60000); assert.equal(extended.hand.actions.length,0);
+  now=extended.hand.deadline;
+  const timed=await f.call('table-act',cmd(extended,{action:'raise',amount:2}));
+  assert.equal(timed.hand.actions[0].action,'fold'); assert.equal(timed.hand.actions[0].source,'玩家超时');
+  assert.equal(timed.hand.timeCardUsed,true); assert.equal(timed.hand.actor,'hj'); assert.deepEqual(f.saved,[]);
+  await assert.rejects(f.call('table-act',cmd(timed,{action:'call',amount:0})),{status:409});
+});
+test('only legal hero moves commit; concurrent conflicting commands cannot double-act',async()=>{
+  const f=fixture(), v=await f.start();
+  for (const [action,amount] of [['bet',2],['check',0],['call',2],['raise',1.9],['raise',25.1],['raise',2.01],['raise',Infinity],['size',2]])
+    await assert.rejects(f.call('table-act',cmd(v,{action,amount})),{status:400});
+  const a=cmd(v,{action:'call',amount:0}), b=cmd(v,{action:'raise',amount:2});
+  const both=await Promise.allSettled([f.call('table-act',a),f.call('table-act',b)]);
+  assert.equal(both.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(both.find(x=>x.status==='rejected').reason.status,409);
+  const next=await f.get(); safe(next); assert.equal(next.hand.actions.length,1);
+  const winner=both[0].status==='fulfilled'?a:b;
+  assert.deepEqual(await f.call('table-act',winner),next);
+  await assert.rejects(f.call('table-end',{...cmd(next),requestId:winner.requestId}),{status:409});
+});
+test('cloud policy plays without a model; a normal fold-down/showdown publishes a complete replay and private feedback',async()=>{
+  const f=fixture(); let calls=0; f.ai=async()=>{calls++;throw Error();};
+  let v=await f.start('bb');
+  while (!v.hand.result) {
+    assert.ok(v.hand.actions.length<100);
+    const h=f.private(), ctx=engine.perspective(h), hero=h.actor===h.heroPos;
+    const request=hero ? {action:ctx.limits.call?'call':'check',amount:0} : localDecision(ctx);
+    const expected=engine.legalAction(request,ctx.limits,h.highBet);
+    v=await f.call(hero?'table-act':'table-next',cmd(v,hero?request:{})); safe(v);
+    const step=v.hand.actions.at(-1); assert.deepEqual({action:step.action,amount:step.amount},expected);
+  }
+  assert.equal(calls,0); assert.equal(f.saved.length,1); assert.equal(v.hand.deadline,0);
+  assert.ok(Math.abs(v.hand.seats.reduce((n,s)=>n+s.stack,0)-150)<1e-8);
+  const {hand,feedback}=await history(f.db,f.openid,'get',{handId:v.hand.handId});
+  assert.equal(feedback.length,hand.actions.length);
+  for (const a of hand.actions) assert.ok(feedback.some(n=>n.seq===a.seq && n.requestId===a.requestId && n.rationale));
+});
+test('decision/coach use only pre-action perspective and internal IDs; cached retries cannot buy another move',async()=>{
+  const f=fixture(); await f.enable();
+  f.ai=async (db,owner,input)=>{assert.equal(f.inTx,false);assert.equal(db,f.db);assert.equal(owner,f.openid);f.calls.push(input);return {action:'call',amount:0,rationale:'PRIVATE',comment:'PRIVATE'};};
+  const v=await f.start('hj'), pre=f.private(), bot=cmd(v), w=await f.call('table-next',bot);
+  assert.equal(w.hand.actor,'hj'); assert.deepEqual(await f.call('table-next',bot),w);
+  const turn=f.private(), hero=cmd(w,{action:'call',amount:0}), x=await f.call('table-act',hero);
+  assert.deepEqual(await f.call('table-act',hero),x); assert.equal(f.calls.length,2);
+  const [d,c]=f.calls; assert.deepEqual(JSON.parse(d.prompt),engine.perspective(pre));
+  assert.deepEqual(JSON.parse(c.prompt),{perspective:engine.perspective(turn),actual:{action:'call',amount:1}});
+  for (const [i,job] of f.calls.entries()) {
+    assert.equal(job.kind,['decision','coach'][i]); assert.equal(job.handId,pre.handId); assert.equal(job.seq,i+1);
+    assert.ok(id(job.requestId)); assert.equal(job.requestId,f.private().actions[i].requestId);
+    assert.ok(![hero.requestId,bot.requestId].includes(job.requestId));
+  }
+  safe(x); assert.doesNotMatch(JSON.stringify(x),/PRIVATE/);
+});
+test('an unavailable coach does not mask the acknowledged player action',async()=>{
+  const f=fixture(); await f.enable(); let calls=0;
+  f.ai=async()=>{calls++;throw Object.assign(Error('unavailable'),{code:'AI_UNAVAILABLE'});};
+  const v=await f.start(), move=cmd(v,{action:'call',amount:0});
+  const next=await f.call('table-act',move);
+  assert.equal(next.hand.actions.length,1); assert.deepEqual(await f.call('table-act',move),next); assert.equal(calls,1);
+});
+test('an in-flight bot inference does not lock the table and cannot commit after end/new hand',async()=>{
+  const f=fixture(); await f.enable(); const v=await f.start('bb');
+  let entered, release; const launched=new Promise(r=>{entered=r;});
+  f.ai=()=>{entered();return new Promise(r=>{release=r;});};
+  const bot=f.call('table-next',cmd(v)); await launched;
+  const end=await f.call('table-end',cmd(v)), fresh=await f.start('utg',end.version);
+  release({action:'allin',amount:25}); await assert.rejects(bot,{status:409});
+  assert.equal((await f.get()).hand.handId,fresh.hand.handId); assert.deepEqual(f.saved[0].actions,[]);
+});
+test('archive failures retain settlement, block replacement and repair on original request or get',async()=>{
+  const f=fixture(), publish=f.history; let fail=true;
+  f.history=async (...args)=>{if(fail) throw Error('archive down');return publish(...args);};
+  const v=await f.start(), req=cmd(v);
+  await assert.rejects(f.call('table-end',req),/archive down/);
+  const settled=await f.get(); safe(settled); assert.equal(settled.hand.result.reason,engine.RESIGN);
+  await assert.rejects(f.start('utg',settled.version),/archive down/);
+  fail=false;
+  assert.deepEqual(await f.call('table-end',req),settled);
+  assert.deepEqual(await f.call('table-end',req),settled);
+  assert.equal(f.saved.length,1); assert.notEqual((await f.start('utg',settled.version)).hand.handId,v.hand.handId);
+});
