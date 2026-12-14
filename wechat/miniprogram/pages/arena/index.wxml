@@ -32,7 +32,7 @@
           <text wx:if="{{item.checked}}" aria-label="过牌">Check</text>
           <block wx:if="{{item.paid > 0}}"><view class="chip"></view><text aria-label="{{item.slot === 0 ? '你' : (item.badge || '对手')}}本街累计 {{item.paid}} BB">{{item.paid}} BB</text></block>
         </view>
-        <view wx:if="{{hasHand && (item.slot === 0 || settled)}}" class="hole">{{item.cards}}</view>
+        <view wx:if="{{item.cards}}" class="hole">{{item.cards}}</view>
         <text wx:if="{{active && item.actor}}" class="clock">{{busy ? '行动中 · 待确认' : '行动中 · ' + seconds + 's'}}</text><text wx:elif="{{item.mark && item.mark !== '弃牌'}}" class="mark">{{item.mark}}</text>
       </view>
     </view>

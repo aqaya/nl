@@ -272,7 +272,7 @@ Page({
       const show = s === hero || (!this.owner && r);
       return {slot:seatSlot(s.pos),badge:blindBadges[s.pos] || '',checked:s.pos === checkedPos,
         pos:s.pos,name:s.pos.toUpperCase()+(s === hero ? ' · 你' : ''),stack:s.stack,paid:s.contributed,
-        mark:s.folded ? '弃牌' : s.allIn ? '全下' : '',cards:show ? cardText(s.holeCards) : '暗牌',
+        mark:s.folded ? '弃牌' : s.allIn ? '全下' : '',cards:show ? cardText(s.holeCards) : '',
         strength:!this.owner && r ? require('../../lib/cards').abBestHandFrom7(s.holeCards,h.board).desc : '',
         payout:r ? r.payouts[s.pos] || 0 : 0,winner:!!r && r.winners.includes(s.pos),actor:s.pos === h.actor};
     });

@@ -232,7 +232,7 @@ test('online start and size use only commands, public limits, deadlines and serv
     p.changeSeat({detail:{value:i}});p.changeStack({detail:{value:2}});p.start();p.start();
     assert.equal(calls.length,2);assert.equal(calls[1].input.version,'');assert.equal(calls[1].input.seatMode,seatMode);assert.equal(calls[1].input.stack,50);assert.equal(p.hand,null);
     const h=rig({heroPos:POS.includes(seatMode)?seatMode:'utg',stack:50});await m.respond('table-start',view('v1',h));
-    assert.equal(p.data.table.find(s=>s.slot===0).pos,h.heroPos);assert.equal(p.data.table.filter(s=>s.cards==='暗牌').length,5);
+    assert.equal(p.data.table.find(s=>s.slot===0).pos,h.heroPos);assert.deepEqual(p.data.table.filter(s=>s.cards).map(s=>s.pos),[h.heroPos]);
     assert.equal(p.data.table.find(s=>s.badge==='大盲').pos,'bb');assert.equal(p.data.table.find(s=>s.badge==='小盲').pos,'sb');
     if(h.heroPos==='utg') {
       const turn=p.data.turn;assertSizing(p,2.5);m.tick(2500);assert.equal(p.data.seconds,28);assert.equal(calls.length,2);
@@ -257,7 +257,7 @@ test('one next per bot/expired hero; no local time card, timeout, opponent ratio
   move(h,'fold').rationale='PRIVATE';await m.respond('table-next',view('d',h,130000));p.toggle(tap({hand:h.handId,seq:2}));
   assert.ok(!p.data.rows[1].hasNote);assert.ok(!JSON.stringify(p.data).includes('PRIVATE'));
   m.think();while(!h.result)move(h,'fold');await m.respond('table-next',view('e',h));
-  assert.equal(m.timers.size+m.intervals.size,0);assert.equal(p.data.settled,true);assert.equal(p.data.table.filter(s=>s.cards==='暗牌').length,5);
+  assert.equal(m.timers.size+m.intervals.size,0);assert.equal(p.data.settled,true);assert.deepEqual(p.data.table.filter(s=>s.cards).map(s=>s.pos),[h.heroPos]);
   assert.equal(p.data.stats.hands,1);assert.ok(p.data.replayUrl.includes(h.handId));
   p.onHide();const entry=p.onShow();await flush();await m.respond('table-get',view('e',null));
   assert.equal(p.onShow(),entry);p.start();assert.equal(calls.at(-1).input.version,'e');
