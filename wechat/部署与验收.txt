@@ -18,7 +18,7 @@
    poker_rewarded（广告可选，第 12 个集合）：启用激励视频前创建，禁止客户端直接读写，默认 _id 索引。记录每账号的当前观看意图、当天及近期入账回执；不要为了重置次数而删除数据。
    poker_live：同一私有集合分别存权威桌新槽、各命令回执；新槽键由 table: 与可信 owner 派生，不复用旧 live: 槽。默认 _id 索引即可运行；可选在 expiresAt 日期字段启用 TTL，只清理超过七天的命令回执。权威活动槽不写 expiresAt，不要按时间清理活动槽或版本。部署不需清表、复制旧槽或更改历史索引。
    poker_ai_ops、poker_ai_quota：调用去重和限额。默认 _id 索引；支持 TTL 时，可按日期字段 expiresAt 开启过期清理，不要提前清理尚在重试期的调用。
-3. 在仓库根运行 node wechat/build-table.mjs --check，确认 cloudfunctions/poker/lib/ 的 cards.js、arena.js、arena-policy.js 与 miniprogram/lib/ 一致；有差异先运行 node wechat/build-table.mjs 生成并复查。部署整个 cloudfunctions/poker（含 table.js、router.js 及 lib/），不要只上传入口或让云端跨目录 require 客户端源码。先部署云函数再分发配套体验版；切换后旧版在线请求会被拒绝，提醒升级而不是重试上传。在开发者工具的 cloudfunctions/poker 上选择目标环境并「上传并部署：云端安装依赖」。函数名必须为 poker，选支持原生 fetch 和事务的 Node.js 18 或以上运行时，超时建议至少 40 秒。云函数仅从 getWXContext().OPENID 确定身份，不接入电脑版 MySQL。
+3. 在仓库根运行 node wechat/build-table.mjs --check，确认 cloudfunctions/poker/lib/ 的 cards.js、arena.js、arena-policy.js 与 miniprogram/lib/ 一致；有差异先运行 node wechat/build-table.mjs 生成并复查。部署整个 cloudfunctions/poker（含 table.js、router.js 及 lib/），不要只上传入口或让云端跨目录 require 客户端源码。先部署云函数再分发配套体验版；切换后旧版在线请求会被拒绝，提醒升级而不是重试上传。在开发者工具的 cloudfunctions/poker 上选择目标环境并「上传并部署：云端安装依赖」。函数名必须为 poker，可保留已有 Node.js 16.13 运行时（没有 fetch 时使用 Node 内置 HTTPS），云数据库须支持事务，超时建议至少 40 秒。云函数仅从 getWXContext().OPENID 确定身份，不接入电脑版 MySQL。
 4. 云端 AI 可选；不开通时账号桌仍使用云函数内的规则策略。开通步骤：
    在 wechat/cloudfunctions/poker/ai-config.json 写入一个厂商和一个模型，例如 {"provider":"minimax","model":"DeepSeek-Flash"}。model 填该厂商账号有权调用、且与固定接口兼容的模型 ID。修改文件后，重新部署整个 poker 云函数。支持以下三种 provider（固定地址 → 对应云函数环境变量）：
    minimax：https://api.minimax.cn/anthropic/v1/messages → MINIMAX_API_KEY
@@ -30,7 +30,7 @@
    · REQUEST decision 表示开始尝试对手模型请求；coach 是点评。HTTP 后的数字是厂商返回的非成功状态，不是云函数自己的 HTTP 状态。
    · FALLBACK 表示已采用规则行动。MODEL_CONFIG_INVALID 查部署包 ai-config.json，KEY_MISSING 查所选厂商的云函数 Key，LIMIT_DISABLED 查 POKER_AI_DAILY_LIMIT，ENDPOINT_MISMATCH 查是否配置了与固定地址不符的端点。
    · AI_QUOTA 表示当日额度已满，AI_TIMEOUT 表示模型响应超时，AI_OUTPUT 表示响应不符合决策格式，TURN_EXPIRED 表示行动时限已过（也可能是请求返回后才过期）。
-   · RUNTIME FETCH_MISSING：使用支持原生 fetch 的 Node.js 18+ 运行时。TRANSPORT REQUEST_FAILED：查网络。OUTPUT TOKEN_LIMIT：输出被截断。STORAGE OP_OR_FEEDBACK_FAILED：检查 poker_ai_ops、poker_ai_quota、poker_feedback 集合。
+   · 新请求仍出现 RUNTIME FETCH_MISSING 表示运行的是旧代码；核对目标环境，重新部署整个 poker 函数，不用重建或更换运行时。行动记录标为「云端模型」才表示已采用回复。TRANSPORT REQUEST_FAILED：查网络。OUTPUT TOKEN_LIMIT：输出被截断。STORAGE OP_OR_FEEDBACK_FAILED：检查 poker_ai_ops、poker_ai_quota、poker_feedback 集合。
    排查时只需原因码或 HTTP 状态码，不要粘贴 Key、牌面或完整日志。
 5. 可选：开通微信激励视频广告（不配置不影响原功能）。运营者先在自己的微信公众平台核对实际 AppID 的流量主开通资格、扑克训练类目及最新激励政策；获准后在流量主后台新建「激励视频」广告位，登记平台要求的主体、收款及结算资料。先创建私有 poker_rewarded 集合，再把后台提供的广告位 ID 原样填入 poker 云函数的 POKER_REWARDED_AD_UNIT_ID 环境变量，发布/更新该函数配置使其生效。不需要在客户端写广告主密钥，不要使用别人的广告位。删除变量并更新函数配置即可停用新奖励。
    入口：「我的数据 → 微信账号」，登录后主动选择观看。明确完播 +10 不可兑现训练币，每人北京时间每日最多 3 次，签到仍独立 +20。提前关闭、广告没有填充、SDK 不支持/展示异常均不计次；无需观看也可照常训练，禁止诱导点击或分享。若已经看完但入账响应丢失，使用原账户重试确认，不要再次看广告、退出或清缓存来补领。首次入账须在签发观看编号后 10 分钟内，且不能跨北京时间零点；停用广告后不再首次发币。若已入账，当天和次日仍可确认同一回执，不会重复发币。

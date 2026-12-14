@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import https from 'node:https';
 import { createRequire } from 'node:module';
+import { Readable } from 'node:stream';
 import backend from './wechat/cloudfunctions/poker/ai.js';
 
 const { ai, configuredModel } = backend;
@@ -290,15 +293,81 @@ test('HTTP refusal logs only the request metadata and status, not the body or ca
   assert.deepEqual(events, []); assert.equal(fetch.mock.callCount(), 1);
 });
 
-test('missing fetch reports only a runtime warning and preserves the public error', async t => {
-  const { db, fetch, events } = setup(t);
+const vendorJSON = Buffer.from(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(decision) }], stop_reason: 'end_turn' }));
+function incoming(statusCode, chunks = [vendorJSON], headers = {}) {
+  return Object.assign(Readable.from(chunks), { statusCode, headers });
+}
+function setupHttps(t, respond) {
+  const { db, events } = setup(t); // setup's fetch mock restores the original after the test.
   globalThis.fetch = undefined;
-  try {
-    await rejects(ai(db, owner, input), 'AI_UNAVAILABLE');
-  } finally { globalThis.fetch = fetch; }
-  assert.deepEqual(events.splice(0), [['warn', 'POKER_AI_RUNTIME', 'FETCH_MISSING']]);
-  await rejects(ai(db, owner, input), 'AI_UNAVAILABLE');
-  assert.deepEqual(events, []); assert.equal(fetch.mock.callCount(), 0);
+  const request = t.mock.method(https, 'request', (url, options, callback) => {
+    // Bound even a broken redirect/retry loop; the extra call is still recorded.
+    if (request.mock.callCount()) throw Error('unexpected second request');
+    const req = new EventEmitter();
+    req.end = t.mock.fn(() => queueMicrotask(() => respond(callback, req, options.signal)));
+    return req;
+  });
+  return { db, events, request };
+}
+
+test('without fetch, HTTPS posts authenticated JSON to MiniMax and replays the cached decision', async t => {
+  const { db, events, request } = setupHttps(t, callback => {
+    events.push(['https']);
+    callback(incoming(200, [vendorJSON.subarray(0, 20), vendorJSON.subarray(20)]));
+  });
+  assert.deepEqual(await ai(db, owner, input), decision);
+  assert.deepEqual(await ai(db, owner, input), decision);
+  assert.equal(request.mock.callCount(), 1);
+  const { arguments: [url, { method, headers, signal }], result: req } = request.mock.calls[0];
+  assert.equal(String(url), miniUrl); assert.equal(method, 'POST'); assert.ok(signal instanceof AbortSignal);
+  const wireHeaders = new Headers(headers);
+  assert.equal(wireHeaders.get('content-type'), 'application/json');
+  assert.equal(wireHeaders.get('x-api-key'), 'private-mini-key');
+  assert.equal(wireHeaders.get('anthropic-version'), '2023-06-01');
+  assert.equal(wireHeaders.get('authorization'), null);
+  assert.equal(req.end.mock.callCount(), 1);
+  const body = JSON.parse(req.end.mock.calls[0].arguments[0]);
+  assert.equal(body.model, deepSeek.model); assert.equal(body.stream, false);
+  assert.match(body.system, /策略摘要/); assert.equal(body.max_tokens, 1200);
+  assert.deepEqual(body.messages, [{ role: 'user', content: prompt }]);
+  assert.deepEqual(events, [['info', 'POKER_AI_REQUEST', input.kind, deepSeek.provider, deepSeek.model], ['https']]);
+  assert.equal(db.list(quotas)[0].count, 1); assert.equal(db.list(feedback).length, 1);
+});
+
+for (const [label, respond, code] of [
+  ['HTTP refusal', cb => cb(incoming(503)), 'AI_UNAVAILABLE'],
+  ['redirect with Location', cb => cb(incoming(307, [vendorJSON], { location: 'https://elsewhere.invalid/' })), 'AI_UNAVAILABLE'],
+  ['request error', (_cb, req) => req.emit('error', Error('private transport detail')), 'AI_UNAVAILABLE'],
+  ['interrupted response', cb => cb(incoming(200, (async function* () {
+    yield vendorJSON;
+    throw Error('private connection reset');
+  })())), 'AI_UNAVAILABLE'],
+  ['oversized content-length', cb => cb(incoming(200, [vendorJSON], { 'content-length': '65537' })), 'AI_OUTPUT'],
+  // Valid JSON padded with whitespace: only the cumulative wire limit should reject it.
+  ['oversized chunked body', cb => cb(incoming(200, [Buffer.alloc(65536, 32), vendorJSON])), 'AI_OUTPUT'],
+]) {
+  test(`without fetch, HTTPS rejects ${label} without another network call`, async t => {
+    const { db, request } = setupHttps(t, respond);
+    await rejects(ai(db, owner, input), code);
+    await rejects(ai(db, owner, input), code);
+    assert.equal(request.mock.callCount(), 1); assert.equal(db.list(quotas)[0].count, 1);
+  });
+}
+
+test('without fetch, the vendor deadline aborts the HTTPS request without retrying', async t => {
+  let aborted = false;
+  const { db, request } = setupHttps(t, (_cb, req, signal) => {
+    signal.addEventListener('abort', () => {
+      aborted = true;
+      req.emit('error', Error('private abort detail'));
+    }, { once: true });
+  });
+  const nativeTimer = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => nativeTimer(fn, ms === 20000 ? 5 : ms, ...args));
+  await rejects(ai(db, owner, input), 'AI_TIMEOUT');
+  assert.equal(aborted, true);
+  await rejects(ai(db, owner, input), 'AI_TIMEOUT');
+  assert.equal(request.mock.callCount(), 1);
 });
 
 test('absolute vendor deadline aborts an already-open slow response', async t => {

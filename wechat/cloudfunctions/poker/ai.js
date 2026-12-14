@@ -1,6 +1,6 @@
 'use strict';
 
-// Cloud function only (Node 18+). Deploy poker_ai_quota and poker_ai_ops with
+// Cloud function only (Node 16.13+). Deploy poker_ai_quota and poker_ai_ops with
 // client reads/writes denied. No secondary indexes required. Operators may purge
 // both collections by expiresAt (Date); retain ops for the full retry window.
 // Set a cloud function timeout > the vendor deadline, e.g. 40s. Calls are paid
@@ -135,34 +135,43 @@ function parseReply(kind, body, openai) {
   if (!['fold', 'check', 'call', 'bet', 'raise', 'allin'].includes(action) || !Number.isFinite(amount) || amount < 0 || (sized && amount === 0)) fail('AI_OUTPUT');
   return { action, amount: sized ? amount : 0, rationale };
 }
+async function postJson(url, {headers, body, signal}) {
+  if (typeof fetch === 'function') {
+    const res = await fetch(url, {method:'POST', headers, body, signal, redirect:'error'});
+    return {status:res.status, length:res.headers.get('content-length'), stream:res.body};
+  }
+  return new Promise((resolve, reject) => {
+    const req = require('node:https').request(url, {method:'POST', headers, signal}, res => {
+      resolve({status:res.statusCode, length:res.headers['content-length'], stream:res});
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
 async function callVendor({ provider, model }, { kind, prompt }) {
   const v = vendors[provider];
   if (modelConfigIssue()) fail('AI_OFFLINE');
-  if (typeof fetch !== 'function') {
-    console.warn('POKER_AI_RUNTIME','FETCH_MISSING');
-    fail('AI_UNAVAILABLE');
-  }
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), deadlineMs);
   try {
     const openai = provider === 'openai', key = process.env[v.key].trim();
     const user = { role: 'user', content: prompt }, budget = summaryKind(kind) ? 1200 : 2048;
     console.info('POKER_AI_REQUEST',kind,provider,model);
-    const res = await fetch(v.url, {
-      method: 'POST', redirect: 'error', signal: ctrl.signal,
+    const {status, length, stream} = await postJson(v.url, {
+      signal: ctrl.signal,
       headers: { 'content-type': 'application/json', ...(openai ? { Authorization: `Bearer ${key}` } : { 'anthropic-version': '2023-06-01', 'x-api-key': key }) },
       body: JSON.stringify({ model, stream: false, ...(openai
         ? { messages: [{ role: 'system', content: systemEn[kind] }, user], max_completion_tokens: budget }
         : { system: system[kind], messages: [user], max_tokens: budget, ...(provider === 'bailian' ? { thinking: { type: 'disabled' } } : {}) }) }),
     });
-    if (!res.ok) {
-      console.warn('POKER_AI_HTTP',res.status);
+    if (status < 200 || status >= 300) {
+      console.warn('POKER_AI_HTTP',status);
       fail('AI_UNAVAILABLE');
     }
-    if (!res.body || Number(res.headers.get('content-length')) > wireBytes) fail('AI_OUTPUT');
+    if (!stream || Number(length) > wireBytes) fail('AI_OUTPUT');
     const chunks = [];
     let total = 0;
-    for await (const chunk of res.body) {
+    for await (const chunk of stream) {
       if ((total += chunk.byteLength) > wireBytes) fail('AI_OUTPUT');
       chunks.push(Buffer.from(chunk));
     }
