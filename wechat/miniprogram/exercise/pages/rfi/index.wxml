@@ -1,0 +1,36 @@
+<view class="drill" wx:if="{{view}}">
+  <view class="kicker">翻前 · 无人入池</view>
+  <view class="title">翻前开池盲练</view>
+  <view class="hint">前面玩家全弃到你。根据位置、有效筹码和手牌，决定加注开池还是弃牌。范围仅作教学参考。</view>
+  <view class="panel">
+    <view class="row"><text>桌型</text><view class="options">
+      <button wx:for="{{seatOptions}}" wx:key="*this" class="option {{seats === item ? 'selected' : ''}}" data-key="seats" data-value="{{item}}" bindtap="choose">{{item}} 人</button>
+    </view></view>
+    <view class="row"><text>深度</text><view class="options">
+      <button wx:for="{{depthOptions}}" wx:key="*this" class="option {{depth === item ? 'selected' : ''}}" data-key="depth" data-value="{{item}}" bindtap="choose">{{item}} BB</button>
+    </view></view>
+    <view class="hint">切换桌型或深度会结束当前轮，立即开始新十题。</view>
+  </view>
+  <view class="panel" wx:if="{{view.phase !== 'done'}}">
+    <view class="kicker">{{view.retryOnly ? '错题重练' : '开池判断'}} · 第 {{view.number}} / {{view.total}} 题</view>
+    <view class="position">你在 {{view.seatLabel}}</view>
+    <view class="hand">{{view.hand}}</view>
+    <view class="actions" wx:if="{{view.phase === 'question'}}">
+      <button class="primary" data-action="open" bindtap="answer">加注开池</button>
+      <button data-action="fold" bindtap="answer">弃牌</button>
+    </view>
+    <block wx:else>
+      <view class="feedback">{{view.feedback}}</view>
+      <button class="primary" bindtap="next">下一题</button>
+    </block>
+  </view>
+  <view class="panel" wx:else>
+    <view class="kicker">{{view.retryOnly ? '错题重练' : '盲练'}} · 本轮完成</view>
+    <view class="score">答对 {{view.correct}} / {{view.total}} 题</view>
+    <view class="feedback" wx:if="{{view.feedback}}">{{view.feedback}}</view>
+    <view class="stats-title">位置统计（答对 / 题数）</view>
+    <view class="stat" wx:for="{{view.positions}}" wx:key="seatLabel"><text>{{item.seatLabel}}</text><text>{{item.correct}} / {{item.total}}</text></view>
+    <button wx:if="{{view.wrong}}" bindtap="retry">重练本轮错题（{{view.wrong}}）</button>
+    <button class="primary" bindtap="restart">再来十题</button>
+  </view>
+</view>

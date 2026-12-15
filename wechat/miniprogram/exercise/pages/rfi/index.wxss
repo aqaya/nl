@@ -1,0 +1,15 @@
+page{background:#101918;color:#f1f7f4}
+.drill{padding:24rpx 24rpx 56rpx;line-height:1.5}
+.kicker{font-size:26rpx;font-weight:650;color:#91dfc8}
+.title,.score{font-size:42rpx;font-weight:700;margin:6rpx 0 12rpx}
+.hint{font-size:26rpx;color:#bdcfc9}
+.panel{margin-top:20rpx;padding:24rpx;border:1px solid #37514c;border-radius:18rpx;background:#192724}
+.row,.options,.actions,.stat{display:flex;align-items:center;gap:10rpx}
+.row{margin-bottom:16rpx}.row>text{flex:none;margin-right:6rpx}.options,.actions{flex:1}
+.drill button{box-sizing:border-box;margin:14rpx 0 0;padding:16rpx 8rpx;width:100%;line-height:1.3;font-size:30rpx;color:#eaf6f0;background:#243b35;border:1px solid #516d63;border-radius:12rpx}
+.drill button::after{border:0}.drill .option{margin:0;padding:14rpx 2rpx;font-size:26rpx;white-space:nowrap}
+.options button,.actions button{flex:1;min-width:0}
+.drill .selected,.drill .primary{background:#9be1c9;border-color:#9be1c9;color:#103329;font-weight:650}
+.position{margin-top:20rpx}.hand{font-size:72rpx;font-weight:700;line-height:1.3}
+.feedback{margin:16rpx 0;padding:16rpx;color:#d6e8df;background:#243b35;border-radius:10rpx;overflow-wrap:break-word}
+.stats-title{margin:18rpx 0 6rpx;font-weight:650}.stat{justify-content:space-between;padding:8rpx 0;border-bottom:1px solid #37514c}

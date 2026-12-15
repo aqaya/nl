@@ -5,6 +5,7 @@ Page({
     const stage = Number(e.currentTarget.dataset.stage);
     if (courses.some(c => c.stage === stage)) this.open(`/exercise/pages/course/index?stage=${stage}`);
   },
+  enterRfi() { this.open('/exercise/pages/rfi/index'); },
   enter() { this.open('/exercise/pages/table/index'); },
   open(url) {
     if (this.data.opening) return;

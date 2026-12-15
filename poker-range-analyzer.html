@@ -790,6 +790,16 @@
   #openRfiOverview { color:var(--accent); font-weight:650 }
   #rfiOverview { margin:auto; padding:14px; width:min(98vw,1600px); height:min(96dvh,1100px); max-width:none; max-height:none; color:var(--text); background:var(--panel); border:1px solid var(--border); border-radius:12px }
   #rfiOverview::backdrop { background:#050b10cc }
+  #rfiDrill { margin:auto; width:min(92vw,460px); max-height:92dvh; overflow:auto; padding:20px; border:1px solid var(--border); border-radius:12px; background:var(--panel); color:var(--text) }
+  #rfiDrill::backdrop { background:#101820 }
+  #rfiDrill [hidden] { display:none }
+  #rfiDrill .rfi-toolbar, #rfiDrillSummary { margin-bottom:12px }
+  #rfiDrill select { width:auto }
+  #rfiDrillQuestion, #rfiDrillResult { margin-top:16px; padding:14px; border-radius:8px; background:var(--surface) }
+  #rfiDrillHand { display:block; margin-top:4px; font:bold 32px/1.3 ui-monospace,monospace }
+  #rfiDrillFeedback { margin-top:12px; white-space:pre-line }
+  #rfiDrill .ex-controls button { flex:auto; padding:9px; background:var(--input); color:var(--text); border:1px solid var(--border); border-radius:6px; cursor:pointer }
+  #rfiDrillPositions { padding-left:1.5em; line-height:1.6 }
   #rfiOverview[open] { display:grid; grid-template-rows:auto auto minmax(0,1fr) auto; gap:8px }
   .rfi-toolbar { display:flex; gap:12px; align-items:center; flex-wrap:wrap }
   .rfi-toolbar h2 { font-size:19px; margin-right:auto }
@@ -2511,6 +2521,7 @@
     <header class="rfi-toolbar"><h2 id="rfiTitle">开池范围总览</h2>
       <label>桌型 <select id="rfiSeats"><option value="6">6 人桌</option><option value="9">9 人桌</option></select></label>
       <label>有效筹码 <select id="rfiDepth"><option value="100">100 BB</option><option value="150">150 BB</option><option value="200">200 BB</option></select></label>
+      <button type="button" id="rfiOverviewDrill" aria-haspopup="dialog">翻前开池盲练</button>
       <form method="dialog"><button type="submit">关闭</button></form>
     </header>
     <p class="rfi-note">前面全弃时，绿色表示开池加注，灰色表示不开池。BB（大盲）在全员弃牌时直接收池，无开池范围。</p>
@@ -3673,7 +3684,7 @@
       </section>
     </div>
     <div class="ex-column">
-      <section class="ex-panel"><h3>八阶段课程</h3><p class="ex-sub">固定题答完即看 AI 预生成参考解析，作答和查看都不调用实时模型。</p><button type="button" id="courseOpen">浏览八阶段课程 ›</button></section>
+      <section class="ex-panel"><h3>八阶段课程</h3><p class="ex-sub">固定题答完即看 AI 预生成参考解析，作答和查看都不调用实时模型。</p><div class="ex-controls"><button type="button" id="courseOpen">浏览八阶段课程 ›</button><button type="button" id="rfiExerciseDrill" aria-haspopup="dialog">翻前开池盲练</button></div></section>
       <form id="exForm" class="ex-panel" aria-labelledby="exConfigTitle">
         <h3 id="exConfigTitle">自定义练习桌</h3><p class="ex-sub">以下设置仅用于自定义练习。出题、对手行动和复盘会调用实时模型。</p>
         <fieldset id="exConfig" class="ex-fields" aria-labelledby="exConfigTitle">
@@ -3691,6 +3702,22 @@
     </div>
   </div>
 </section>
+
+<dialog id="rfiDrill" aria-labelledby="rfiDrillTitle">
+  <header class="rfi-toolbar"><h2 id="rfiDrillTitle">翻前开池盲练</h2><form method="dialog"><button>关闭</button></form></header>
+  <div class="rfi-toolbar">
+    <label>桌型 <select id="rfiDrillSeats" aria-describedby="rfiDrillHint"><option value="6">6 人桌</option><option value="9">9 人桌</option></select></label>
+    <label>有效筹码 <select id="rfiDrillDepth" aria-describedby="rfiDrillHint"><option value="100">100 BB</option><option value="150">150 BB</option><option value="200">200 BB</option></select></label>
+  </div>
+  <p class="rfi-note" id="rfiDrillHint">前面玩家均已弃牌。更换桌型或筹码深度，会立即开始新一轮。</p>
+  <div id="rfiDrillQuestion" aria-live="polite"><p class="rfi-note" id="rfiDrillProgress"></p><span id="rfiDrillSeat"></span><strong id="rfiDrillHand"></strong></div>
+  <div class="ex-controls" id="rfiDrillChoices"><button type="button" id="rfiDrillOpen">开池</button><button type="button" id="rfiDrillFold">不开池</button></div>
+  <p id="rfiDrillFeedback" role="status" hidden></p>
+  <div class="ex-controls"><button type="button" id="rfiDrillNext" hidden>下一题</button></div>
+  <section id="rfiDrillResult" hidden><h3 id="rfiDrillSummary" tabindex="-1"></h3><h4>各位置正确率（从低到高）</h4><ul id="rfiDrillPositions"></ul>
+    <div class="ex-controls"><button type="button" id="rfiDrillRetry">错题重练</button><button type="button" id="rfiDrillNew">新一轮</button></div>
+  </section>
+</dialog>
 
 <script>
 /* =========================================================
@@ -7578,12 +7605,9 @@ Choose a neutral GTO line when multiple actions are reasonable. For opening spot
    Tools & Knowledge Section
    ========================================================= */
 
-/* ----- Open-raise overview ----- */
-(() => {
-  const dialog = document.getElementById('rfiOverview'), charts = document.getElementById('rfiCharts');
-  const seats = document.getElementById('rfiSeats'), depth = document.getElementById('rfiDepth');
-  // Each [add, drop] pair is relative to the 100 BB chart, not to the previous depth.
-  const changes = {
+/* ----- Open-raise charts and drills ----- */
+// Each [add, drop] pair is relative to the 100 BB chart, not to the previous depth.
+const RFI_CHANGES = {
     150: {
       utg:['66, A4s',''], utg1:['55, A3s, 87s',''], mp:['44, 76s',''], lj:['44, 65s',''],
       hj:['22, K6s, 75s','KTo'], co:['K4s, Q7s, 64s','A8o'], btn:['Q3s, J5s, 63s','J8o'], sb:['Q5s, 53s','Q9o']
@@ -7592,19 +7616,80 @@ Choose a neutral GTO line when multiple actions are reasonable. For opening spot
       utg:['66, 55, A4s, A3s, 98s',''], utg1:['55, 44, A3s, A2s, 87s, 76s',''], mp:['44, 33, 76s, 65s',''], lj:['44, 33, 65s, 54s','ATo'],
       hj:['22, K6s, K5s, 75s, 64s','KTo'], co:['K4s, K3s, Q7s, Q6s, 64s, 53s','A8o, A9o'], btn:['Q3s, Q2s, J5s, T5s, 63s, 52s','J8o, T8o'], sb:['Q5s, Q4s, J6s, 53s, 43s','Q9o, K9o']
     }
-  };
+};
+function rfiRange(seats, depth, seat) {
+  const hands = parseRangeString(OPEN_RANGES[`${seats}max-100bb`][seat]);
+  if (depth !== 100 && seat !== 'bb') {
+    const position = seats === 6 && seat === 'utg' ? 'lj' : seat;
+    const [add,drop] = RFI_CHANGES[depth][position];
+    for (const key of parseRangeString(add).keys()) hands.set(key,100);
+    for (const key of parseRangeString(drop).keys()) hands.delete(key);
+  }
+  return hands;
+}
+function shuffleRfi(items, random) {
+  for (let i=items.length-1;i>0;i--) {
+    const j = Math.floor(random()*(i+1));
+    [items[i],items[j]] = [items[j],items[i]];
+  }
+  return items;
+}
+function startRfiRound(seats, depth, random = Math.random) {
+  const positions = Object.keys(OPEN_RANGES[`${seats}max-100bb`]).filter(p => p !== 'bb');
+  const schedule = [...shuffleRfi([...positions],random),...shuffleRfi([...positions],random)];
+  const targets = shuffleRfi(Array.from({length:10},(_,i) => i < 5),random);
+  const types = RANKS.flatMap((_,i) => RANKS.map((_,j) => handKey(i,j))), used = new Set();
+  const questions = targets.map((open,i) => {
+    const seat = schedule[i], range = rfiRange(seats,depth,seat);
+    const pool = types.filter(h => !used.has(h) && range.has(h) === open);
+    const hand = pool[Math.floor(random()*pool.length)]; used.add(hand);
+    return {seat,hand,open};
+  });
+  return {seats,depth,questions,answers:[],index:0,phase:'question',retryOnly:false};
+}
+function answerRfi(round, open) {
+  if (round.phase !== 'question' || typeof open !== 'boolean') return;
+  round.answers.push(open);
+  round.phase = round.answers.length === round.questions.length ? 'done' : 'feedback';
+}
+function nextRfi(round) {
+  if (round.phase !== 'feedback') return;
+  round.index++; round.phase = 'question';
+}
+function retryRfi(round) {
+  if (round.phase !== 'done') return round;
+  const questions = round.questions.filter((q,i) => q.open !== round.answers[i]);
+  return questions.length ? {...round,questions,answers:[],index:0,phase:'question',retryOnly:true} : round;
+}
+function rfiView(round) {
+  const {questions,answers,index,phase,seats,depth,retryOnly} = round;
+  const q = questions[index], counts = new Map(); let correct = 0, feedback = '';
+  answers.forEach((answer,i) => {
+    const {seat,open} = questions[i], hit = Number(open === answer);
+    const row = counts.get(seat) || {seatLabel:seatLabels[seat],correct:0,total:0};
+    row.correct += hit; row.total++; correct += hit; counts.set(seat,row);
+  });
+  if (phase !== 'question') {
+    const hands = rfiRange(seats,depth,q.seat), combos = [...hands.keys()].reduce((sum,h) => sum + comboCount(h),0);
+    feedback = `${answers[index] === q.open ? '答对了' : '答错了'}：${seatLabels[q.seat]} 的 ${q.hand} 按表${q.open ? '开池' : '不开池'}。这个位置开池 ${combos}/1326 个组合（${(100*combos/1326).toFixed(1)}%）。`;
+    const family = q.hand[2] || '', peers = RANKS.map(r => family ? q.hand[0]+r+family : r+r)
+      .filter(h => (!family || RANKS.indexOf(h[1]) > RANKS.indexOf(h[0])) && hands.has(h) !== q.open);
+    const distance = h => Math.abs(RANKS.indexOf(h[1])-RANKS.indexOf(q.hand[1]));
+    if (peers.length) feedback += ` 对照：同位置的 ${peers.sort((a,b) => distance(a)-distance(b))[0]} 则${q.open ? '不开池' : '开池'}。`;
+  }
+  const positions = phase === 'done' ? [...counts.values()].sort((a,b) => a.correct/a.total-b.correct/b.total || b.total-a.total) : [];
+  return {phase,total:questions.length,number:index+1,seatLabel:seatLabels[q.seat],hand:q.hand,feedback,correct,wrong:answers.length-correct,positions,retryOnly};
+}
+
+(() => {
+  const dialog = document.getElementById('rfiOverview'), charts = document.getElementById('rfiCharts');
+  const seats = document.getElementById('rfiSeats'), depth = document.getElementById('rfiDepth');
   function render() {
     const base = OPEN_RANGES[`${seats.value}max-100bb`];
     const panels = document.createDocumentFragment();
-    for (const [seat,notation] of Object.entries(base)) {
+    for (const seat of Object.keys(base)) {
       if (seat === 'bb') continue;
-      const hands = parseRangeString(notation);
-      if (depth.value !== '100') {
-        const position = seats.value === '6' && seat === 'utg' ? 'lj' : seat;
-        const [add,drop] = changes[depth.value][position];
-        for (const key of parseRangeString(add).keys()) hands.set(key,100);
-        for (const key of parseRangeString(drop).keys()) hands.delete(key);
-      }
+      const hands = rfiRange(Number(seats.value),Number(depth.value),seat);
       const panel = document.createElement('article'), header = document.createElement('header');
       panel.dataset.seat = seat;
       const title = document.createElement('strong'), summary = document.createElement('small');
@@ -13555,6 +13640,46 @@ function lesson(stage, uuid, call, render) {
     }
   };
   el('Local').hidden = supported; excludeSame(); drawView(); controls();
+})();
+
+// Offline drill: render the shared round view; the UI never consults the chart to grade a hand.
+(() => {
+  const el = key => document.getElementById('rfiDrill' + key);
+  const dialog = el(''), seats = el('Seats'), depth = el('Depth');
+  let round;
+  function render() {
+    const v = rfiView(round), question = v.phase === 'question', done = v.phase === 'done';
+    el('Question').hidden = done;
+    el('Progress').textContent = `${v.retryOnly ? '错题重练 · ' : ''}第 ${v.number} / ${v.total} 题`;
+    el('Seat').textContent = v.seatLabel;
+    el('Hand').textContent = v.hand;
+    el('Choices').hidden = !question;
+    el('Feedback').textContent = question ? '' : v.feedback;
+    el('Feedback').hidden = question;
+    el('Next').hidden = v.phase !== 'feedback';
+    el('Result').hidden = !done;
+    if (!done) return;
+    el('Summary').textContent = `本轮完成：答对 ${v.correct} 题，答错 ${v.wrong} 题`;
+    el('Positions').replaceChildren(...v.positions.map(p => {
+      const li = document.createElement('li');
+      li.textContent = `${p.seatLabel}：${p.correct}/${p.total}（${Math.round(100 * p.correct / p.total)}%）`;
+      return li;
+    }));
+    el('Retry').hidden = v.wrong === 0;
+  }
+  function start() { round = startRfiRound(Number(seats.value), Number(depth.value)); render(); }
+  function enter() { seats.value = '6'; depth.value = '100'; start(); dialog.showModal(); el('Open').focus(); }
+  function answer(open) {
+    answerRfi(round, open); render();
+    el(el('Next').hidden ? 'Summary' : 'Next').focus();
+  }
+  document.getElementById('rfiExerciseDrill').onclick = document.getElementById('rfiOverviewDrill').onclick = enter;
+  seats.onchange = depth.onchange = start;
+  el('Open').onclick = () => answer(true);
+  el('Fold').onclick = () => answer(false);
+  el('Next').onclick = () => { nextRfi(round); render(); el('Open').focus(); };
+  el('Retry').onclick = () => { round = retryRfi(round); render(); el('Open').focus(); };
+  el('New').onclick = () => { start(); el('Open').focus(); };
 })();
 </script>
 
