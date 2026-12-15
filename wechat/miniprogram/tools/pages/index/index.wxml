@@ -1,3 +1,4 @@
+<template name="suitText"><text wx:for="{{parts}}" wx:for-item="part" class="{{part.tone ? 'ink-' + part.tone : ''}}">{{part.text}}</text></template>
 <view class="page toolbox">
   <view class="card mast">
     <view class="kicker">扑克工具箱 · {{toolIndex+1}} / {{tools.length}}</view>
@@ -32,15 +33,15 @@
   </view>
   <view wx:if="{{error}}" class="card error">{{error}}</view>
   <view wx:if="{{result.seats}}" class="card"><view class="label">点选座位</view><view class="felt"><view wx:for="{{result.seats}}" wx:key="id" class="seat {{result.selectedSeat === item.id ? 'active' : ''}}" style="left:{{item.x}}%;top:{{item.y}}%" data-id="{{item.id}}" bindtap="seat">{{item.id}}</view></view></view>
-  <view wx:if="{{result.cards}}" class="chips card"><text wx:for="{{result.cards}}" wx:key="*this" class="playing-card">{{item}}</text></view>
+  <view wx:if="{{result.cards}}" class="chips card"><text wx:for="{{result.cards}}" wx:key="text" class="playing-card ink-{{item.tone}}">{{item.text}}</text></view>
   <view wx:if="{{result.stats || result.note}}" class="card">
     <view wx:for="{{result.stats}}" wx:key="label" class="metric"><text class="muted">{{item.label}}</text><text selectable>{{item.value}}</text></view>
     <view wx:if="{{result.note}}" class="muted footnote">{{result.note}}</view>
   </view>
   <view wx:if="{{result.grid}}" class="card matrix-card"><view class="matrix"><view wx:for="{{result.grid}}" wx:key="key" class="square {{item.tone}}" data-i="{{index}}" bindtap="cell">{{item.key}}</view></view><view class="footnote">{{detail || '点选手牌查看详情'}}</view></view>
   <view wx:if="{{result.hist}}" class="card"><view class="label">手牌胜率分布</view><view wx:for="{{result.hist}}" wx:key="label" class="hist"><text>{{item.label}}</text><view class="track"><view class="fill" style="width:{{item.width}}%"></view></view><text>{{item.count}} 手</text></view></view>
-  <view wx:if="{{result.table}}" class="card compact"><view class="trow thead"><text wx:for="{{result.table.headers}}" wx:key="*this">{{item}}</text></view><view class="trow" wx:for="{{result.table.rows}}" wx:key="key"><view class="td" wx:for="{{item.cells}}" wx:for-item="cell" wx:key="col">{{cell.value}}<view wx:if="{{cell.bar}}" class="strength" style="width:{{cell.bar}}%"></view></view></view>
+  <view wx:if="{{result.table}}" class="card compact"><view class="trow thead"><text wx:for="{{result.table.headers}}" wx:key="*this">{{item}}</text></view><view class="trow" wx:for="{{result.table.rows}}" wx:key="key"><view class="td" wx:for="{{item.cells}}" wx:for-item="cell" wx:key="col"><template wx:if="{{cell.parts}}" is="suitText" data="{{parts:cell.parts}}"/><block wx:else>{{cell.value}}</block><view wx:if="{{cell.bar}}" class="strength" style="width:{{cell.bar}}%"></view></view></view>
     <view wx:if="{{pageCount > 1}}" class="pager"><button size="mini" disabled="{{!pageNo}}" data-delta="-1" bindtap="rankPage">上一页</button><text>{{pageNo+1}} / {{pageCount}}</text><button size="mini" disabled="{{pageNo+1 >= pageCount}}" data-delta="1" bindtap="rankPage">下一页</button></view>
   </view>
-  <view class="card" wx:for="{{result.sections}}" wx:key="title"><view class="section-title">{{item.title}}</view><view class="line" wx:for="{{item.lines}}" wx:for-item="line" wx:key="*this">{{line}}</view></view>
+  <view class="card" wx:for="{{result.sections}}" wx:key="title"><view class="section-title">{{item.title}}</view><view class="line" wx:for="{{item.lines}}" wx:for-item="line" wx:key="*this"><template wx:if="{{item.lineParts[index]}}" is="suitText" data="{{parts:item.lineParts[index]}}"/><block wx:else>{{line}}</block></view></view>
 </view>

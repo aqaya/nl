@@ -10,7 +10,7 @@ const emptyTable = {active:false,hasHand:false,settled:false,handId:'',turn:'',t
 const modes = ['random','sequential', ...POS];
 const streets = {preflop:'翻牌前', flop:'翻牌', turn:'转牌', river:'河牌'};
 const verbs = {fold:'弃牌', check:'过牌', call:'跟注', raise:'加注到', bet:'下注到', allin:'全下到'};
-const cardText = cards => cards.map(c => c[0] + ({s:'♠',h:'♥',d:'♦',c:'♣'})[c[1]]).join('  ');
+const { cardFace } = require('../../lib/suit-text');
 const previewSeats = POS.map((pos,slot) => ({pos,slot}));
 const blindBadges = {sb:'小盲',bb:'大盲'};
 const potKeys = [0.3,0.5,0.7,1,'all'];
@@ -299,7 +299,7 @@ Page({
       const show = s === hero || (!this.owner && r);
       return {slot:seatSlot(s.pos),badge:blindBadges[s.pos] || '',checked:s.pos === checkedPos,
         pos:s.pos,name:s.pos.toUpperCase()+(s === hero ? ' · 你' : ''),stack:s.stack,paid:s.contributed,
-        mark:s.folded ? '弃牌' : s.allIn ? '全下' : '',cards:show ? cardText(s.holeCards) : '',
+        mark:s.folded ? '弃牌' : s.allIn ? '全下' : '',cards:show ? s.holeCards.map(cardFace) : [],
         strength:!this.owner && r ? require('../../lib/cards').abBestHandFrom7(s.holeCards,h.board).desc : '',
         payout:r ? r.payouts[s.pos] || 0 : 0,winner:!!r && r.winners.includes(s.pos),actor:s.pos === h.actor};
     });
@@ -317,7 +317,7 @@ Page({
     }
     this.setData({active:!r,hasHand:true,settled:!!r,handId:h.handId,turn:`${h.handId}/${this.epoch}`,table,rows,coachRows:this.coaches,
       street:streets[h.street],pot:h.pot,mine,timeCardUsed:h.timeCardUsed,call:mine ? limits(h).call : 0,seconds:0,
-      community:h.board.map(c=>({text:cardText([c]),red:c[1]==='h'||c[1]==='d'})),raiseLabel:h.highBet ? '加注' : '下注',
+      community:h.board.map(cardFace),raiseLabel:h.highBet ? '加注' : '下注',
       ...sizing,sizeChoices:choices,sizeMenu:['选择本街总额', ...choices.map(s => s.label)],publicLine:mine ? sinceHero(h) : '',
       status:r ? '本手已结束，可开下一手' : mine ? '轮到你行动' : `${hero.folded ? '你已弃牌，旁观中。' : ''}${blindBadges[h.actor] || '对手'}${this.owner ? '行动中' : '思考中'}…`,
       replayUrl:r && this.owner ? `/review/pages/replay/index?handId=${encodeURIComponent(h.handId)}&step=${rows.length+1}` : '',

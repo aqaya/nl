@@ -40,6 +40,18 @@ function deferredReply() { let resolve; const promise = new Promise(r => { resol
 const macChrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const chrome=process.env.CHROME_BIN || (existsSync(macChrome) && macChrome);
 
+test('card faces distinguish the four physical suits without coloring range notation or hidden cards', () => {
+  const {cardFace,suitParts}=req('../../lib/suit-text');
+  const labels=['A♠','T♣','2♥','K♦'], tones=['black','black','red','red'];
+  const faces=['As','Tc','2h','Kd'].map(cardFace);
+  assert.deepEqual(faces,labels.map((text,i)=>({text,tone:tones[i]})));
+  const message='手牌 A♠T♣ · 公共牌 2♥ K♦ · AKs / 未公开';
+  const parts=suitParts(message);
+  assert.deepEqual(parts.filter(p=>p.tone),faces);assert.equal(parts.map(p=>p.text).join(''),message);
+  const {p}=harness();p.goTab(evt({id:'board'}));assert.equal(p.data.slots[0].label,'选牌');
+  for(const {c,label} of p.data.deck) assert.equal(label,cardFace(c).text);
+});
+
 test('shared parser: 169 canonical hands, browser shorthand, frequency priority and invalid input', () => {
   assert.equal(new Set(W.HANDS).size,169);
   assert.equal(W.HANDS.reduce((s,h)=>s+comboCount(h),0),1326);

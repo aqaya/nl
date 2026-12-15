@@ -13,7 +13,8 @@ page,.toolbox{background:#0c1118;color:#f0f3f2}
 .footnote,.line{margin-top:10rpx;font-size:26rpx;line-height:1.6}
 .felt{position:relative;height:390rpx;margin:20rpx 0;background:#184739;border:8rpx solid #846c4e;border-radius:48%}
 .seat{position:absolute;transform:translate(-50%,-50%);background:#243139;color:#edf4f2;border:1px solid #748e80;border-radius:32rpx;padding:8rpx 14rpx;font-size:23rpx;font-weight:bold}.seat.active{background:#ffdb90;color:#392a12;border-color:#ffdb90}
-.playing-card{background:#26363e;color:#f0f3f2;font-weight:bold;padding:14rpx 18rpx;border:1px solid #64777b;border-radius:6rpx}
+.toolbox .ink-black,.toolbox .ink-red{white-space:nowrap}
+.playing-card{font-weight:bold;padding:14rpx 18rpx;border:1px solid #64777b;border-radius:6rpx}
 .matrix-card{padding:14rpx}.matrix{display:grid;grid-template-columns:repeat(13,minmax(0,1fr));gap:2rpx}
 .square{font-size:19rpx;text-align:center;line-height:50rpx;background:#29353d;color:#c2d0d1}.square.push,.square.villain{background:#773e41;color:#ffe3de}.square.hero{background:#285372;color:#dbeeff}.square.both{background:#574374;color:#f4e6ff}
 .hist{display:flex;align-items:center;gap:10rpx;font-size:24rpx;margin:10rpx 0}.hist text:first-child{width:126rpx}.track{flex:1;background:#34434b;height:20rpx}.fill{height:100%;background:#8de0bd}

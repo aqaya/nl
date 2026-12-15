@@ -1,9 +1,30 @@
 const {tools, OUTS_OPTIONS} = require('../../reference');
+const {cardFace, suitParts} = require('../../../lib/suit-text');
 const model = require('../../models');
 const {randomValue, scenarios} = require('../../simulation');
 const pageSize = 25;
 const newStreet = i => ({name:model.streets[i],action:2,size:i?'5':'2.5',eq:'50'});
 const ds = e => e.currentTarget.dataset;
+function displayResult(id, result) {
+  if (id === 'board') return {...result, cards:result.cards.map(cardFace)};
+  if (id === 'knowledge') return {...result, sections:result.sections.map(section => {
+    const lineParts = {};
+    section.lines.forEach((line,i) => {
+      const parts = suitParts(line);
+      if (parts.some(p => p.tone)) lineParts[i] = parts;
+    });
+    return {...section, lineParts};
+  })};
+  if (id === 'eqdist') {
+    // The hand column is either a range class (AKs) or two normalized cards (AsKd).
+    for (const {cells} of result.table.rows) {
+      const hand = cells[0];
+      if (/^(?:[2-9TJQKA][shdc]){2}$/.test(hand.value))
+        hand.parts = [cardFace(hand.value.slice(0,2)), {text:' ',tone:''}, cardFace(hand.value.slice(2))];
+    }
+  }
+  return result;
+}
 Page({
   data:{tools,actions:model.actions,tool:'rankings',toolIndex:0,values:{},form:[],choices:[],mev:[],result:{},busy:false,error:'',detail:'',pageNo:0,pageCount:0},
   onLoad(options) {
@@ -68,7 +89,7 @@ Page({
       try {
         const result=model.calculate(id,v,this.streets);
         if (id==='rankings') { this.rankingTable=result.table; this.showPage(0); }
-        else this.setData({result});
+        else this.setData({result:displayResult(id,result)});
       } catch(err) { fail(err); }
       return;
     }
@@ -80,7 +101,7 @@ Page({
         const start=Date.now(); let step;
         do {
           step=job.next();
-          if(step.done) { this.timer=null; this.setData({result:step.value,busy:false,progress:100}); return; }
+          if(step.done) { this.timer=null; this.setData({result:displayResult(id,step.value),busy:false,progress:100}); return; }
         } while (Date.now()-start<10);
         if(start-lastUpdate>=150) { this.setData({progress:Math.floor(step.value*100)}); lastUpdate=start; }
         this.timer=setTimeout(tick,0);

@@ -1,5 +1,5 @@
 const { api } = require('../../../lib/service');
-const { positions, streets, boardSize, bb, cards, pos, date, actionText } = require('../../format');
+const { displayParts, positions, streets, boardSize, bb, cards, pos, date, actionText } = require('../../format');
 const { abRiverCallSpot, abRiverCallEquity, randomRange } = require('../../river');
 const pct = n=>`${Number((100*n).toFixed(2))}%`;
 function noteFor(hand, feedback, action) {
@@ -23,8 +23,9 @@ function frame(hand, step) {
   const seats=positions.map((_,i)=>hand.seats.find(s=>s.pos===positions[(heroIndex+i+2)%6])).filter(Boolean).map(s=>{
     const hero=s.pos===hand.heroPos, winner=final && hand.winners.includes(s.pos);
     const stack=snap.stacks[s.pos]+(final ? hand.payouts[s.pos] || 0 : 0);
+    const shown=hero || final ? cards(s.holeCards) : '未公开';
     return {pos:pos(s.pos),hero,acting:a?.pos===s.pos,folded:folded.has(s.pos),winner,
-      cards:hero || final ? cards(s.holeCards) : '未公开',stack:bb(Math.round(stack*10)/10)};
+      cards:shown,cardParts:displayParts(shown),stack:bb(Math.round(stack*10)/10)};
   });
   const visibleBoard=final ? hand.board : snap.board.slice(0,boardSize[a?.street] || 0);
   let streetPot=hand.initial.pot;
@@ -32,7 +33,7 @@ function frame(hand, step) {
     const actions=played.filter(a=>a.street===street), visible=!size || actions.length>0 || visibleBoard.length>=size;
     if (actions.length) streetPot=actions[actions.length-1].pot;
     return {street:streets[street],visible,pot:visible ? bb(streetPot) : '',
-      board:visible ? visibleBoard.slice(0,size).map(c=>({label:cards([c]),red:c[1]==='h' || c[1]==='d'})) : [],
+      board:visible ? visibleBoard.slice(0,size).map(c=>{const label=cards([c]);return {label,parts:displayParts(label)};}) : [],
       actions:actions.map(a=>{
         const before = a.seq === 1 ? hand.initial : hand.actions[a.seq-2];
         return {seq:a.seq,pos:pos(a.pos),hero:a.pos===hand.heroPos,action:actionText(a),
@@ -45,8 +46,9 @@ function frame(hand, step) {
     const refunds=(hand.pots || []).filter(p=>p.refund).map(p=>`${pos(p.refund)} ${bb(p.amount)}`).join('、');
     summary=`结算原因：${hand.reason || '—'} · 获胜位置：${hand.winners.map(pos).join('、')} · 到账（含退回）：${payouts}${refunds?' · 未跟注退回：'+refunds:''} · 你的盈亏：${bb(hand.net)}`;
   }
-  return {step,end,final,stage:final ? '最终结算' : a ? `行动 ${a.seq} · ${streets[a.street]}` : '开局（已下盲注）', seats,timeline,summary,
-    board:cards(visibleBoard),pot:bb(final ? hand.pot : snap.pot),
+  const board=cards(visibleBoard);
+  return {step,end,final,stage:final ? '最终结算' : a ? `行动 ${a.seq} · ${streets[a.street]}` : '开局（已下盲注）', seats,timeline,summary,summaryParts:displayParts(summary),
+    board,boardParts:displayParts(board),pot:bb(final ? hand.pot : snap.pot),
     action:a ? `${pos(a.pos)} · ${actionText(a)} · 来源：${a.source || '—'}` : final ? '' : `盲注：SB ${bb(hand.blinds.sb)} / BB ${bb(hand.blinds.bb)}`,
     canSave:!!a && a.pos===hand.heroPos};
 }
@@ -69,8 +71,8 @@ Page({
       const rows=hands.slice(0,20).map(h=>{
         const when=new Date(h.startedAt), two=n=>String(n).padStart(2,'0');
         const shortDate=h.startedAt && Number.isFinite(when.getTime()) ? `${two(when.getMonth()+1)}/${two(when.getDate())} ${two(when.getHours())}:${two(when.getMinutes())}` : '未记录';
-        const winners=h.winners.map(pos);
-        return {handId:h.handId,date:date(h.startedAt),shortDate,hero:`${pos(h.heroPos)} ${cards(h.heroCards)}`,net:Number.isFinite(h.net)?h.net:'—',pot:Number.isFinite(h.pot)?h.pot:'—',winners:winners.join('、'),winnerLabel:winners.length>1?`${winners.length} 人`:winners[0] || '—'};
+        const winners=h.winners.map(pos), hero=`${pos(h.heroPos)} ${cards(h.heroCards)}`;
+        return {handId:h.handId,date:date(h.startedAt),shortDate,hero,heroParts:displayParts(hero),net:Number.isFinite(h.net)?h.net:'—',pot:Number.isFinite(h.pot)?h.pot:'—',winners:winners.join('、'),winnerLabel:winners.length>1?`${winners.length} 人`:winners[0] || '—'};
       });
       this.setData({busy:false,nextPage:hands.length>=20,hands:rows,status:rows.length?'选择一手牌查看回放。':'本页暂无已保存牌局。'});
     } catch (e) { if (version===this.version) this.setData({busy:false,status:`牌局列表读取失败，请刷新。${e.message || ''}`}); }
@@ -99,12 +101,12 @@ Page({
     const heroNotes=[], opponentNotes=[];
     if (view.final) for (const a of this.hand.actions) {
       const n=noteFor(this.hand,this.feedback,a), label=`#${a.seq} · ${streets[a.street]} · ${pos(a.pos)} ${actionText(a)}`;
-      if (a.pos===this.hand.heroPos) heroNotes.push({seq:a.seq,label,text:n.text,empty:n.empty});
+      if (a.pos===this.hand.heroPos) heroNotes.push({seq:a.seq,label,text:n.text,textParts:displayParts(n.text),empty:n.empty});
       else if (n.text) opponentNotes.push(`${label}\n${n.title}：${n.text}`);
     }
     this.hiddenNote=view.final ? opponentNotes.join('\n\n') : current?.text || '';
-    const gated=!!this.hiddenNote && !view.canSave;
-    this.setData({view,heroNotes,maxSeen:Math.max(step,this.data.maxSeen),gated,note:gated?'':this.hiddenNote,
+    const gated=!!this.hiddenNote && !view.canSave, note=gated?'':this.hiddenNote;
+    this.setData({view,heroNotes,maxSeen:Math.max(step,this.data.maxSeen),gated,note,noteParts:displayParts(note),
       noteTitle:current?.title || '',emptyNote:this.hiddenNote?'':current?.empty || '',
       price,analysis:false,range:'',result:'',saving:false,notice:''});
   },
@@ -118,7 +120,7 @@ Page({
     if (this.timer!=null) return this.pause(); if (!this.hand || this.data.busy || this.data.view.final) return;
     this.setData({playing:true}); this.timer=setInterval(()=>this.render(this.data.view.step+1),1400);
   },
-  toggleNote() { this.pause(); this.setData({note:this.data.note?'':this.hiddenNote}); },
+  toggleNote() { this.pause(); const note=this.data.note?'':this.hiddenNote; this.setData({note,noteParts:displayParts(note)}); },
   async save() {
     if (!this.data.view?.canSave || this.data.saving || this.data.busy) return;
     this.pause(); const version=++this.saveVersion;

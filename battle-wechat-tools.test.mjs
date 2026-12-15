@@ -189,6 +189,26 @@ test('native controller: all deep links, picker, pagination, random, matrix/seat
   finally { delete globalThis.getCurrentPages; }
 });
 
+test('card ink is display-only for boards, mixed knowledge prose and explicit eqdist hands',t=>{
+  const {p,scheduled}=pageHarness(t);
+  const write=(key,value)=>p.input(ev({key},value));
+  p.onLoad({tool:'board'}); write('boardInput','10hAdKs2c');
+  assert.equal(p.data.values.boardInput,'10hAdKs2c');
+  assert.deepEqual(p.data.result.cards,[{text:'T♥',tone:'red'},{text:'A♦',tone:'red'},{text:'K♠',tone:'black'},{text:'2♣',tone:'black'}]);
+
+  p.selectTool('knowledge'); write('knowledgeSearch','9♥8♥');
+  const [section]=p.data.result.sections;
+  assert.deepEqual(section.lineParts[1].filter(p=>p.tone).map(p=>[p.text,p.tone]),
+    [['9♥','red'],['8♥','red'],['7♥','red'],['6♥','red'],['K♣','black']]);
+  assert.equal(section.lineParts[1].map(p=>p.text).join(''),section.lines[1]);
+
+  p.selectTool('eqdist'); write('edVillain','QQ'); write('edBoard',board); write('edSamples','20');
+  const top=hand=>{write('edHero',hand);p.run();while(scheduled.length) scheduled.shift()();return p.data.result.table.rows[0].cells[0];};
+  assert.deepEqual(top('AsKd'),{col:0,value:'AsKd',parts:[{text:'A♠',tone:'black'},{text:' ',tone:''},{text:'K♦',tone:'red'}]});
+  assert.equal(p.data.values.edHero,'AsKd');
+  assert.deepEqual(top('AKs'),{col:0,value:'AKs'});
+});
+
 test('chunk scheduler yields; edits, navigation, cancel, hide and unload invalidate in-flight jobs',t=>{
   const {p,scheduled}=pageHarness(t); let now=0; t.mock.method(Date,'now',()=>++now);
   p.onLoad({tool:'equity'}); p.input(ev({key:'eqSamples'},'5000'));

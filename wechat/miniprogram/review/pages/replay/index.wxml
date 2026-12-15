@@ -1,9 +1,10 @@
+<template name="suitText"><text wx:for="{{parts}}" wx:for-item="part" class="{{part.tone?'ink-'+part.tone:''}}">{{part.text}}</text></template>
 <view class="page {{detail?'':'history-page'}}">
   <block wx:if="{{!detail}}"><view class="card"><view class="section-title">已保存的牌局</view><view class="controls"><button size="mini" disabled="{{page===1}}" bindtap="prevPage">上一页</button><text>第 {{page}} 页</text><button size="mini" disabled="{{!nextPage}}" bindtap="nextPage">下一页</button><button size="mini" loading="{{busy}}" bindtap="refreshList">刷新</button></view><view class="muted">{{status}}</view></view>
     <view wx:if="{{hands.length}}" class="hand-list">
       <view class="hand-grid hand-head"><text>时间</text><text>位置 / 手牌</text><text class="hand-number">盈亏 BB</text><text>赢家</text><text class="hand-number">底池 BB</text><text></text></view>
       <button wx:for="{{hands}}" wx:key="handId" data-id="{{item.handId}}" bindtap="openHand" class="hand-grid hand-row" hover-class="hand-pressed" aria-label="{{item.date}}，{{item.hero}}，盈亏 {{item.net}} BB，赢家 {{item.winners}}，底池 {{item.pot}} BB">
-        <text>{{item.shortDate}}</text><text class="hand-hero">{{item.hero}}</text><text class="hand-number">{{item.net}}</text><text>{{item.winnerLabel}}</text><text class="hand-number">{{item.pot}}</text><text class="hand-chevron">›</text>
+        <text>{{item.shortDate}}</text><text class="hand-hero"><template is="suitText" data="{{parts:item.heroParts}}"/></text><text class="hand-number">{{item.net}}</text><text>{{item.winnerLabel}}</text><text class="hand-number">{{item.pot}}</text><text class="hand-chevron">›</text>
       </button>
     </view>
   </block>
@@ -11,13 +12,13 @@
     <block wx:if="{{view}}"><view class="card"><view class="section-title">{{view.step}} / {{view.end}} · {{view.stage}}</view>
       <view class="controls"><button size="mini" disabled="{{!view.step || busy}}" bindtap="previous">上一步</button><button size="mini" disabled="{{view.final || busy}}" bindtap="play">{{playing?'暂停':'播放'}}</button><button size="mini" disabled="{{view.final || busy}}" bindtap="next">下一步</button></view>
       <slider activeColor="#90dfb5" backgroundColor="#52655c" block-color="#b1efd4" min="0" max="{{maxSeen || 1}}" value="{{view.step}}" disabled="{{!maxSeen || busy}}" bindchange="slider" aria-label="定位已播放步骤"/>
-      <view class="board">公共牌：{{view.board}}<view>底池：{{view.pot}}</view></view>
-      <view class="seats"><view wx:for="{{view.seats}}" wx:key="pos" class="seat {{item.acting?'acting':''}} {{item.folded?'folded':''}}"><view>{{item.pos}}{{item.hero?'（你）':''}} {{item.winner?'获胜':item.folded?'弃牌':''}}</view><view>{{item.cards}}</view><view>{{item.stack}}</view></view></view>
-      <view>{{view.action}}</view><view class="note">{{view.summary}}</view>
-      <block wx:if="{{view.final}}"><view class="subhead">我的行动点评</view><view wx:if="{{!heroNotes.length}}" class="muted">本手没有你的行动记录。</view><view wx:for="{{heroNotes}}" wx:key="seq"><view class="subhead">{{item.label}}</view><view wx:if="{{item.text}}" class="note">{{item.text}}</view><view wx:else class="muted">{{item.empty}}</view></view></block>
+      <view class="board">公共牌：<template is="suitText" data="{{parts:view.boardParts}}"/><view>底池：{{view.pot}}</view></view>
+      <view class="seats"><view wx:for="{{view.seats}}" wx:key="pos" class="seat {{item.acting?'acting':''}} {{item.folded?'folded':''}}"><view>{{item.pos}}{{item.hero?'（你）':''}} {{item.winner?'获胜':item.folded?'弃牌':''}}</view><view><template is="suitText" data="{{parts:item.cardParts}}"/></view><view>{{item.stack}}</view></view></view>
+      <view>{{view.action}}</view><view class="note"><template is="suitText" data="{{parts:view.summaryParts}}"/></view>
+      <block wx:if="{{view.final}}"><view class="subhead">我的行动点评</view><view wx:if="{{!heroNotes.length}}" class="muted">本手没有你的行动记录。</view><view wx:for="{{heroNotes}}" wx:key="seq"><view class="subhead">{{item.label}}</view><view wx:if="{{item.text}}" class="note"><template is="suitText" data="{{parts:item.textParts}}"/></view><view wx:else class="muted">{{item.empty}}</view></view></block>
       <view wx:if="{{noteTitle}}" class="subhead">{{noteTitle}}</view>
       <button wx:if="{{gated}}" bindtap="toggleNote">{{note?'收起':view.final?'展开对手决策依据':'展开本步'+noteTitle+'（可能透露底牌）'}}</button>
-      <view wx:if="{{note}}" class="note">{{note}}</view><view wx:elif="{{emptyNote}}" class="muted">{{emptyNote}}</view>
+      <view wx:if="{{note}}" class="note"><template is="suitText" data="{{parts:noteParts}}"/></view><view wx:elif="{{emptyNote}}" class="muted">{{emptyNote}}</view>
       <view wx:if="{{view.canSave}}" class="controls"><button size="mini" loading="{{saving}}" disabled="{{saving || busy}}" bindtap="save">收藏到错题本</button><text>{{notice}}</text></view>
     </view>
     <view wx:if="{{price}}" class="card"><button bindtap="toggleAnalysis">{{analysis?'收起':'分析'}}河牌跟注 EV</button><block wx:if="{{analysis}}"><view class="subhead">你的手牌与当前公共牌 vs 假设范围</view><view>{{price}}</view><input class="field" placeholder-class="field-hint" value="{{range}}" placeholder="对手范围，如 QQ:50, AKs 或 QhQd" bindinput="editRange"/><view class="controls"><button size="mini" bindtap="random">随机范围</button><button type="primary" size="mini" bindtap="calculate">计算 EV</button></view><view>{{result}}</view></block></view>
@@ -28,7 +29,7 @@
           <view class="tl-header">
             <text class="tl-name">{{street.street}}</text>
             <view wx:if="{{street.board.length}}" class="tl-board" aria-label="公共牌">
-              <text wx:for="{{street.board}}" wx:key="label" class="tl-card {{item.red?'tl-red':''}}">{{item.label}}</text>
+              <text wx:for="{{street.board}}" wx:key="label" class="tl-card"><template is="suitText" data="{{parts:item.parts}}"/></text>
             </view>
             <text class="tl-pot">底池 {{street.pot}}</text>
           </view>

@@ -206,7 +206,7 @@ function mount(tag='owner-a',onDeal=()=>{}) {
     }};
   vm.runInNewContext(pageCode,{Page:obj=>{p=obj;},wx:{onNetworkStatusChange:fn=>{network=fn;},offNetworkStatusChange:()=>{network=null;},showModal:opts=>{modal=opts;}},Date:{now:()=>state.now},
     require:path=>{ if(path.endsWith('/service')) return service;
-      if(path.endsWith('/table')) return nativeRequire(path);
+      if(path.endsWith('/table') || path.endsWith('/suit-text')) return nativeRequire(path);
       assert.equal(p.data.mode,'offline',`online page loaded ${path}`);
       if(path.endsWith('/arena')) return {...arena,createHand:opts=>{onDeal(p);return rig(opts);}};
       assert.ok(['/cards','/arena-policy'].some(s=>path.endsWith(s)));return nativeRequire(path); },
@@ -233,6 +233,22 @@ test('avatar labels identify only the hero and live blind seats',async()=>{
   assert.match(seats,/<view wx:if="{{item.slot === 0}}" class="name">你<\/view>/);
   assert.doesNotMatch(seats,/item\.(?:pos|label|name)\b|机器人/);
   assert.match(seats,/aria-label="{{item.slot === 0 \? '你' : \(item.badge \|\| '对手'\)}}本街累计/);
+  p.onUnload();
+});
+
+test('board and visible hole cards preserve deal order, short ranks and suit ink',async()=>{
+  const m=mount(),{p}=m,h=rig({holes:{utg:['Th','As']}});
+  await m.show(view('pre',h));
+  assert.deepEqual(p.data.community,[]);
+  assert.deepEqual(p.data.table.find(s=>s.slot===0).cards,[{text:'T♥',tone:'red'},{text:'A♠',tone:'black'}]);
+  while(h.street!=='river') move(h);
+  p.accept(view('river',h));
+  assert.deepEqual(p.data.community,[{text:'2♦',tone:'red'},{text:'3♠',tone:'black'},
+    {text:'7♥',tone:'red'},{text:'9♦',tone:'red'},{text:'J♣',tone:'black'}]);
+  while(!h.result) move(h,'check');
+  // Even a settlement response containing private cards must not reveal online opponents.
+  p.accept({version:'end',hand:h});
+  assert.deepEqual(p.data.table.filter(s=>s.cards.length).map(s=>s.pos),[h.heroPos]);
   p.onUnload();
 });
 
@@ -281,7 +297,10 @@ test('offline open preselects the legal total without acting and clears on settl
   m.tick(1000);assertSizing(p,2.5);assert.equal(p.hand.actions.length,0);
   m.play('size');assert.deepEqual(moveOnly(p.hand.actions[0]),{action:'raise',amount:2.5});assertSizing(p,0);
   m.end();assertSizing(p,2.5);m.stop();m.modal().success({confirm:true});
-  assert.equal(p.data.settled,true);assertSizing(p,0);assert.deepEqual(m.calls,[]);p.onUnload();
+  assert.equal(p.data.settled,true);assertSizing(p,0);assert.deepEqual(m.calls,[]);
+  assert.ok(p.data.table.every(s=>s.cards.length===2));
+  assert.deepEqual(p.data.table.find(s=>s.pos==='bb').cards,[{text:'2♥',tone:'red'},{text:'5♥',tone:'red'}]);
+  p.onUnload();
 });
 
 test('online start and size use only commands, public limits, deadlines and server chips',async()=>{
@@ -290,7 +309,7 @@ test('online start and size use only commands, public limits, deadlines and serv
     p.changeSeat({detail:{value:i}});p.changeStack({detail:{value:2}});p.start();p.start();
     assert.equal(calls.length,2);assert.equal(calls[1].input.version,'');assert.equal(calls[1].input.seatMode,seatMode);assert.equal(calls[1].input.stack,50);assert.equal(p.hand,null);
     const h=rig({heroPos:POS.includes(seatMode)?seatMode:'utg',stack:50});await m.respond('table-start',view('v1',h));
-    assert.equal(p.data.table.find(s=>s.slot===0).pos,h.heroPos);assert.deepEqual(p.data.table.filter(s=>s.cards).map(s=>s.pos),[h.heroPos]);
+    assert.equal(p.data.table.find(s=>s.slot===0).pos,h.heroPos);assert.deepEqual(p.data.table.filter(s=>s.cards.length).map(s=>s.pos),[h.heroPos]);
     assert.equal(p.data.table.find(s=>s.badge==='大盲').pos,'bb');assert.equal(p.data.table.find(s=>s.badge==='小盲').pos,'sb');
     if(h.heroPos==='utg') {
       const turn=p.data.turn;assertSizing(p,2.5);m.tick(2500);assert.equal(p.data.seconds,28);assert.equal(calls.length,2);
@@ -315,7 +334,7 @@ test('one next per bot/expired hero; no local time card, timeout, opponent ratio
   move(h,'fold').rationale='PRIVATE';await m.respond('table-next',view('d',h,130000));p.toggle(tap({hand:h.handId,seq:2}));
   assert.ok(!p.data.rows[1].hasNote);assert.ok(!JSON.stringify(p.data).includes('PRIVATE'));
   m.think();while(!h.result)move(h,'fold');await m.respond('table-next',view('e',h));
-  assert.equal(m.timers.size+m.intervals.size,0);assert.equal(p.data.settled,true);assert.deepEqual(p.data.table.filter(s=>s.cards).map(s=>s.pos),[h.heroPos]);
+  assert.equal(m.timers.size+m.intervals.size,0);assert.equal(p.data.settled,true);assert.deepEqual(p.data.table.filter(s=>s.cards.length).map(s=>s.pos),[h.heroPos]);
   assert.equal(p.data.stats.hands,1);assert.ok(p.data.replayUrl.includes(h.handId));
   p.onHide();const entry=p.onShow();await flush();await m.respond('table-get',view('e',null));
   assert.equal(p.onShow(),entry);p.start();assert.equal(calls.at(-1).input.version,'e');

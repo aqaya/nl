@@ -7,6 +7,10 @@ import { metrics } from './battle-stats.mjs';
 const base=new URL('./wechat/miniprogram/',import.meta.url), require=createRequire(import.meta.url);
 const {abRiverCallSpot,abRiverCallEquity,randomRange}=require('./wechat/miniprogram/review/river.js');
 const tick=()=>new Promise(r=>setImmediate(r));
+function assertInk(parts, original, colored) {
+  assert.equal(parts.map(p=>p.text).join(''),original);
+  assert.deepEqual(parts.filter(p=>p.tone).map(p=>[p.text,p.tone]),colored);
+}
 const tap=(dataset={})=>({currentTarget:{dataset}}), value=value=>({detail:{value}});
 const id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', endedAt='2026-11-30T18:00:00.000Z';
 // Run actual Page handlers with the native page/view boundary and deferred service replies.
@@ -40,7 +44,8 @@ function hand({cost=10,bet=10}={}) {
 }
 const prompt={heroPos:'bb',heroCards:['Ad','Kc'],street:'flop',board:['As','9h','7d','SECRET'],blinds:{sb:.5,bb:1},pot:10,stacks:hand().initial.stacks,
   actions:[{street:'preflop',pos:'btn',action:'raise',amount:3},{street:'flop',pos:'bb',action:'SECRET-ACTION'}],comment:'SECRET-COMMENT'};
-const reveal={action:'call',amount:3,comment:'COACH',rationale:'RATIONALE'};
+const heroInk=[['A♦','red'],['K♣','black']], flopInk=[['A♠','black'],['9♥','red'],['7♦','red']];
+const reveal={action:'call',amount:3,comment:'COACH Q♥',rationale:'RATIONALE'};
 
 test('river price uses only conserved pre-action stacks; uncalled overbet is never part of winnings',()=>{
   const h=hand({cost:7,bet:50}), n=h.actions.length;
@@ -92,17 +97,24 @@ test('replay pages lists, progressive seeking and autoplay; selective cards, ver
   const tied={...summary,startedAt:'2026-12-14T09:05:00',winners:['bb','utg']};
   await list.reply('list',{page:1},{hands:[tied,...Array(19).fill(summary)]});assert.ok(list.p.data.nextPage);
   const first=list.p.data.hands[0];assert.equal(first.shortDate,'12/14 09:05');assert.equal(first.winnerLabel,'2 人');assert.equal(first.winners,'BB、UTG');
+  assertInk(first.heroParts,first.hero,heroInk);
   list.p.nextPage();await list.reply('list',{page:2},{hands:[]});assert.equal(list.p.data.nextPage,false);
   list.p.openHand(tap({id}));assert.match(list.nav[0],/replay\/index\?handId=/);
   const {p,reply,take,timers}=page('replay'), n=h.actions.length;
-  const notes=[{handId:id,seq:5,requestId:'request-5',kind:'decision',rationale:'opponent secret'},
+  const notes=[{handId:id,seq:5,requestId:'request-5',kind:'decision',rationale:'opponent secret Q♥'},
     {handId:id,seq:6,requestId:'request-6',kind:'coach',comment:'hero comment',rationale:'hero rationale'},
     {handId:id,seq:6,requestId:'other',kind:'coach',comment:'wrong feedback'}];
   p.onLoad({handId:id,step:'5'});await reply('get',{handId:id},{hand:h,feedback:notes});
   assert.equal(p.data.view.step,5);assert.equal(p.data.view.board,'无');assert.equal(p.data.view.seats.find(s=>s.pos==='SB').cards,'未公开');assert.equal(p.data.view.timeline[1].actions.length,0);
-  assert.doesNotMatch(JSON.stringify(p.data),/opponent secret|hero comment|wrong feedback/);p.toggleNote();assert.match(p.data.note,/opponent secret/);
+  assertInk(p.data.view.seats.find(s=>s.hero).cardParts,'A♦ K♣',heroInk);
+  assert.doesNotMatch(JSON.stringify(p.data),/opponent secret|hero comment|wrong feedback|Q♥|A♠/);
+  p.toggleNote();assertInk(p.data.noteParts,'opponent secret Q♥',[['Q♥','red']]);
   p.slider(value(n));assert.equal(p.data.view.step,5);p.play();[...timers.values()][0]();assert.equal(p.data.view.step,6);p.onHide();assert.equal(timers.size,0);assert.match(p.data.note,/hero rationale/);
   p.save();const stale=take('notebook-add',{handId:id,seq:6});p.next();stale.resolve({ok:true});await tick();assert.equal(p.data.notice,'');assert.equal(p.data.view.board,'A♠ 9♥ 7♦');
+  assertInk(p.data.view.boardParts,p.data.view.board,flopInk);
+  const streetCards=p.data.view.timeline[1].board;
+  streetCards.forEach((c,i)=>assertInk(c.parts,c.label,[flopInk[i]]));
+  assert.equal(streetCards.length,3);assert.doesNotMatch(JSON.stringify(p.data),/Q♥|4♣|2♠/);
   while(p.data.view.step<n)p.next();p.toggleAnalysis();assert.match(p.data.price,/34 BB/);assert.match(p.data.price,/43 BB/);p.editRange(value('QQ:50'));p.calculate();assert.match(p.data.result,/\+27 BB/);
   p.random();assert.equal(p.data.result,'');p.next();assert.equal(p.data.view.final,true);assert.match(p.data.view.summary,/未跟注退回：SB 43 BB/);assert.equal(p.data.view.seats.find(s=>s.pos==='SB').winner,false);
   assert.equal(p.data.view.seats.find(s=>s.pos==='SB').cards,'Q♥ Q♦');assert.equal(p.data.note,'');p.toggleNote();assert.match(p.data.note,/opponent secret/);assert.doesNotMatch(p.data.note,/wrong feedback/);
@@ -151,7 +163,9 @@ test('notebook pages and exact refs, blind prompt then reveal, stale response an
   p.onLoad({mode:'notebook'});await reply('notebook-list',{page:1},{rows:[row],hasMore:true});p.next();await reply('notebook-list',{page:2},{rows:[row],hasMore:false});
   p.startNotebook(tap({index:0}));const stale=take('notebook-prompt',ref);p.back();await reply('notebook-list',{page:2},{rows:[row],hasMore:false});stale.resolve(prompt);await tick();assert.equal(p.data.question,null);
   p.startNotebook(tap({index:0}));await reply('notebook-prompt',ref,prompt);assert.doesNotMatch(JSON.stringify(p.data),/SECRET/);
+  assertInk(p.data.question.spotParts,p.data.question.spot,[...heroInk,...flopInk]);
   await p.submit();assert.equal(calls.length,0);p.editAnswer(value('raise'));p.submit();assert.equal(p.data.review.length,0);await reply('notebook-reveal',ref,reveal);
+  const result=p.data.review[0];assertInk(result.spotParts,result.spot,[...heroInk,...flopInk]);assertInk(result.comparisonParts,result.comparison,[['Q♥','red']]);
   assert.match(p.data.review[0].comparison,/raise[\s\S]+COACH[\s\S]+RATIONALE/);p.back();await reply('notebook-list',{page:2},{rows:[row],hasMore:false});p.remove(tap({index:0}));modals.pop().success({confirm:false});assert.equal(calls.length,0);
   p.remove(tap({index:0}));modals.pop().success({confirm:true});await reply('notebook-remove',ref,{ok:true});await reply('notebook-list',{page:1},{rows:[],hasMore:false});
 });
@@ -164,6 +178,7 @@ test('three scenarios: ten distinct blind prompts before any reveal, cancel/conf
     assert.doesNotMatch(JSON.stringify(p.data),/SECRET|COACH/);p.editAnswer(value('call'));p.editReason(value(`reason ${i}`));p.submit();}
   assert.equal(new Set(seen.map(r=>r.handId)).size,10);
   for(const target of seen) {assert.equal(p.data.review.length,0);await reply('drill-reveal',target,reveal);}
+  for (const r of p.data.review) assertInk(r.spotParts,r.spot,[...heroInk,...flopInk]);
   assert.equal(p.data.review.length,10);assert.match(p.data.review[9].comparison,/reason 9/);assert.deepEqual(alerts,[true,false]);
   p.back();await reply('drill-list',{},{scenarios});p.startGroup(tap({key:'facingThreeBet'}));await reply('drill-prompt',refs[0],prompt);p.editAnswer(value('call'));p.submit();
   const stale=take('drill-reveal',refs[0]);p.back();modals.pop().success({confirm:true});await reply('drill-list',{},{scenarios});stale.resolve(reveal);await tick();assert.equal(p.data.stage,'list');assert.equal(p.data.review.length,0);assert.deepEqual(alerts,[true,false,true,false]);

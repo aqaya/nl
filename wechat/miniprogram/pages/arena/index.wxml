@@ -18,7 +18,7 @@
       <view class="center">
         <block wx:if="{{hasHand}}">
           <view class="pot">{{street}}　·　底池 {{pot}} BB</view>
-          <view class="community"><text wx:for="{{community}}" wx:key="text" class="card {{item.red ? 'red' : ''}}">{{item.text}}</text></view>
+          <view class="community"><text wx:for="{{community}}" wx:key="text" class="playing-card ink-{{item.tone}}">{{item.text}}</text></view>
         </block>
         <button wx:if="{{mode === 'guest'}}" class="deal" bindtap="useOffline">进入离线练习</button>
         <button wx:if="{{mode === 'guest' || mode === 'blocked'}}" class="reconnect" bindtap="connect">重新连接</button>
@@ -33,7 +33,7 @@
           <text wx:if="{{item.checked}}" aria-label="过牌">Check</text>
           <block wx:if="{{item.paid > 0}}"><view class="chip"></view><text aria-label="{{item.slot === 0 ? '你' : (item.badge || '对手')}}本街累计 {{item.paid}} BB">{{item.paid}} BB</text></block>
         </view>
-        <view wx:if="{{item.cards}}" class="hole">{{item.cards}}</view>
+        <view wx:if="{{item.cards.length}}" class="hole"><text wx:for="{{item.cards}}" wx:for-item="card" wx:key="text" class="playing-card ink-{{card.tone}}">{{card.text}}</text></view>
         <text wx:if="{{active && item.actor}}" class="clock">{{busy ? '行动中 · 待确认' : '行动中 · ' + seconds + 's'}}</text><text wx:elif="{{item.mark && item.mark !== '弃牌'}}" class="mark">{{item.mark}}</text>
       </view>
     </view>

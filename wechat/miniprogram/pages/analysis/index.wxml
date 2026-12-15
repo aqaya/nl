@@ -50,7 +50,7 @@
       <view class="chips"><button data-stage="flop" bindtap="randomBoard">随机翻牌</button><button data-stage="turn" bindtap="randomBoard">随机转牌</button><button data-stage="river" bindtap="randomBoard">随机河牌</button><button bindtap="clearBoard">清空</button></view><view class="help">未填满时仅补空位；填满后重抽该街，保留其他街的牌。</view>
     </view>
     <view class="panel"><view class="title">阻塞与命中</view><view>矩阵合法组合 {{legal}} · 未计入 {{missing}}</view><view class="help">以下为未被阻塞组合的加权命中率，并非摊牌胜率。至少需要三张公共牌。</view><view class="metrics"><view wx:for="{{metrics}}" wx:key="id"><text>{{item.label}}</text><text class="strong">{{item.value}}</text></view></view></view>
-    <view class="panel"><view class="title">更新分解表组合数</view><view class="help">总数 = 理论组合 × 频率 − 被阻塞组合（最低 0）。例如 AKs:50 在 A♠ 7♦ 2♣ 上总数为 1。扣阻会覆盖手工设置，使用数始终不超过总数。</view><view class="chips"><button class="primary" data-op="apply" bindtap="block">扣除阻塞组合</button><button data-op="clear" bindtap="block">还原组合数</button></view></view>
+    <view class="panel"><view class="title">更新分解表组合数</view><view class="help">总数 = 理论组合 × 频率 − 被阻塞组合（最低 0）。例如 AKs:50 在 <text class="ink-black">A♠</text> <text class="ink-red">7♦</text> <text class="ink-black">2♣</text> 上总数为 1。扣阻会覆盖手工设置，使用数始终不超过总数。</view><view class="chips"><button class="primary" data-op="apply" bindtap="block">扣除阻塞组合</button><button data-op="clear" bindtap="block">还原组合数</button></view></view>
   </block>
 
   <view wx:if="{{tab==='tools'}}" class="panel toolbox"><view class="title">工具箱</view><view class="tool-list"><button wx:for="{{tools}}" wx:key="id" data-id="{{item.id}}" bindtap="openTool">{{item.title}} ›</button></view></view>

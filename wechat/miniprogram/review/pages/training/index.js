@@ -1,5 +1,5 @@
 const { api } = require('../../../lib/service');
-const { positions,streets,boardSize,bb,cards,pos,date,actionText } = require('../../format');
+const { displayParts,positions,streets,boardSize,bb,cards,pos,date,actionText } = require('../../format');
 const labels={bbVsBtn:'大盲面对按钮位开池',facingThreeBet:'开池后面对 3-bet',flopCBet:'翻牌圈持续下注机会'};
 const ref = ({handId,seq})=>({handId,seq});
 function sample(refs) {
@@ -10,12 +10,14 @@ function sample(refs) {
   return pool.slice(0,10).map(ref);
 }
 function question(data, target) {
-  return { spot:`${streets[data.street]} · 你的位置：${pos(data.heroPos)} · 手牌：${cards(data.heroCards.slice(0,2))}\n盲注：SB ${bb(data.blinds.sb)} / BB ${bb(data.blinds.bb)}\n公共牌：${cards(data.board.slice(0,boardSize[data.street] || 0))} · 底池：${bb(data.pot)}\n各位置剩余筹码：${positions.map(p=>`${pos(p)} ${bb(data.stacks[p])}`).join(' · ')}`,
+  const spot=`${streets[data.street]} · 你的位置：${pos(data.heroPos)} · 手牌：${cards(data.heroCards.slice(0,2))}\n盲注：SB ${bb(data.blinds.sb)} / BB ${bb(data.blinds.bb)}\n公共牌：${cards(data.board.slice(0,boardSize[data.street] || 0))} · 底池：${bb(data.pot)}\n各位置剩余筹码：${positions.map(p=>`${pos(p)} ${bb(data.stacks[p])}`).join(' · ')}`;
+  return {spot,spotParts:displayParts(spot),
     history:data.actions.slice(0,target.seq-1).map(a=>`${streets[a.street]} · ${pos(a.pos)} · ${actionText(a)}`).join('\n') || '此前尚无行动。' };
 }
 function comparison(data, own) {
   if (!data.action) throw Error('原行动未返回');
-  return `你的答案：${own}\n原行动：${actionText(data)}\n教练点评：${data.comment || '未记录'}\n点评依据：${data.rationale || '未记录'}`;
+  const comparison=`你的答案：${own}\n原行动：${actionText(data)}\n教练点评：${data.comment || '未记录'}\n点评依据：${data.rationale || '未记录'}`;
+  return {comparison,comparisonParts:displayParts(comparison)};
 }
 const exitMessage='退出本组训练？本轮答案不会保存。';
 Page({
@@ -91,7 +93,7 @@ Page({
     const version=++this.version; this.setData({busy:true,status:'正在读取原行动和点评…'});
     try {
       const r=await api('notebook-reveal',this.target); if (version!==this.version) return;
-      this.setData({stage:'review',review:[{n:1,...this.data.question,comparison:comparison(r,own)}],busy:false,title:'本次决策对照',status:'原行动是当时的选择，不是标准答案。'});
+      this.setData({stage:'review',review:[{n:1,...this.data.question,...comparison(r,own)}],busy:false,title:'本次决策对照',status:'原行动是当时的选择，不是标准答案。'});
     } catch(e) { if (version===this.version) this.setData({busy:false,status:`读取对照失败，可重新提交。${e.message || ''}`}); }
   },
   async reviewGroup() {
@@ -101,7 +103,7 @@ Page({
       const review=[];
       for (const [i,entry] of batch.answers.entries()) {
         const r=await api('drill-reveal',batch.refs[i]); if (version!==this.version) return;
-        review.push({n:i+1,spot:entry.spot,history:entry.history,comparison:comparison(r,entry.own)});
+        review.push({n:i+1,spot:entry.spot,spotParts:entry.spotParts,history:entry.history,...comparison(r,entry.own)});
       }
       this.guard(false); this.setData({busy:false,review,status:'本组已完成。原行动是当时的选择，不是标准答案。'});
     } catch(e) { if (version===this.version) this.setData({busy:false,status:`读取复盘失败。${e.message || ''}`,retry:'reveal'}); }
