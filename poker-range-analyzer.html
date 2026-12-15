@@ -786,6 +786,32 @@
     justify-content: space-between;
     margin-bottom: 10px;
   }
+  #openRfiOverview, .rfi-toolbar button { background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:7px 12px; cursor:pointer }
+  #openRfiOverview { color:var(--accent); font-weight:650 }
+  #rfiOverview { margin:auto; padding:14px; width:min(98vw,1600px); height:min(96dvh,1100px); max-width:none; max-height:none; color:var(--text); background:var(--panel); border:1px solid var(--border); border-radius:12px }
+  #rfiOverview::backdrop { background:#050b10cc }
+  #rfiOverview[open] { display:grid; grid-template-rows:auto auto minmax(0,1fr) auto; gap:8px }
+  .rfi-toolbar { display:flex; gap:12px; align-items:center; flex-wrap:wrap }
+  .rfi-toolbar h2 { font-size:19px; margin-right:auto }
+  .rfi-toolbar label { font-size:13px; white-space:nowrap }
+  #rfiOverview select { width:auto; padding:5px; font-size:13px }
+  .rfi-note { font-size:12px; line-height:1.4; color:var(--muted) }
+  #rfiCharts { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); grid-template-rows:repeat(2,minmax(0,1fr)); gap:8px }
+  #rfiCharts[data-seats="9"] { grid-template-columns:repeat(4,minmax(0,1fr)) }
+  #rfiCharts article { display:grid; grid-template-rows:auto minmax(0,1fr); gap:4px; padding:5px; background:var(--surface); border:1px solid var(--border); border-radius:6px }
+  #rfiCharts header { display:flex; justify-content:space-between; gap:4px; align-items:baseline; font-size:12px }
+  #rfiCharts header small { font-variant-numeric:tabular-nums; color:var(--muted) }
+  .rfi-matrix { display:grid; grid-template:repeat(13,minmax(0,1fr))/repeat(13,minmax(0,1fr)); gap:1px; container-type:size }
+  .rfi-hand { display:grid; place-items:center; color:#bbc4cc; background:#28323a; font:500 clamp(8px,min(3.85cqw,6.4cqh),15px)/1 ui-monospace,monospace }
+  .rfi-hand.is-open { color:#09271b; background:#83d6ab; font-weight:700 }
+  @media (min-width:761px) and (max-width:1050px) and (min-height:481px) {
+    #rfiCharts[data-seats="9"] { grid-template-columns:repeat(3,minmax(0,1fr)); grid-template-rows:repeat(3,minmax(0,1fr)) }
+  }
+  @media (max-width:760px), (max-height:480px) {
+    #rfiOverview[open] { display:block; overflow:auto }
+    .rfi-toolbar, .rfi-note { margin-bottom:8px }
+    #rfiCharts, #rfiCharts[data-seats="9"] { grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr)); grid-template-rows:none; grid-auto-rows:220px; margin-bottom:8px }
+  }
   .tools-title {
     font-size: 14px;
     font-weight: bold;
@@ -2479,7 +2505,18 @@
       <div class="tools-title">🃏 德州扑克工具箱 & 知识库</div>
       <div class="tools-subtitle">常用计算器、参考表与决策辅助</div>
     </div>
+    <button type="button" id="openRfiOverview" aria-haspopup="dialog">开池范围总览</button>
   </div>
+  <dialog id="rfiOverview" aria-labelledby="rfiTitle">
+    <header class="rfi-toolbar"><h2 id="rfiTitle">开池范围总览</h2>
+      <label>桌型 <select id="rfiSeats"><option value="6">6 人桌</option><option value="9">9 人桌</option></select></label>
+      <label>有效筹码 <select id="rfiDepth"><option value="100">100 BB</option><option value="150">150 BB</option><option value="200">200 BB</option></select></label>
+      <form method="dialog"><button type="submit">关闭</button></form>
+    </header>
+    <p class="rfi-note">前面全弃时，绿色表示开池加注，灰色表示不开池。BB（大盲）在全员弃牌时直接收池，无开池范围。</p>
+    <div id="rfiCharts"></div>
+    <p class="rfi-note">无前注，SB 按加注或弃牌简化。100 BB 沿用内置开池表；150 / 200 BB 为深筹码教学调整，非求解器频率。</p>
+  </dialog>
 
   <div class="tools-tabs">
     <button class="active" data-tool="rankings">📊 起手牌胜率表</button>
@@ -7540,6 +7577,55 @@ Choose a neutral GTO line when multiple actions are reasonable. For opening spot
 /* =========================================================
    Tools & Knowledge Section
    ========================================================= */
+
+/* ----- Open-raise overview ----- */
+(() => {
+  const dialog = document.getElementById('rfiOverview'), charts = document.getElementById('rfiCharts');
+  const seats = document.getElementById('rfiSeats'), depth = document.getElementById('rfiDepth');
+  // Each [add, drop] pair is relative to the 100 BB chart, not to the previous depth.
+  const changes = {
+    150: {
+      utg:['66, A4s',''], utg1:['55, A3s, 87s',''], mp:['44, 76s',''], lj:['44, 65s',''],
+      hj:['22, K6s, 75s','KTo'], co:['K4s, Q7s, 64s','A8o'], btn:['Q3s, J5s, 63s','J8o'], sb:['Q5s, 53s','Q9o']
+    },
+    200: {
+      utg:['66, 55, A4s, A3s, 98s',''], utg1:['55, 44, A3s, A2s, 87s, 76s',''], mp:['44, 33, 76s, 65s',''], lj:['44, 33, 65s, 54s','ATo'],
+      hj:['22, K6s, K5s, 75s, 64s','KTo'], co:['K4s, K3s, Q7s, Q6s, 64s, 53s','A8o, A9o'], btn:['Q3s, Q2s, J5s, T5s, 63s, 52s','J8o, T8o'], sb:['Q5s, Q4s, J6s, 53s, 43s','Q9o, K9o']
+    }
+  };
+  function render() {
+    const base = OPEN_RANGES[`${seats.value}max-100bb`];
+    const panels = document.createDocumentFragment();
+    for (const [seat,notation] of Object.entries(base)) {
+      if (seat === 'bb') continue;
+      const hands = parseRangeString(notation);
+      if (depth.value !== '100') {
+        const position = seats.value === '6' && seat === 'utg' ? 'lj' : seat;
+        const [add,drop] = changes[depth.value][position];
+        for (const key of parseRangeString(add).keys()) hands.set(key,100);
+        for (const key of parseRangeString(drop).keys()) hands.delete(key);
+      }
+      const panel = document.createElement('article'), header = document.createElement('header');
+      panel.dataset.seat = seat;
+      const title = document.createElement('strong'), summary = document.createElement('small');
+      title.textContent = seatLabels[seat];
+      const combos = [...hands.keys()].reduce((sum,k) => sum + comboCount(k),0);
+      summary.textContent = `${combos}/1326 · ${(100*combos/1326).toFixed(1)}%`;
+      header.append(title,summary);
+      const matrix = document.createElement('div'); matrix.className = 'rfi-matrix';
+      for (let i=0;i<13;i++) for (let j=0;j<13;j++) {
+        const key = handKey(i,j), open = hands.has(key), cell = document.createElement('span');
+        cell.className = open ? 'rfi-hand is-open' : 'rfi-hand'; cell.textContent = key;
+        cell.title = `${key} · ${open ? '开池加注' : '不开池'}`; cell.setAttribute('aria-label',cell.title);
+        matrix.append(cell);
+      }
+      panel.append(header,matrix); panels.append(panel);
+    }
+    charts.dataset.seats = seats.value; charts.replaceChildren(panels);
+  }
+  document.getElementById('openRfiOverview').onclick = () => { render(); dialog.showModal(); };
+  seats.onchange = depth.onchange = render;
+})();
 
 /* ----- Tab switching ----- */
 let currentTool = 'rankings';
