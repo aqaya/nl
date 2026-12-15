@@ -1,5 +1,9 @@
 import { createServer } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHmac, randomBytes } from 'node:crypto';
+import exerciseService from './wechat/cloudfunctions/poker/exercise.js';
+import {createDesktopRefill, courseBankDir} from './battle-course-refill.mjs';
+import courseBank from './wechat/cloudfunctions/poker/course-bank.js';
+const {createExercise,memoryStore,ExerciseError} = exerciseService;
 import { performance } from 'node:perf_hooks';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -261,7 +265,7 @@ function observe(res, route, logger) {
   };
 }
 
-export function battleServer({ client, arenaGeneration = true, logger = stdoutLogger, history = createHistoryStore(), minimaxFetch = fetch, minimaxApiKey = process.env.MINIMAX_API_KEY, minimaxDeepSeekFlashModel = process.env.MINIMAX_DEEPSEEK_FLASH_MODEL } = {}) {
+export function battleServer({ client, exerciseCore, courseDir = courseBankDir(), arenaGeneration = true, logger = stdoutLogger, history = createHistoryStore(), minimaxFetch = fetch, minimaxApiKey = process.env.MINIMAX_API_KEY, minimaxDeepSeekFlashModel = process.env.MINIMAX_DEEPSEEK_FLASH_MODEL } = {}) {
   const flashId = minimaxDeepSeekFlashModel?.trim();
   const flashMeta = benchmarkSlug(flashId) && flashId !== minimaxApiKey?.trim() && !/^(?:sk-|MiniMax-M)/i.test(flashId)
     ? `<meta name="benchmark-minimax-deepseek-flash-model" content="${flashId}">` : '';
@@ -274,6 +278,34 @@ export function battleServer({ client, arenaGeneration = true, logger = stdoutLo
     model = models.find(m => m.slug === DEFAULT_GPT_MODEL)?.slug || models.find(m => /astra/i.test(m.slug))?.slug || models[0]?.slug || '';
     return model ? '' : '套餐未提供可用模型';
   }
+  // Bind private exercise state to this browser and server lifetime, not to a client-supplied UUID alone.
+  const cookieKey = randomBytes(32);
+  const sign = value => createHmac('sha256',cookieKey).update(value).digest('hex');
+  async function exerciseModel(_owner,prompt) {
+    const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(),60000);
+    let dispatched = false, bytes = 0;
+    const elapsed = new Promise((_,reject) => ctrl.signal.addEventListener('abort',() => reject(ctrl.signal.reason),{once:true}));
+    try {
+      return await Promise.race([elapsed,(async () => {
+        if (!model && await connection()) throw new ExerciseError('OFFLINE');
+        ctrl.signal.throwIfAborted();
+        dispatched = true;
+        const {text} = await client.streamResponse({model,signal:ctrl.signal,
+          instructions:'Follow the supplied Holdem exercise task. Return only its requested final output, without private reasoning.',
+          input:[{role:'user',content:prompt}], ...(arenaGeneration && {maxOutputTokens:4096}),
+          onDelta(delta) { if ((bytes += Buffer.byteLength(delta)) > 16384) ctrl.abort(new ExerciseError('OUTPUT')); }});
+        return text;
+      })()]);
+    } catch (e) {
+      if (e instanceof ExerciseError) throw e;
+      const [status] = problem(e);
+      const refused = Number.isInteger(e?.status) && e.status < 500 && e.status !== 408;
+      throw new ExerciseError(status === 403 ? 'OFFLINE' : status === 429 ? 'QUOTA' : !dispatched || refused ? 'UPSTREAM' : 'UNCERTAIN');
+    } finally { clearTimeout(timer); }
+  }
+  const bank = courseBank.createDiskBank({dir:courseDir});
+  const refill = createDesktopRefill({dir:courseDir, bank, model:exerciseModel});
+  const exercise = createExercise({core:exerciseCore, store:memoryStore(), model:exerciseModel, bank, onLow:refill.markLow});
   const server = createServer(async (req, res) => {
     const port = req.socket.localPort;
     const host = req.headers.host;
@@ -282,6 +314,11 @@ export function battleServer({ client, arenaGeneration = true, logger = stdoutLo
     const route = path === '/api/battle' ? 'battle' : path === '/api/battle/login' ? 'login' : null;
     const historyRoute = /^\/api\/history\/(round-save|round-list|save|list|get|stats|opportunities|notebook-(?:add|remove|list|prompt|reveal)|drill-(?:list|prompt|reveal))$/.exec(path)?.[1];
     const benchmarkRoute = /^\/api\/benchmark\/(models|decision|minimax|archive|runs|hands|hand)$/.exec(path)?.[1];
+    const exerciseRoute = /^\/api\/exercise\/(start|get|act|next)$/.exec(path)?.[1];
+    const cookieName = `pokerExercise${port}`;
+    const cookie = req.headers.cookie?.split(';').map(s=>s.trim()).find(s=>s.startsWith(cookieName+'='))?.slice(cookieName.length+1);
+    const [browser,signature] = (cookie || '').split('.');
+    const exerciseOwner = /^[a-f0-9]{32}$/.test(browser) && sign(browser) === signature ? browser : null;
     const trace = route && observe(res, route, logger);
     let feedbackRef;
     function recordFeedback(status, reply) {
@@ -299,13 +336,17 @@ export function battleServer({ client, arenaGeneration = true, logger = stdoutLo
     if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return json(403, { error: '仅允许本机访问' }, 'invalid_host');
     try {
       if (req.method === 'GET' && ['/', '/poker-range-analyzer.html'].includes(req.url)) {
+        if (!exerciseOwner) {
+          const token = randomBytes(16).toString('hex');
+          res.setHeader('Set-Cookie',`${cookieName}=${token}.${sign(token)}; HttpOnly; SameSite=Strict; Path=/`);
+        }
         const html = await readFile(page, 'utf8');
         const state = await connection().catch(err => problem(err)[1]);
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' });
         return res.end(html.replace('<head>', `<head>${flashMeta}<meta name="battle-chatgpt-model" content="${model}"><meta name="battle-chatgpt-status" content="${state}"><meta name="arena-round-archive" content="${Boolean(history?.saveRound)}"><meta name="benchmark-archive" content="${Boolean(history?.saveBenchmarkRecord)}"><meta name="benchmark-minimax-key-configured" content="${Boolean(minimaxApiKey?.trim())}">`));
       }
-      if (benchmarkRoute && !/^(?:127\.|::ffff:127\.|::1$)/.test(req.socket.remoteAddress)) return json(403, { error: '仅允许本机访问' });
-      if ((!route && !historyRoute && !benchmarkRoute) || req.url !== path || req.method !== 'POST') return json(404, { error: '未找到接口' }, 'invalid_route_or_method');
+      if ((benchmarkRoute || exerciseRoute) && !/^(?:127\.|::ffff:127\.|::1$)/.test(req.socket.remoteAddress)) return json(403, { error: '仅允许本机访问' });
+      if ((!route && !historyRoute && !benchmarkRoute && !exerciseRoute) || req.url !== path || req.method !== 'POST') return json(404, { error: '未找到接口' }, 'invalid_route_or_method');
       if (req.headers.origin !== `http://${host}` || req.headers['content-type']?.split(';')[0] !== 'application/json') return json(403, { error: '仅接受牌桌页面的请求' }, 'invalid_origin_or_content_type');
       if (req.url === '/api/battle/login') {
         await client.signIn({ reconsent: true });
@@ -322,6 +363,10 @@ export function battleServer({ client, arenaGeneration = true, logger = stdoutLo
       let input;
       try { input = JSON.parse(Buffer.concat(chunks).toString()); }
       catch { return json(400, { error: '请求不是有效 JSON' }, 'invalid_json'); }
+      if (exerciseRoute) {
+        if (!exerciseOwner) return json(403,{error:'请重新打开本机牌桌页面，在本浏览器开始新题。',retry:'restart'});
+        return json(200,await exercise(exerciseOwner,exerciseRoute,input));
+      }
       if (benchmarkRoute === 'archive') {
         if (!validBenchmarkRecord(input)) return json(400, { error: '评测记录格式无效' });
         if (!history?.saveBenchmarkRecord) return json(503, { error: '未配置本地 MySQL' });
@@ -390,10 +435,18 @@ export function battleServer({ client, arenaGeneration = true, logger = stdoutLo
       recordFeedback('ok', reply);
       return json(200, { text: publicText });
     } catch (err) {
+      if (err instanceof ExerciseError) return json(err.status,{error:err.message,code:err.code,retry:err.retry});
       const [code, error, category] = problem(err);
       recordFeedback(category);
       return json(code, { error }, category);
     }
+  });
+  server.on('listening', () => {
+    const timer = setInterval(() => {
+      void refill.runOne().catch(() => console.warn('POKER_COURSE_REFILL_STORAGE'));
+    }, 60000);
+    timer.unref();
+    server.once('close', () => clearInterval(timer));
   });
   if (history) server.once('close', () => { void history.close().catch(() => {}); });
   return server;

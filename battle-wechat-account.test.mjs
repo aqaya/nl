@@ -21,7 +21,7 @@ function setup() {
 test('every business route, including retired and authoritative tables, requires a nonexpired token for the calling OPENID',async () => {
   const {tables,call,login}=setup(), a=await login('A'), b=await login('B');
   await assert.rejects(call('',{route:'login',input:{code:'wx-code',openid:'A'}}),{status:401});
-  for (const route of ['session','account','checkin','profile-set','logout','prefs-get','prefs-set','ai-config','ai-settings','ai','save','list','get','stats','opportunities','notebook-add','notebook-remove','notebook-list','notebook-prompt','notebook-reveal','drill-list','drill-prompt','drill-reveal','live-get','live-put','table-get','table-start','table-act','table-next','table-end','future-route']) {
+  for (const route of ['session','account','checkin','profile-set','logout','prefs-get','prefs-set','ai-config','ai-settings','ai','save','list','get','stats','opportunities','notebook-add','notebook-remove','notebook-list','notebook-prompt','notebook-reveal','drill-list','drill-prompt','drill-reveal','live-get','live-put','table-get','table-start','table-act','table-next','table-end','exercise-start','exercise-get','exercise-act','exercise-next','future-route']) {
     for (const credentials of [{},{account:a.account},{...a,token:b.token},b]) {
       await assert.rejects(call('A',{route,...credentials,input:{openid:'B'}}),{status:401},route);
     }

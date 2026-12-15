@@ -1,0 +1,9 @@
+<view class="entry">
+  <view class="eyebrow">AI 专项练习</view><view class="title">八阶段课程</view>
+  <view class="intro">选一个阶段，从 AI 题库抽题。答完再看 AI 解析。</view>
+  <button class="custom" bindtap="enter" disabled="{{opening}}">自定义练习桌 <text>自选位置与底池 ›</text></button>
+  <button class="course" wx:for="{{courses}}" wx:key="stage" data-stage="{{item.stage}}" bindtap="enterCourse" disabled="{{opening}}">
+    <text class="num">0{{item.stage}}</text><view class="details"><view>{{item.name}}</view><view class="stars" aria-label="{{item.stars}} 星">{{item.rating}}</view></view><text class="arrow">›</text>
+  </button>
+  <view wx:if="{{error}}">{{error}}</view>
+</view>

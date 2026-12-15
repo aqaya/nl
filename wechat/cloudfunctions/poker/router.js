@@ -3,6 +3,8 @@ const auth = require('./account');
 const {retired} = require('./live');
 const {table} = require('./table');
 const rewarded = require('./rewarded');
+const {cloudExercise} = require('./exercise');
+const exerciseRoutes = new Set(['exercise-start','exercise-get','exercise-act','exercise-next']);
 const tableRoutes = new Set(['table-get','table-start','table-act','table-next','table-end','table-quick-fold']);
 const historyRoutes = new Set(['list','get','stats','opportunities','notebook-add','notebook-remove','notebook-list','notebook-prompt','notebook-reveal','drill-list','drill-prompt','drill-reveal']);
 const positions = new Set(['utg','hj','co','btn','sb']);
@@ -28,6 +30,7 @@ async function dispatch({db,openid,history,ai}, event) {
   if (route === 'ad-claim') return rewarded.claim(db,openid,input);
   if (route === 'profile-set') return auth.updateProfile(db,openid,input);
   if (route === 'live-get' || route === 'live-put' || route === 'save') return retired();
+  if (exerciseRoutes.has(route)) return cloudExercise(db,ai)(openid,route.slice('exercise-'.length),input);
   if (tableRoutes.has(route)) return table({db,openid,ai,history},route,input);
   if (route === 'prefs-get') return {presets:await preference(db,openid,'range')};
   if (route === 'prefs-set') {

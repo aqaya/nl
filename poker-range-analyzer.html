@@ -2142,6 +2142,57 @@
   .page-tabs button { padding-inline:4px; }
   #benchmarkPage input, #benchmarkPage select, #benchmarkPage button { min-height:44px; }
 }
+#courseSpace {max-width:960px;margin:auto;padding:clamp(16px,3vw,32px);line-height:1.55;overflow-wrap:anywhere}
+.course-head {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.course-kicker, #courseSpace small {color:var(--accent);font-weight:650}
+#courseCatalog {margin-top:18px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:10px}
+#exercisePage .course-tile {display:grid;grid-template-columns:auto 1fr;gap:0 14px;align-items:center;text-align:left;padding:12px 16px}
+.course-tile small {grid-row:span 2}.course-rating {color:var(--warn);font-size:.84em;letter-spacing:.12em}
+#courseLesson {max-width:680px;margin:20px auto 0} #courseContent p,#courseStatus {white-space:pre-wrap;margin:8px 0}
+#exercisePage .course-answer {display:block;text-align:left;width:100%;margin-top:8px;padding:12px}
+#courseSpace h4 {color:var(--accent);margin-top:16px} #courseStatus:not(:empty) {margin-top:16px;color:var(--warn)}
+/* Independent exercise workspace. Seat coordinates follow the actual table size. */
+#exercisePage { max-width:1500px; margin:auto; }
+#exercisePage [hidden] { display:none; }
+.ex-layout { display:grid; grid-template-columns:minmax(0,2fr) minmax(285px,1fr); gap:14px; }
+.ex-column { display:flex; flex-direction:column; min-width:0; gap:12px; }
+.ex-panel { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:16px; min-width:0; }
+.ex-panel h2, .ex-panel h3 { margin-bottom:6px; }
+.ex-sub, #exHistory, .ex-fields label { color:var(--muted); line-height:1.6; }
+.ex-table { position:relative; height:clamp(380px,34vw,510px); margin:12px 0; isolation:isolate; }
+.ex-table::before { content:""; position:absolute; inset:7% 5%; z-index:-1; border-radius:50%; border:8px solid #363532; background:radial-gradient(ellipse at center,#22554b,#132e2b 78%); box-shadow:0 0 0 2px #766e5c,inset 0 0 28px #081c1a; }
+.ex-seat { position:absolute; transform:translate(-50%,-50%); width:clamp(66px,10vw,110px); text-align:center; border-radius:9px; border:1px solid #647679; background:#19262b; padding:4px 2px; font-variant-numeric:tabular-nums; }
+.ex-seat strong, .ex-seat small { display:block; }
+.ex-seat small { color:#cad7d6; }
+.ex-seat.hero { border:2px solid var(--accent); background:#17362e; }
+.ex-seat.villain { border-color:var(--warn); }
+.ex-seat.folded { background:#172022; color:var(--muted); border-style:dashed; }
+.ex-center { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); width:58%; text-align:center; }
+.ex-cards { display:flex; justify-content:center; flex-wrap:wrap; gap:3px; margin-top:4px; }
+.ex-card { border-radius:4px; padding:4px; background:#fffaf0; color:#172025; font:bold clamp(14px,1.5vw,20px) Georgia,serif; }
+.ex-card.red { color:#a71f32; }
+#exercisePage button, #exercisePage select, #exercisePage input { min-height:40px; border:1px solid var(--border); border-radius:6px; padding:6px 10px; font:inherit; background:var(--input); color:var(--text); }
+#exercisePage button { cursor:pointer; font-weight:600; }
+#exercisePage button:not(:disabled):hover { border-color:var(--accent); }
+#exercisePage .ex-primary { background:var(--accent); color:#10271f; }
+#exercisePage :disabled { opacity:.55; cursor:not-allowed; }
+.ex-fields { border:0; display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:10px 0; }
+.ex-fields label { display:grid; gap:2px; min-width:0; }
+.ex-fields select { width:100%; }
+.ex-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:8px; }
+#exAmount { max-width:9em; }
+#exStatus, #exError, #exResult, #exFeedback { margin-block:6px; white-space:pre-wrap; overflow-wrap:anywhere; }
+#exError { color:var(--negative); }
+#exHistory { padding-left:2em; max-height:18em; overflow:auto; }
+@media(max-width:800px) { .ex-layout { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:520px) {
+  .ex-panel { padding:10px; }
+  .ex-table { height:396px; }
+  .ex-seat { width:66px; font-size:11px; }
+  .ex-seat small { font-size:10px; }
+  .ex-card { padding:3px; }
+  #exercisePage button, #exercisePage select, #exercisePage input { min-height:44px; }
+}
 </style>
 </head>
 <body>
@@ -2153,6 +2204,7 @@
     <button type="button" id="arenaTab" role="tab" aria-controls="arenaPage" aria-selected="false" tabindex="-1">AI 对战</button>
     <button type="button" id="statsTab" role="tab" aria-controls="statsPage" aria-selected="false" tabindex="-1">我的数据</button>
     <button type="button" id="benchmarkTab" role="tab" aria-controls="benchmarkPage" aria-selected="false" tabindex="-1">模型评测</button>
+    <button type="button" id="exerciseTab" role="tab" aria-controls="exercisePage" aria-selected="false" tabindex="-1">AI 专项练习</button>
   </div>
 </header>
 <section id="analysisPage" role="tabpanel" aria-labelledby="analysisTab">
@@ -3556,6 +3608,51 @@
     </div>
     <article class="bm-pane" id="bmHistoryDetail" aria-label="单手复盘" hidden></article>
   </section>
+</section>
+
+<section id="exercisePage" role="tabpanel" aria-labelledby="exerciseTab" hidden>
+  <section id="courseSpace" class="ex-panel" aria-labelledby="courseTitle" hidden>
+    <header class="course-head"><div><p class="course-kicker" id="courseKicker">AI 专项练习</p><h2 id="courseTitle" tabindex="-1">八阶段课程</h2></div><button type="button" id="courseBack">返回自定义练习</button></header>
+    <p class="ex-sub" id="courseIntro">任选一个阶段。读题做决定，答完看 AI 解析。</p>
+    <div id="courseCatalog"></div><div id="courseLesson" hidden>
+      <div id="courseContent"></div><p role="status" id="courseStatus"></p><div class="ex-controls" id="courseControls"></div>
+    </div>
+  </section>
+  <div class="ex-layout">
+    <div class="ex-column">
+      <section class="ex-panel" aria-labelledby="exTitle">
+        <h2 id="exTitle">AI 专项练习</h2><p class="ex-sub">观察行动来路，决定这一手怎么打。练习不会计入正式战绩。</p>
+        <div class="ex-table" aria-label="专项练习牌桌" role="group">
+          <div class="ex-center"><strong id="exPot"></strong><div class="ex-cards" id="exBoard" role="group" aria-label="公共牌"></div></div>
+          <div id="exSeats"></div>
+        </div>
+      </section>
+      <section class="ex-panel" aria-labelledby="exDecisionTitle">
+        <h3 id="exDecisionTitle">当前决策</h3><p id="exStatus" role="status" tabindex="-1"></p><p id="exError" role="alert"></p>
+        <p id="exLocal" hidden>此功能不支持直接打开 HTML 文件。请启动本机牌桌服务，然后<a href="http://127.0.0.1:8787/">打开本机牌桌</a>（自定义端口请使用终端显示的地址）。</p>
+        <div id="exSizing" hidden><label>下注 / 加注到 <input id="exAmount" type="number" step="0.1" required aria-describedby="exBounds"> BB</label> <small id="exBounds"></small></div>
+        <div class="ex-controls" id="exActions" role="group" aria-label="合法行动"></div>
+        <div class="ex-controls"><button type="button" id="exNext" hidden></button><button type="button" id="exRetry" hidden>重试上次请求</button><button type="button" id="exGet" hidden>同步当前练习</button><button type="button" id="exLeave" hidden>放弃当前练习</button></div>
+      </section>
+    </div>
+    <div class="ex-column">
+      <section class="ex-panel"><h3>八阶段课程</h3><p class="ex-sub">任选一个阶段，从 AI 题库抽题，作答后看解析。</p><button type="button" id="courseOpen">浏览八阶段课程 ›</button></section>
+      <form id="exForm" class="ex-panel" aria-labelledby="exConfigTitle">
+        <h3 id="exConfigTitle">出题设置</h3><p class="ex-sub">设置仅用于新题。开始出题、对手行动和复盘时才会调用模型。</p>
+        <fieldset id="exConfig" class="ex-fields" aria-labelledby="exConfigTitle">
+          <label>桌型<select id="exCount"><option value="6">6 人桌</option><option value="9">9 人桌</option></select></label>
+          <label>底池类型<select id="exType"><option value="random">随机</option><option value="srp">单次加注</option><option value="3bet">3-bet</option><option value="4bet">4-bet</option><option value="squeeze">挤压</option></select></label>
+          <label>我的位置<select id="exHero"></select></label><label>对手位置<select id="exVillain"></select></label>
+          <label>起始决策街<select id="exStreet"><option value="preflop">翻牌前</option><option value="flop">翻牌</option><option value="turn">转牌</option><option value="river">河牌</option></select></label>
+          <label>有效筹码<select id="exStack"><option value="50">50 BB</option><option value="100" selected>100 BB</option><option value="200">200 BB</option></select></label>
+          <label>练习模式<select id="exMode"><option value="single">单题决策</option><option value="play">连续陪练</option></select></label>
+        </fieldset>
+        <button type="submit" id="exStart" class="ex-primary">开始练习</button>
+      </form>
+      <section class="ex-panel"><h3>行动记录</h3><p class="ex-sub" id="exNoHistory">暂无行动记录。</p><ol id="exHistory" aria-label="按时间排列的行动记录"></ol></section>
+      <section class="ex-panel"><h3>结果与复盘</h3><p class="ex-sub">点评是模型建议，不代表 GTO 正解。</p><p id="exResult"></p><p id="exFeedback">完成练习后查看点评。</p></section>
+    </div>
+  </div>
 </section>
 
 <script>
@@ -13070,6 +13167,302 @@ function bmPaint(view) { bmPanel.paint(view); }
   load.disabled = !bmArchiveEnabled;
   if (!bmArchiveEnabled) status.textContent = '请从已配置 MySQL 的本机牌桌服务打开。';
   load.onclick = () => showRuns(1);
+})();
+
+// Eight-stage course: embedded for the single-file server; no session or request on navigation.
+(() => {
+/* BEGIN shared course-ui */
+// Shared with the embedded desktop course module (kept identical by course-ui tests).
+const courses = [
+  ['转牌对双方范围的影响',5], ['价值下注与过度保护',5], ['河牌诈唬与阻断牌',5], ['组合数与抓诈唬',5],
+  ['多人底池决策',4], ['深筹码3bet底池',4], ['针对娱乐玩家的剥削',4], ['完整牌局动态决策',5]
+].map(([name, stars], i) => ({stage:i+1, name, stars, rating:'★'.repeat(stars)}));
+
+function readLesson(v, stage, body, verb) {
+  if (!v || v.id !== body.id || v.stage !== stage || !Number.isSafeInteger(v.version) ||
+      (body.version != null && verb !== 'get' && v.version <= body.version) ||
+      !['hero','opponent','review','done'].includes(v.phase)) throw Error('收到的题目不匹配，请同步进度。');
+  const {id, version, phase, step, total} = v, q = v.question;
+  const text = x => typeof x === 'string' ? x : '';
+  const cards = xs => (Array.isArray(xs) ? xs : []).filter(c => /^([2-9TJQKA]|10)[cdhs]$/.test(c)).map(c => ({text:c.slice(0,-1).replace('T','10')+({c:'♣',d:'♦',h:'♥',s:'♠'}[c.slice(-1)]),red:/[dh]$/.test(c)}));
+  if (phase === 'hero' && (!q || !text(q.prompt) || !Array.isArray(q.choices) || q.choices.length < 2 || !q.choices.every(s => text(s)))) throw Error('题面不完整，请同步进度。');
+  // Whitelist the public fields. Never bind model feedback or a solution on an unanswered step.
+  const solution = phase === 'done' && v.solution || {};
+  return {id,version,phase,step,total, prompt:text(q?.prompt),context:text(q?.context),heroCards:cards(q?.heroCards),board:cards(q?.board),
+    choices:phase === 'hero' ? q.choices.map((label,index) => ({index,label,letter:String.fromCharCode(65+index)})) : [],
+    selection:phase === 'done' ? text(v.selection) : '',
+    feedback:phase === 'done' && (total > 1 || !solution.recommended) ? text(v.feedback) : '',
+    solution:[['建议选择','recommended'],['解题思路','explanation'],['选项对比','comparison'],['带走一点','takeaway']]
+      .map(([label,key]) => ({label,text:text(solution[key])})).filter(x => x.text)};
+}
+
+function lesson(stage, uuid, call, render) {
+  let hand = null, pending = null, busy = '', error = '', epoch = 0;
+  const draw = () => render({hand,busy,error, retry:!busy && pending ? (pending.verb === 'get' ? '同步进度' : '重试这一步') : ''});
+  async function send(verb, body) {
+    if (busy) return;
+    const ticket = ++epoch;
+    if (verb === 'start') hand = null;
+    pending = {verb,body}; error = ''; busy = {start:'正在从题库抽题…',act:'正在提交答案…',next:'AI 正在推演…',get:'正在同步进度…'}[verb]; draw();
+    try {
+      const result = await call(verb, body);
+      if (ticket !== epoch) return;
+      if (hand && result?.version < hand.version) throw Error('题目进度已变化，请同步进度。');
+      hand = readLesson(result,stage,body,verb); pending = null;
+    } catch (e) {
+      if (ticket !== epoch) return;
+      error = e.status === 429 ? '练习额度暂不可用，请稍后再试。' : e.message || '请求未确认，请重试这一步。';
+      if (e.retry === 'get' || e.retry === 'original' || e.status === 409 || /请同步进度/.test(error)) pending = {verb:'get',body:{id:body.id}};
+      else if (e.retry === 'new' && verb !== 'get') pending = {verb,body:{...body,requestId:uuid()}};
+      else if (['change','restart'].includes(e.retry) || [401,403,404,410,422].includes(e.status)) {
+        pending = null;
+        if (e.retry !== 'change' || verb === 'start') hand = null;
+      }
+    } finally { if (ticket === epoch) { busy = ''; draw(); } }
+  }
+  return {
+    start() { if (!busy && !pending && (!hand || hand.phase === 'done')) return send('start',{id:uuid(),requestId:uuid(),config:{stage}}); },
+    answer(index) { if (!busy && !pending && hand?.phase === 'hero' && Number.isInteger(index) && hand.choices[index]) return send('act',{id:hand.id,version:hand.version,requestId:uuid(),action:'answer',amount:index}); },
+    next() { if (!busy && !pending && ['review','opponent'].includes(hand?.phase)) return send('next',{id:hand.id,version:hand.version,requestId:uuid()}); },
+    retry() { if (!busy && pending) return send(pending.verb,pending.body); },
+    pause() { ++epoch; if (busy) { busy = ''; error = '上一步尚未确认，可重试原请求。'; draw(); } }
+  };
+}
+/* END shared course-ui */
+  const el = key => document.getElementById('course'+key);
+  const custom = document.querySelector('#exercisePage > .ex-layout');
+  const online = ['https:','http:'].includes(location.protocol);
+  let selected = null, game = null;
+  function node(tag, text, cls) {
+    const n = document.createElement(tag); n.textContent = text; if (cls) n.className = cls; return n;
+  }
+  function button(text, fn, cls) {
+    const n = node('button',text,cls); n.type = 'button'; n.onclick = fn; return n;
+  }
+  async function call(verb, body) {
+    const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(),120000);
+    try {
+      const r = await fetch('/api/exercise/'+verb,{method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:ctrl.signal});
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        throw Object.assign(Error(typeof d?.error === 'string' ? d.error : d?.message || `请求未完成（${r.status}）。`),{status:r.status,retry:d?.retry});
+      }
+      return await r.json();
+    } catch (e) { if (e.status) throw e; throw Error('未收到服务回复，请重试这一步。'); }
+    finally { clearTimeout(timer); }
+  }
+  function render({hand:h,busy,error,retry}) {
+    const body = el('Content'), controls = el('Controls'); body.replaceChildren(); controls.replaceChildren();
+    el('Intro').hidden = !!h;
+    if (h && h.phase !== 'done') {
+      body.append(node('small',`决策 ${h.step} / ${h.total}`));
+      if (h.context) body.append(node('p',h.context,'ex-sub'));
+      for (const [label,cards] of [['手牌',h.heroCards],['公共牌',h.board]]) if (cards.length) {
+        const row = node('p',label+'　');
+        cards.forEach(c => row.append(node('span',c.text,c.red ? 'ex-card red' : 'ex-card'), ' ')); body.append(row);
+      }
+      body.append(node('h3',h.prompt));
+      for (const c of h.choices) { const b = button(`${c.letter}　${c.label}`,() => game.answer(c.index),'course-answer'); b.disabled = !!(busy || retry); body.append(b); }
+    } else if (h) {
+      body.append(node('small','本题完成'),node('h3','AI 解题'));
+      if (h.selection) body.append(node('p',`你的选择：${h.selection}`));
+      if (h.feedback) { const detail = node('details',''); detail.append(node('summary','查看完整复盘'),node('p',h.feedback)); body.append(detail); }
+      for (const part of h.solution) body.append(node('h4',part.label),node('p',part.text));
+    }
+    el('Status').textContent = online ? busy || error : '请从本机牌桌服务打开，再从题库抽题。';
+    let action;
+    if (retry) action = button(retry,() => game.retry());
+    else if (!h || h.phase === 'done') action = button(h ? '同阶段再来一题' : '从题库抽题',() => game.start(),'ex-primary');
+    else if (h.phase !== 'hero') action = button(h.phase === 'review' ? '查看 AI 解析' : '继续推演',() => game.next(),'ex-primary');
+    if (action) { action.disabled = !online || !!busy; controls.append(action); }
+  }
+  function open(c) {
+    game?.pause(); selected = c; game = c ? lesson(c.stage,abCaptureId,call,render) : null;
+    custom.hidden = true; el('Space').hidden = false; el('Catalog').hidden = !!c; el('Lesson').hidden = !c;
+    el('Kicker').textContent = c ? `阶段 0${c.stage} / 08　${c.rating}` : 'AI 专项练习';
+    el('Title').textContent = c?.name || '八阶段课程'; el('Back').textContent = c ? '切换阶段' : '返回自定义练习';
+    el('Intro').hidden = false; el('Intro').textContent = !c ? '任选一个阶段。读题做决定，答完看 AI 解析。' : c.stage === 8 ? '跟着同一手牌，分步做决定。答完后看整手牌的解析。' : '读题，选出你会采取的打法。答完后，AI 会对比选项并解释思路。';
+    render({}); el('Title').focus();
+  }
+  for (const c of courses) {
+    const b = button('',() => open(c),'course-tile'); b.append(node('small','0'+c.stage),node('span',c.name),node('span',c.rating,'course-rating')); el('Catalog').append(b);
+  }
+  el('Open').onclick = () => open(null);
+  el('Back').onclick = () => { if (selected) return open(null); el('Space').hidden = true; custom.hidden = false; el('Open').focus(); };
+})();
+
+// Exercise is an isolated client of the referee: never infer a hand, legal move or review locally.
+(() => {
+  const el = name => document.getElementById('ex' + name);
+  const supported = ['http:', 'https:'].includes(location.protocol);
+  const positions = {6:AB_POSITIONS_6MAX, 9:['utg','utg1','mp','lj','hj','co','btn','sb','bb']};
+  const streets = {preflop:'翻牌前', flop:'翻牌', turn:'转牌', river:'河牌'};
+  const labels = {fold:'弃牌', check:'过牌', call:'跟注', bet:'下注', raise:'加注', allin:'全下'};
+  const phases = {hero:'轮到你行动。', opponent:'等待对手行动。', review:'已完成决策，等待复盘。', done:'本题已完成，可按相同设置再出一题。'};
+  const key = 'poker.exercise.desktop.v1';
+  let view = null, id = null, pending = null, busy = false, conflict = false;
+  function config() {
+    return {seats:+el('Count').value, pot:el('Type').value, hero:el('Hero').value, villain:el('Villain').value,
+      street:el('Street').value, stack:+el('Stack').value, mode:el('Mode').value};
+  }
+  function setPositions(hero, villain) {
+    for (const [name, value] of [['Hero', hero], ['Villain', villain]]) {
+      const list = positions[el('Count').value];
+      el(name).replaceChildren(new Option('随机', 'random'), ...list.map(p => new Option(p.toUpperCase(), p)));
+      el(name).value = list.includes(value) ? value : 'random';
+    }
+  }
+  function excludeSame() {
+    for (const [name, other] of [['Hero','Villain'], ['Villain','Hero']]) {
+      for (const opt of el(name).options) opt.disabled = opt.value !== 'random' && opt.value === el(other).value;
+    }
+  }
+  setPositions();
+  // Persist only identifiers, filters and the exact unacknowledged command, not cards or feedback.
+  function remember() {
+    try { sessionStorage.setItem(key, JSON.stringify({id, pending, config:config()})); } catch { /* In-memory retry still works. */ }
+  }
+  if (supported) try {
+    const saved = JSON.parse(sessionStorage.getItem(key));
+    if (saved?.config && positions[saved.config.seats]) {
+      for (const [name, prop] of [['Count','seats'],['Type','pot'],['Street','street'],['Stack','stack'],['Mode','mode']]) el(name).value = saved.config[prop];
+      setPositions(saved.config.hero, saved.config.villain);
+      id = saved.id || null;
+      if (['start','act','next','get'].includes(saved.pending?.op) && saved.pending.body?.id) pending = saved.pending;
+    }
+  } catch { /* Storage is optional. */ }
+  function node(tag, text, cls) {
+    const n = document.createElement(tag); n.textContent = text; if (cls) n.className = cls; return n;
+  }
+  function cards(list) {
+    return list.map(c => node('span', abCardLabel(c), 'ex-card' + (/[hd]$/.test(c) ? ' red' : '')));
+  }
+  function drawTable() {
+    const cfg = config(), seats = view?.seats ?? positions[cfg.seats].map(pos => ({pos}));
+    const hero = view?.hero ?? cfg.hero, villain = view?.villain ?? cfg.villain;
+    const anchor = Math.max(0, seats.findIndex(s => s.pos === hero));
+    el('Seats').replaceChildren(...seats.map((s, i) => {
+      const mine = s.pos === hero, opponent = s.pos === villain;
+      const box = node('div', '', 'ex-seat' + (mine ? ' hero' : opponent ? ' villain' : '') + (s.folded ? ' folded' : ''));
+      const angle = 2 * Math.PI * (i - anchor) / seats.length;
+      box.style.left = (50 - 37 * Math.sin(angle)) + '%'; box.style.top = (50 + 40 * Math.cos(angle)) + '%';
+      const role = mine ? ' · 我' : opponent ? ' · 对手' : '';
+      box.append(node('strong', s.pos.toUpperCase() + role));
+      const blind = {btn:'庄位', sb:'小盲', bb:'大盲'}[s.pos];
+      if (blind || s.folded) box.append(node('small', [blind, s.folded && '弃牌'].filter(Boolean).join(' · ')));
+      box.append(node('small', view ? `后手 ${s.stack} BB` : '待发牌'));
+      if (view && s.paid > 0) box.append(node('small', `投入 ${s.paid} BB`));
+      if (mine && view) { const hand = node('div', '', 'ex-cards'); hand.setAttribute('aria-label','我的底牌'); hand.append(...cards(view.heroCards)); box.append(hand); }
+      return box;
+    }));
+    el('Pot').textContent = view ? `${streets[view.street]} · 底池 ${view.pot} BB` : `${cfg.seats} 人桌 · 等待出题`;
+    el('Board').replaceChildren(...(view?.board.length ? cards(view.board) : ['尚无公共牌']));
+  }
+  function drawView() {
+    drawTable();
+    const history = view?.actions || [];
+    el('NoHistory').hidden = !!history.length;
+    el('History').replaceChildren(...history.map(a => node('li', `${streets[a.street]} · ${a.pos.toUpperCase()} · ${abActionText(a)}`)));
+    const legal = view?.phase === 'hero' ? view.legal : null;
+    el('Actions').replaceChildren(...(legal?.actions || []).map(action => {
+      const b = node('button', labels[action] + (action === 'call' ? ` ${legal.call} BB` : ''));
+      b.type = 'button'; b.dataset.action = action; return b;
+    }));
+    el('Sizing').hidden = !legal?.actions.some(a => a === 'bet' || a === 'raise');
+    if (!el('Sizing').hidden) {
+      const amount = el('Amount'); amount.min = legal.min; amount.max = legal.max; amount.value = legal.min;
+      el('Bounds').textContent = `本街总额 ${legal.min}–${legal.max} BB`;
+    }
+    const done = view?.phase === 'done';
+    el('Result').textContent = done ? view.result : '';
+    el('Feedback').textContent = done ? view.feedback || '暂无点评。' : '完成练习后查看点评。';
+  }
+  function controls() {
+    const locked = busy || !!pending || conflict, active = !!id && view?.phase !== 'done';
+    el('Config').disabled = !supported || locked || active;
+    el('Start').disabled = el('Config').disabled;
+    el('Start').textContent = view?.phase === 'done' ? '再出一题' : '开始练习';
+    el('Amount').disabled = locked;
+    for (const b of el('Actions').children) b.disabled = locked;
+    el('Next').hidden = !['opponent','review'].includes(view?.phase);
+    el('Next').textContent = view?.phase === 'review' ? '生成复盘' : '让对手行动'; el('Next').disabled = locked;
+    el('Retry').textContent = pending?.fresh ? '重新请求模型' : '重试上次请求';
+    el('Retry').hidden = !pending || busy;
+    el('Get').hidden = !id || busy || !!pending;
+    el('Leave').hidden = !(active || pending) || busy;
+    el('Status').textContent = busy ? ({start:'正在出题…',act:'正在提交决策…',get:'正在同步…',next:view?.phase === 'review' ? '正在生成复盘…' : '正在等待对手行动…'}[pending.op]) :
+      !supported ? '专项练习需要本机牌桌服务。' : pending?.fresh ? '上次操作未推进。确认后将用新操作编号重试，可能消耗模型额度。' : pending ? '请求尚未确认，重试将使用同一操作编号。' : conflict ? '请同步当前局面后继续。' : view ? phases[view.phase] : id ? '有一题尚未载入，请同步当前练习。' : '选择出题设置后开始练习。';
+  }
+  function valid(v, target) {
+    return v?.id === target && Number.isSafeInteger(v.version) && Object.hasOwn(phases,v.phase) && Object.hasOwn(streets,v.street) &&
+      positions[v.seats?.length] && Array.isArray(v.seats) && new Set(v.seats.map(s => s?.pos)).size === v.seats.length &&
+      v.seats.every(s => s && positions[v.seats.length].includes(s.pos) && Number.isFinite(s.stack) && Number.isFinite(s.paid)) &&
+      [v.hero,v.villain].every(p => v.seats.some(s => s.pos === p)) && v.hero !== v.villain && Number.isFinite(v.pot) &&
+      Array.isArray(v.heroCards) && v.heroCards.length === 2 && Array.isArray(v.board) && v.board.length <= 5 &&
+      [...v.heroCards,...v.board].every(c => /^[2-9TJQKA][cdhs]$/.test(c)) && Array.isArray(v.actions) &&
+      v.actions.every(a => a && typeof a.pos === 'string' && typeof a.action === 'string') &&
+      (v.phase !== 'hero' || (Array.isArray(v.legal?.actions) && v.legal.actions.length && v.legal.actions.every(a => Object.hasOwn(labels,a))));
+  }
+  async function send(op, body) {
+    if (!supported || busy || (pending && (pending.op !== op || pending.body !== body))) return;
+    busy = true; pending = {op, body}; remember(); controls(); el('Error').textContent = '';
+    const abort = new AbortController(), timer = setTimeout(() => abort.abort(), 120000);
+    try {
+      const res = await fetch(`/api/exercise/${op}`, {method:'POST', mode:'same-origin', redirect:'error', cache:'no-store',
+        headers:{'Content-Type':'application/json'}, body:JSON.stringify(body), signal:abort.signal});
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        const hint = ({403:'无权访问，请从本机牌桌服务打开。',404:'练习或专项服务不存在。',409:'局面已变化，请同步。',422:'此设置或行动不可用。',429:'额度已耗尽或请求过于频繁，请稍后重试。',504:'模型请求超时。'})[res.status] || `服务返回 HTTP ${res.status}。`;
+        const detail = data?.error?.message || data?.message || data?.error;
+        el('Error').textContent = typeof detail === 'string' ? (data.retry ? detail : `${hint} ${detail}`) : hint;
+        const retry = data?.retry ?? (res.status === 409 ? 'get' : [404,410].includes(res.status) ? 'restart' : res.status >= 500 || res.status === 408 ? 'same' : 'change');
+        if (retry === 'new' && op !== 'get') {
+          // Confirmed model rejection, not a transport loss: the receipt is final, the session is not.
+          pending = {op, body:{...body, requestId:abCaptureId()}, fresh:true};
+        } else if (retry !== 'same') {
+          pending = null;
+          if (retry === 'get' || retry === 'original') { id = body.id; conflict = true; }
+          if (retry === 'restart') { view = id = null; conflict = false; drawView(); }
+        }
+        return;
+      }
+      const data = await res.json();
+      if (!valid(data, body.id)) throw new Error('invalid view');
+      id = data.id; view = data; pending = null; conflict = false; drawView();
+    } catch (err) {
+      el('Error').textContent = err.name === 'AbortError' ? '请求超时，未确认是否完成。' : '未收到有效局面，可能已断线。请重试上次请求。';
+    } finally {
+      clearTimeout(timer); busy = false; remember(); controls();
+      // Disabling/removing the invoking button can drop keyboard focus back to the document.
+      if (document.activeElement === document.body && !document.getElementById('exercisePage').hidden) el('Status').focus();
+    }
+  }
+  el('Config').addEventListener('change', e => {
+    if (e.target === el('Count')) setPositions(el('Hero').value, el('Villain').value);
+    excludeSame(); if (!view) drawTable(); remember();
+  });
+  el('Form').onsubmit = e => {
+    e.preventDefault(); if (el('Start').disabled) return;
+    const cfg = config();
+    if (cfg.hero !== 'random' && cfg.hero === cfg.villain) { el('Error').textContent = '双方不能选择相同位置。'; return; }
+    send('start', {id:abCaptureId(), requestId:abCaptureId(), config:cfg});
+  };
+  el('Actions').onclick = e => {
+    const action = e.target.closest('button')?.dataset.action;
+    if (busy || pending || conflict || view?.phase !== 'hero' || !view.legal.actions.includes(action)) return;
+    const sized = action === 'bet' || action === 'raise';
+    if (sized && !el('Amount').reportValidity()) return;
+    send('act', {id, version:view.version, requestId:abCaptureId(), action, amount:sized ? el('Amount').valueAsNumber : 0});
+  };
+  el('Next').onclick = () => { if (!el('Next').disabled && !el('Next').hidden) send('next', {id, version:view.version, requestId:abCaptureId()}); };
+  el('Retry').onclick = () => { if (pending) send(pending.op, pending.body); };
+  el('Get').onclick = () => { if (id) send('get', {id}); };
+  el('Leave').onclick = () => {
+    if (!busy && confirm('放弃当前练习？已发送的模型请求不会取消。')) {
+      pending = id = view = null; conflict = false; el('Error').textContent = ''; remember(); drawView(); controls(); el('Start').focus();
+    }
+  };
+  el('Local').hidden = supported; excludeSame(); drawView(); controls();
 })();
 </script>
 

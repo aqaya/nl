@@ -1,0 +1,57 @@
+[
+  {"id":"s1-01","stage":1,"question":{"heroCards":["Ah","Qd"],"board":["Js","7c","2d","Ac"],"open":2.5,"menus":[[33,75]]}},
+  {"id":"s1-02","stage":1,"question":{"heroCards":["Kh","Ks"],"board":["9c","7d","5s","7h"],"open":3,"menus":[[35,80]]}},
+  {"id":"s1-03","stage":1,"question":{"heroCards":["Ad","Jc"],"board":["Qd","8d","3s","2d"],"open":2,"menus":[[40,90]]}},
+  {"id":"s1-04","stage":1,"question":{"heroCards":["8s","7s"],"board":["6h","5c","2s","9d"],"open":2.5,"menus":[[50,100]]}},
+  {"id":"s1-05","stage":1,"question":{"heroCards":["Kc","Th"],"board":["Ts","Td","4h","4s"],"open":2,"menus":[[25,65]]}},
+  {"id":"s1-06","stage":1,"question":{"heroCards":["8h","8c"],"board":["Jh","8d","6h","7h"],"open":2.5,"menus":[[33,70]]}},
+
+  {"id":"s2-01","stage":2,"question":{"heroCards":["Ac","Kd"],"board":["As","7h","2c"],"open":2.5,"menus":[[25,75]]}},
+  {"id":"s2-02","stage":2,"question":{"heroCards":["Qs","Qc"],"board":["Jh","9h","5s"],"open":3,"menus":[[40,80]]}},
+  {"id":"s2-03","stage":2,"question":{"heroCards":["9s","8s"],"board":["Kd","9c","3h"],"open":2,"menus":[[30,70]]}},
+  {"id":"s2-04","stage":2,"question":{"heroCards":["Ad","4d"],"board":["Qd","7d","4c"],"open":2.5,"menus":[[33,75]]}},
+  {"id":"s2-05","stage":2,"question":{"heroCards":["Th","Td"],"board":["Ac","Jc","6c"],"open":2,"menus":[[25,65]]}},
+  {"id":"s2-06","stage":2,"question":{"heroCards":["8c","7c"],"board":["8d","6s","5h"],"open":2.5,"menus":[[40,85]]}},
+
+  {"id":"s3-01","stage":3,"question":{"heroCards":["As","Jd"],"board":["Ks","9c","3s","5h","2s"],"open":2.5,"menus":[[50,100]]}},
+  {"id":"s3-02","stage":3,"question":{"heroCards":["Ah","Tc"],"board":["Jh","8h","3c","4h","Ad"],"open":2,"menus":[[33,80]]}},
+  {"id":"s3-03","stage":3,"question":{"heroCards":["Ac","9h"],"board":["Qc","9d","5c","2s","Kc"],"open":3,"menus":[[40,90]]}},
+  {"id":"s3-04","stage":3,"question":{"heroCards":["Ad","Qs"],"board":["8d","8s","4d","Jh","6d"],"open":2.5,"menus":[[33,85]]}},
+  {"id":"s3-05","stage":3,"question":{"heroCards":["Ah","7d"],"board":["Kh","Jh","Th","3c","2d"],"open":2,"menus":[[45,95]]}},
+  {"id":"s3-06","stage":3,"question":{"heroCards":["As","5d"],"board":["6s","5h","3c","8s","7s"],"open":2.5,"menus":[[50,100]]}},
+
+  {"id":"s4-01","stage":4,"question":{"heroCards":["Ks","Qc"],"board":["Kd","8s","6s","2c","2d"],"open":2.5,"menus":[],"range":["88","66","T9s"],"wager":50}},
+  {"id":"s4-02","stage":4,"question":{"heroCards":["Ah","Jd"],"board":["Js","9h","6c","2s","3d"],"open":3,"menus":[],"range":["99","66","J9s","T8s"],"wager":125}},
+  {"id":"s4-03","stage":4,"question":{"heroCards":["Td","Tc"],"board":["9h","7h","4d","8c","2s"],"open":2,"menus":[],"range":["JTs","65s","QJs"],"wager":100}},
+  {"id":"s4-04","stage":4,"question":{"heroCards":["As","Qd"],"board":["Qh","7h","3c","3d","9h"],"open":2.5,"menus":[],"range":["77","99","33","54s"],"wager":80}},
+  {"id":"s4-05","stage":4,"question":{"heroCards":["8h","7h"],"board":["8s","6d","5c","Kd","8d"],"open":2,"menus":[],"range":["66","55","T7s"],"wager":65}},
+  {"id":"s4-06","stage":4,"question":{"heroCards":["Ah","5h"],"board":["Ad","4s","3d","9c","8h"],"open":3,"menus":[],"range":["A9s","44","65o"],"wager":150}},
+
+  {"id":"s5-01","stage":5,"question":{"heroCards":["5s","5h"],"board":["Ad","5c","2s"],"open":2.5,"menus":[[33,75]]}},
+  {"id":"s5-02","stage":5,"question":{"heroCards":["Jh","Th"],"board":["Qh","9h","4c"],"open":3,"menus":[[45,90]]}},
+  {"id":"s5-03","stage":5,"question":{"heroCards":["Ks","Js"],"board":["Kd","Tc","8c"],"open":2.5,"menus":[[30,70]]}},
+  {"id":"s5-04","stage":5,"question":{"heroCards":["9d","9s"],"board":["7s","7c","3d"],"open":2,"menus":[[25,60]]}},
+  {"id":"s5-05","stage":5,"question":{"heroCards":["8c","7c"],"board":["Ac","Qc","4c"],"open":2.5,"menus":[[40,80]]}},
+  {"id":"s5-06","stage":5,"question":{"heroCards":["6d","5d"],"board":["Js","6h","2c"],"open":2,"menus":[[33,65]]}},
+
+  {"id":"s6-01","stage":6,"question":{"heroCards":["Ac","As"],"board":["9h","8h","7d"],"open":2.5,"menus":[[33,85]],"threeBet":10,"depth":300}},
+  {"id":"s6-02","stage":6,"question":{"heroCards":["Ah","5h"],"board":["Kh","7h","2s"],"open":3,"menus":[[30,75]],"threeBet":11,"depth":250}},
+  {"id":"s6-03","stage":6,"question":{"heroCards":["Qc","Qh"],"board":["Qs","Jc","Tc"],"open":3,"menus":[[45,90]],"threeBet":12,"depth":280}},
+  {"id":"s6-04","stage":6,"question":{"heroCards":["Kd","Qd"],"board":["Ad","9d","4d"],"open":2.5,"menus":[[25,65]],"threeBet":9,"depth":225}},
+  {"id":"s6-05","stage":6,"question":{"heroCards":["Js","Ts"],"board":["8c","8d","3h"],"open":2.5,"menus":[[25,70]],"threeBet":10,"depth":200}},
+  {"id":"s6-06","stage":6,"question":{"heroCards":["Ad","Ks"],"board":["Kc","6h","2d"],"open":3,"menus":[[33,75]],"threeBet":11,"depth":265}},
+
+  {"id":"s7-01","stage":7,"question":{"heroCards":["Kd","Jd"],"board":["Ks","8c","4h","2d","Tc"],"open":2.5,"menus":[[35,75]],"samples":32,"folds":4}},
+  {"id":"s7-02","stage":7,"question":{"heroCards":["8h","7h"],"board":["Qh","6c","5h","2d","Ks"],"open":2,"menus":[[33,80]],"samples":28,"folds":24}},
+  {"id":"s7-03","stage":7,"question":{"heroCards":["Ad","Qh"],"board":["Tc","Kc","2d","5s","8h"],"open":2.5,"menus":[[40,90]],"samples":25,"folds":2}},
+  {"id":"s7-04","stage":7,"question":{"heroCards":["6d","6c"],"board":["Th","6s","4s","Td","9s"],"open":3,"menus":[[45,100]],"samples":40,"folds":9}},
+  {"id":"s7-05","stage":7,"question":{"heroCards":["Qd","Td"],"board":["Jc","9s","4h","2d","8c"],"open":2.5,"menus":[[25,95]],"samples":24,"folds":18}},
+  {"id":"s7-06","stage":7,"question":{"heroCards":["5s","5c"],"board":["9c","7h","3d","Jd","Ad"],"open":2,"menus":[[30,75]],"samples":30,"folds":28}},
+
+  {"id":"s8-01","stage":8,"question":{"heroCards":["Kh","Jh"],"board":["Kd","8c","4h","9h","Jc"],"open":2,"menus":[[33,65],[45,80],[40,90]]}},
+  {"id":"s8-02","stage":8,"question":{"heroCards":["6d","6s"],"board":["Qc","6h","2c","8c","2d"],"open":2.5,"menus":[[40,80],[30,70],[55,100]]}},
+  {"id":"s8-03","stage":8,"question":{"heroCards":["9s","8s"],"board":["7d","6c","2h","Ks","3c"],"open":2,"menus":[[40,75],[33,90],[50,100]]}},
+  {"id":"s8-04","stage":8,"question":{"heroCards":["Ah","5h"],"board":["Jh","7h","2d","3s","4c"],"open":2.5,"menus":[[33,75],[50,90],[45,95]]}},
+  {"id":"s8-05","stage":8,"question":{"heroCards":["Kc","Ks"],"board":["Td","7c","3h","Ac","7s"],"open":3,"menus":[[35,75],[25,65],[30,80]]}},
+  {"id":"s8-06","stage":8,"question":{"heroCards":["Qd","Jd"],"board":["Ks","Th","6c","Ah","Qs"],"open":2,"menus":[[33,70],[50,90],[30,85]]}}
+]

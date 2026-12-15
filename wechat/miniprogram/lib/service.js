@@ -25,7 +25,8 @@ async function invoke(route,input,a) {
   let result;
   try { ({result} = await wx.cloud.callFunction({name:'poker',data:{route,input,...(a && {account:a.account,token:a.token})},config:{env:cloudEnv}})); }
   catch { throw Error('无法连接云服务，请检查网络或云环境。'); }
-  if (!result?.ok) throw Object.assign(Error(result?.error || '云端操作未完成。'),{status:result?.status});
+  if (!result?.ok) throw Object.assign(Error(result?.error || '云端操作未完成。'),{status:result?.status},
+    route.startsWith('exercise-') && {retry:result?.retry});
   return result.data;
 }
 async function protectedCall(route,input,a) {
