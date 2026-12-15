@@ -1,0 +1,20 @@
+<view class="lab">
+  <view class="section">选择计算工具</view>
+  <picker mode="selector" range="{{titles}}" value="{{index}}" bindchange="choose">
+    <view class="pick"><text>{{titles[index]}}</text><text class="arrow">⌄</text></view>
+  </picker>
+  <view class="panel">
+    <view class="section">计算假设</view><view>{{assumption}}</view>
+  </view>
+  <view class="panel">
+    <view class="section">输入参数</view>
+    <view class="hint">金额以筹码计。可直接用示例计算，也可修改后再算。</view>
+    <view class="field" wx:for="{{fields}}" wx:key="key">
+      <label for="lab-{{item.key}}">{{item.label}}</label>
+      <input id="lab-{{item.key}}" aria-label="{{item.label}}" type="text" maxlength="-1" value="{{item.value}}" data-index="{{index}}" bindinput="edit" />
+    </view>
+    <view class="actions"><button bindtap="reset">重置示例</button><button class="calculate" bindtap="calculate">计算</button></view>
+  </view>
+  <view wx:if="{{error}}" class="panel error" aria-live="polite"><view class="section">请检查输入</view><view>{{error}}</view></view>
+  <view wx:if="{{lines.length}}" class="panel" aria-live="polite"><view class="section">计算结果</view><view class="result" wx:for="{{lines}}" wx:key="*this">{{item}}</view></view>
+</view>

@@ -787,6 +787,20 @@
     margin-bottom: 10px;
   }
   #openRfiOverview, .rfi-toolbar button { background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:7px 12px; cursor:pointer }
+  .tool-shortcuts, .lab-actions { display:flex; gap:8px; flex-wrap:wrap }
+  #openPokerLab, #pokerLab button { border:1px solid var(--border); border-radius:6px; padding:7px 12px; background:var(--surface); color:var(--text); cursor:pointer }
+  #pokerLab { margin:auto; width:min(680px,96vw); max-height:94dvh; padding:18px; border:1px solid var(--border); border-radius:12px; background:var(--panel); color:var(--text); overflow:auto }
+  #pokerLab::backdrop { background:#060c11cc }
+  #pokerLab header { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px }
+  #pokerLab h2 { font-size:19px }
+  #pokerLab label { display:grid; gap:5px; color:var(--text); font-size:13px }
+  #pokerLab input, #pokerLab select { min-width:0; width:100%; box-sizing:border-box; font-size:15px; padding:8px }
+  #labAssumption { color:var(--muted); margin:12px 0; font-size:13px; line-height:1.5 }
+  #labFields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); gap:10px; margin-bottom:12px }
+  #labForm button[type="submit"] { background:var(--accent); color:#10271f; font-weight:650 }
+  #labResult { line-height:1.55; padding:12px; margin-top:12px; background:var(--surface); border-radius:6px; overflow-wrap:anywhere }
+  #labResult p + p { margin-top:5px }
+  #labResult[data-error="true"] { color:var(--negative) }
   #openRfiOverview { color:var(--accent); font-weight:650 }
   #rfiOverview { margin:auto; padding:14px; width:min(98vw,1600px); height:min(96dvh,1100px); max-width:none; max-height:none; color:var(--text); background:var(--panel); border:1px solid var(--border); border-radius:12px }
   #rfiOverview::backdrop { background:#050b10cc }
@@ -2515,8 +2529,15 @@
       <div class="tools-title">🃏 德州扑克工具箱 & 知识库</div>
       <div class="tools-subtitle">常用计算器、参考表与决策辅助</div>
     </div>
-    <button type="button" id="openRfiOverview" aria-haspopup="dialog">开池范围总览</button>
+    <div class="tool-shortcuts"><button type="button" id="openRfiOverview" aria-haspopup="dialog">开池范围总览</button><button type="button" id="openPokerLab" aria-haspopup="dialog">进阶计算室</button></div>
   </div>
+  <dialog id="pokerLab" aria-labelledby="labTitle">
+    <header><h2 id="labTitle">进阶计算室</h2><form method="dialog"><button>关闭</button></form></header>
+    <label class="lab-tool">选择工具<select id="labTool"></select></label>
+    <p id="labAssumption"></p>
+    <form id="labForm" novalidate><div id="labFields"></div><div class="lab-actions"><button type="submit">计算</button><button type="button" id="labReset">恢复示例</button></div></form>
+    <div id="labResult" role="status" aria-live="polite"></div>
+  </dialog>
   <dialog id="rfiOverview" aria-labelledby="rfiTitle">
     <header class="rfi-toolbar"><h2 id="rfiTitle">开池范围总览</h2>
       <label>桌型 <select id="rfiSeats"><option value="6">6 人桌</option><option value="9">9 人桌</option></select></label>
@@ -7604,6 +7625,337 @@ Choose a neutral GTO line when multiple actions are reasonable. For opening spot
 /* =========================================================
    Tools & Knowledge Section
    ========================================================= */
+
+(() => {
+/* BEGIN shared poker lab */
+function num(raw, label, min = 0, max = 1e9, integer = false) {
+  const text = String(raw ?? '').trim();
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) throw Error(`${label}须填写非负数字。`);
+  const value = Number(text);
+  if (!Number.isFinite(value) || value < min || value > max || (integer && !Number.isInteger(value))) {
+    throw Error(`${label}须为 ${min} 至 ${max} 的${integer ? '整数' : '数字'}。`);
+  }
+  return value;
+}
+function list(raw, label, min = 0, max = 1e9, integer = false) {
+  const text = String(raw ?? '').trim();
+  const values = text.split(/\s*[,，、]\s*|\s+/);
+  if (!text || values.length > 9 || values.some(s => !s)) throw Error(`${label}须填写 1 至 9 项，用逗号或空格隔开。`);
+  return values.map(s => num(s,label,min,max,integer));
+}
+
+// mask 表示已经排定的前几名（不区分顺序）；每条转移恰好结算一个名次。
+// 对局最多产生一个零筹码席位，它不参与抽取，自动保留末名保底分。
+function icmAboveFloor(stacks, prizes) {
+  const n = stacks.length, count = 1 << n, floor = prizes[n - 1];
+  const prob = Array(count).fill(0), equity = Array(n).fill(0);
+  prob[0] = 1;
+  for (let mask = 0; mask < count; mask++) {
+    if (!prob[mask]) continue;
+    let rank = 0, remaining = 0;
+    for (let i = 0; i < n; i++) {
+      if (mask & (1 << i)) rank++; else remaining += stacks[i];
+    }
+    if (!remaining || prizes[rank] === floor) continue;
+    for (let i = 0; i < n; i++) {
+      if ((mask & (1 << i)) || !stacks[i]) continue;
+      const p = prob[mask] * (stacks[i] / remaining);
+      prob[mask | (1 << i)] += p;
+      equity[i] += p * (prizes[rank] - floor);
+    }
+  }
+  return equity;
+}
+
+function tournamentLab({num, list}) {
+  const max = 1e9, fmt = x => String(Number(x.toPrecision(10)));
+  const tournamentFields = () => [
+    ['stacks', '各席筹码（正整数，逗号分隔）', '3000,2000,1000'],
+    ['payouts', '从冠军起的名次训练分（逗号分隔）', '60,30,10']
+  ];
+  function tournament(v) {
+    const stacks = list(v.stacks, '各席筹码', 1, max, true);
+    if (stacks.length < 2 || stacks.length > 9) throw Error('席位数须为 2–9');
+    const prizes = list(v.payouts, '名次训练分', 0, max).slice();
+    if (!prizes.length || prizes.length > stacks.length) throw Error('请填写至少一个名次，且不能多于席位数');
+    if (prizes.some((p, i) => i && p > prizes[i - 1])) throw Error('名次训练分须按非递增顺序填写');
+    while (prizes.length < stacks.length) prizes.push(0);
+    return {stacks, prizes, floor: prizes[prizes.length - 1]};
+  }
+  const icm = {
+    id: 'icm', title: '各席 ICM 训练分',
+    assumption: '所有剩余选手均在列表内；ICM 按剩余筹码比例逐名分配，不考虑位置或技术差异。未填名次计零分，仅作训练。',
+    fields: tournamentFields(),
+    run(v) {
+      const {stacks, prizes, floor} = tournament(v);
+      const equity = icmAboveFloor(stacks, prizes).map(e => e + floor);
+      return equity.map((e, i) => `席位 ${i + 1}：${fmt(e)} 训练分`)
+        .concat(`合计：${fmt(equity.reduce((a, b) => a + b, 0))} 训练分`);
+    }
+  };
+  const call = {
+    id: 'icm-call', title: '单挑跟注的 ICM 门槛',
+    assumption: '弃牌时各席筹码等于输入基线；无死钱，忽略平局。仅我方与对手等额对押，输赢只转移一份对押筹码，其他席不变。仅计训练分。',
+    fields: tournamentFields().concat([
+      ['hero', '我方席位（从 1 起）', '2'], ['villain', '对手席位（从 1 起）', '1'],
+      ['stake', '每方对押筹码（正整数）', '2000']
+    ]),
+    run(v) {
+      const {stacks, prizes, floor} = tournament(v);
+      const h = num(v.hero, '我方席位', 1, stacks.length, true) - 1;
+      const o = num(v.villain, '对手席位', 1, stacks.length, true) - 1;
+      if (h === o) throw Error('我方和对手必须是不同席位');
+      const stake = num(v.stake, '每方对押筹码', 1, Math.min(stacks[h], stacks[o]), true);
+      function value(transfer) {
+        const s = stacks.slice();
+        s[h] += transfer; s[o] -= transfer;
+        return icmAboveFloor(s, prizes)[h];
+      }
+      const fold = value(0), win = value(stake), lose = value(-stake);
+      const lines = [`弃牌基线：${fmt(fold + floor)} 训练分`, `跟注赢：${fmt(win + floor)} 训练分`,
+        `跟注输：${fmt(lose + floor)} 训练分`, '筹码跟注门槛：50%（投入一份，争取两份）'];
+      if (win <= lose) return lines.concat('ICM 盈亏平衡胜率：无唯一定义（输赢训练分无可分辨差值）', '风险溢价：不适用');
+      const threshold = 100 * (fold - lose) / (win - lose);
+      const percent = x => String(Number(x.toFixed(6)));
+      return lines.concat(`ICM 盈亏平衡胜率：${percent(threshold)}%`, `风险溢价：${percent(threshold - 50)} 个百分点`);
+    }
+  };
+  const levelFields = (prefix, label, defaults) => [
+    ['SB', '小盲'], ['BB', '大盲'], ['Ante', '每人每手前注'], ['BBA', '大盲位每次额外前注']
+  ].map(([key, name], i) => [prefix + key, label + name, defaults[i]]);
+  const orbit = {
+    id: 'orbit', title: '盲注压力与可撑圈数',
+    assumption: '人数、筹码固定，分别把两个级别视为一直不变。每圈轮庄一周；普通前注每手交，大盲前注（BBA）每圈只交一次。不用的前注填 0。M 是筹码除以每圈成本，不预测实际出局时间。',
+    fields: [['stack', '当前训练筹码', '12000'], ['seats', '桌上人数', '6']].concat(
+      levelFields('now', '当前', ['100','200','0','200']), levelFields('next', '下级', ['150','300','0','300'])),
+    run(v) {
+      const stack = num(v.stack, '当前训练筹码', 1, max, true), seats = num(v.seats, '桌上人数', 2, 9, true);
+      function cost(prefix, label) {
+        const read = (key, name, min) => num(v[prefix + key], label + name, min, max, true);
+        const sb = read('SB', '小盲', 0), bb = read('BB', '大盲', 1);
+        if (sb > bb) throw Error(label + '小盲不能超过大盲');
+        return sb + bb + seats * read('Ante', '每人每手前注', 0) + read('BBA', '大盲位前注', 0);
+      }
+      const cur = cost('now', '当前'), next = cost('next', '下级');
+      const row = (label, c) => `${label}每圈成本：${c} 训练筹码；M：${fmt(stack / c)} 圈`;
+      return [row('当前', cur), row('下级', next), `下级每圈成本变化：${fmt(100 * (next - cur) / cur)}%（相对当前）`];
+    }
+  };
+  return [icm, call, orbit];
+}
+
+function postflopLab({num, list}) {
+  const fmt = (x, digits = 2) => String(Number(x.toFixed(digits)));
+  const pct = fraction => `${fmt(100 * fraction)}%`;
+  const chips = (v, key, label, min = 0) => num(v[key], label, min, 1e9, true);
+  const percent = (v, key, label) => num(v[key], label, 0, 100);
+  const potField = ['pot', '下注前底池（筹码）', '100'];
+  const betField = ['bet', '下注额（筹码）', '50'];
+  return [
+    {
+      id: 'geometric', title: '分街打光：每街下几成底池？',
+      assumption: '单挑，无抽水。双方每街只下一注且都跟到底。理论上每街按下注前底池的相同比例下注；实操按整筹码四舍五入，最后一街下完余量。',
+      fields: [potField, ['stack', '当前有效后手（筹码）', '350'], ['streets', '剩余下注街数（1 至 3）', '3']],
+      run(v) {
+        let pot = chips(v, 'pot', '下注前底池', 1);
+        let stack = chips(v, 'stack', '当前有效后手');
+        const streets = num(v.streets, '剩余下注街数', 1, 3, true);
+        // After n calls: P(1 + 2r)^n = P + 2S.
+        const rate = Math.expm1(Math.log1p(2 * stack / pot) / streets) / 2;
+        const lines = [`理论下注尺度：每街下注前底池的 ${pct(rate)}。`];
+        for (let i = 0; i < streets; i++) {
+          const street = ['翻牌', '转牌', '河牌'][3 - streets + i];
+          const bet = i === streets - 1 ? stack : Math.min(stack, Math.round(rate * pot));
+          const action = stack === 0 ? '无后手，不再下注' : bet === 0 ? '取整为 0，过牌' : `下注 ${bet}，对手跟注 ${bet}`;
+          const before = pot;
+          stack -= bet;
+          pot += 2 * bet;
+          lines.push(`${street}：底池 ${before}，${action}；街末底池 ${pot}，剩余有效后手 ${stack} 筹码。`);
+        }
+        return lines;
+      }
+    },
+    {
+      id: 'semibluff', title: '半诈唬：需要对手弃牌多少次？',
+      assumption: '单挑，无抽水。对手只会弃牌或跟注；跟注后不再下注，直接摊牌。胜率按平局分池折算。净收益从下注前算，不与过牌收益比较。',
+      fields: [potField, betField, ['equity', '被跟注时的摊牌胜率（%）', '15'], ['fold', '预计对手弃牌率（%）', '40']],
+      run(v) {
+        const pot = chips(v, 'pot', '下注前底池', 1);
+        const bet = chips(v, 'bet', '下注额', 1);
+        const equity = percent(v, 'equity', '被跟注时的摊牌胜率');
+        const fold = percent(v, 'fold', '预计对手弃牌率');
+        const called = (equity * (pot + 2 * bet) - 100 * bet) / 100;
+        const threshold = called < 0 ? -called / (pot - called) : 0;
+        const ev = (fold * pot + (100 - fold) * called) / 100;
+        return [`对手弃牌净赢 ${pot} 筹码；被跟注时平均净收益 ${fmt(called)} 筹码。`,
+          `不亏所需最低弃牌率：${pct(threshold)}。${called >= 0 ? '即使每次被跟注也不亏。' : ''}`,
+          `对手弃牌率为 ${fold}% 时，下注期望净收益为 ${fmt(ev)} 筹码／次。`];
+      }
+    },
+    {
+      id: 'polar', title: '河牌极化下注：诈唬配比与最低防守频率',
+      assumption: '单挑河牌，无抽水，下注尺度固定。价值牌被跟注必胜，诈唬牌过牌或被跟注必输；防守方只有抓诈牌，只能跟注或弃牌。以下是双方无差异时的均衡频率。',
+      fields: [potField, betField],
+      run(v) {
+        const pot = chips(v, 'pot', '下注前底池', 1);
+        const bet = chips(v, 'bet', '下注额', 1);
+        return [`诈唬与价值的组合数比：${bet} : ${pot + bet}（每 100 个价值组合配 ${fmt(100 * bet / (pot + bet))} 个诈唬组合）。`,
+          `下注范围中的诈唬占比：${pct(bet / (pot + 2 * bet))}，分母是全部下注组合。`,
+          `防守方最低防守频率（MDF）：${pct(pot / (pot + bet))}，即面对该注要跟注的比例，使纯诈唬无利可图。`];
+      }
+    },
+    {
+      id: 'implied', title: '隐含赔率：命中后还需对手付多少？',
+      assumption: '单挑，无抽水。一次跟注即可看到判定牌；干净命中必胜，未中必输且不再投入。只计算命中时对手未来额外支付的筹码，不计自己未来的下注。',
+      fields: [['pot', '跟注前底池（已含对手下注，筹码）', '80'], ['call', '本次需跟注（筹码）', '20'], ['hit', '干净命中率（%）', '16'], ['stack', '跟注后剩余有效后手（筹码）', '100']],
+      run(v) {
+        const pot = chips(v, 'pot', '跟注前底池', 1);
+        const call = chips(v, 'call', '本次需跟注', 1);
+        if (call > pot) throw new Error('跟注前底池已含对手下注，不应小于跟注额');
+        const hit = percent(v, 'hit', '干净命中率');
+        const stack = chips(v, 'stack', '跟注后剩余有效后手');
+        const lines = [`当前跟注价格：付 ${call} 筹码争取现有底池 ${pot} 筹码；不靠后续支付需命中 ${pct(call / (pot + call))}。`];
+        if (hit === 0) return lines.concat(`命中率为 0%，跟注必亏 ${call} 筹码；任何有限后手都无法补足。`);
+        // In chips times percentage points: h * (P + C + extra) >= 100 * C.
+        if (hit >= 100 * call / (pot + call)) return lines.concat('当前价格已足够：命中后所需额外支付为 0 筹码。');
+        const extra = (100 * call - hit * (pot + call)) / hit;
+        lines.push(Number.isFinite(extra) ? `命中时，对手平均至少还需支付约 ${fmt(extra)} 筹码才能保本。` : '命中时所需额外支付超出可显示数值范围。');
+        lines.push(`跟注后有效后手 ${stack} 筹码：${hit >= 100 * call / (pot + call + stack) ? '后手足够，但仍须对手实际支付。' : '后手不足，即使命中后赢光对手也不够。'}`);
+        return lines;
+      }
+    }
+  ];
+}
+
+function tableLab({num, list}) {
+  const chips = (raw, label, min) => num(raw, label, min, 1e9, true);
+  return [
+    {
+      id: 'reopen', title: '全下后能否再加注',
+      assumption: '无限注，同一轮中你已跟平上一次完整下注或加注，随后只有一次全下。假定筹码足够且另有对手可跟注；不处理连续多个短加注或首个下注不足最低额的情形。',
+      fields: [
+        ['calledTo', '你本轮已跟到的总额', '100'],
+        ['increment', '上次完整加注的增量（首次下注填下注额）', '60'],
+        ['allInTo', '对手全下后的本轮总额', '160']
+      ],
+      run(v) {
+        const called = chips(v.calledTo, '已跟到的总额', 1);
+        const full = chips(v.increment, '上次完整加注的增量', 1);
+        const to = chips(v.allInTo, '全下总额', 1);
+        if (full > called) throw new Error('完整加注的增量不能大于已跟到的总额');
+        const delta = to - called;
+        if (delta <= 0) return [
+          `全下跟注（${delta === 0 ? '跟平' : '筹码不足，未跟平'}），没有加注。`,
+          `不重开：你无需补筹码，不能再加注。有加注权者最低加到 ${called + full}。`
+        ];
+        if (delta < full) return [
+          `全下短加注：增加 ${delta}，不足完整增量 ${full}。`,
+          `不重开：你只能补跟 ${delta} 或弃牌。有加注权者最低加到 ${to + full}。`
+        ];
+        return [
+          `全下完整加注：增加 ${delta}，达到或超过完整增量 ${full}。`,
+          `重开：你可以弃牌、补跟 ${delta} 或再加注；最低再加到 ${to + delta}。`
+        ];
+      }
+    },
+    {
+      id: 'sidepots', title: '主池、边池与未跟注退回',
+      assumption: '输入整手牌各座累计投入的整数筹码，座号从 1 开始；不扣抽水。弃牌者的投入仍计入池中，但不能赢池。',
+      fields: [
+        ['contributions', '按座号填写累计投入（逗号分隔）', '40,100,100,130'],
+        ['folded', '弃牌座号（逗号分隔，无则留空）', '2']
+      ],
+      run(v) {
+        const amounts = list(v.contributions, '各座累计投入', 0, 1e9, true);
+        if (amounts.length < 2) throw new Error('至少需要两个座位');
+        const folds = (v.folded || '').trim() ? list(v.folded, '弃牌座号', 1, amounts.length, true) : [];
+        const folded = new Set(folds);
+        if (folded.size !== folds.length) throw new Error('弃牌座号不能重复');
+        const levels = [...new Set(amounts.filter(x => x > 0))].sort((a, b) => a - b);
+        if (!levels.length) throw new Error('至少要有一个座位投入筹码');
+        let previous = 0, pots = 0, returned = 0;
+        const lines = [];
+        levels.forEach((level, i) => {
+          const seats = amounts.map((x, j) => x >= level ? j + 1 : 0).filter(Boolean);
+          const eligible = seats.filter(s => !folded.has(s));
+          if (!eligible.length) throw new Error(`投入超过 ${previous} 至 ${level} 的一层无人有资格领取，请检查投入及弃牌座号`);
+          const amount = (level - previous) * seats.length;
+          if (seats.length === 1) {
+            returned = amount;
+            lines.push(`未被跟注：退回 ${returned} 给 ${seats[0]} 号座。`);
+          } else {
+            pots += amount;
+            lines.push(`${i === 0 ? '主池' : '边池' + i}（超过 ${previous} 至 ${level}）：${amount} 筹码；有资格：${eligible.join('、')} 号座。`);
+          }
+          previous = level;
+        });
+        const total = amounts.reduce((sum, x) => sum + x, 0);
+        lines.push(`总投入 ${total} = 各池合计 ${pots} + 未跟注退回 ${returned}。`);
+        return lines;
+      }
+    },
+    {
+      id: 'run-twice', title: '河牌发两次：命中率与方差',
+      assumption: '只剩河牌，从同一组未知牌不放回发两次，不用独立发牌近似。干净补牌集合固定，不考虑补牌变化；命中即赢，否则输，无平局。底池按 1 计，两次各分半池。',
+      fields: [
+        ['unknown', '未知牌数', '46'],
+        ['outs', '固定干净补牌数', '9']
+      ],
+      run(v) {
+        const n = num(v.unknown, '未知牌数', 2, 52, true);
+        const k = num(v.outs, '干净补牌数', 0, n, true);
+        const miss = n - k, pairs = n * (n - 1);
+        const prob = count => `${count}/${pairs}（${(100 * count / pairs).toFixed(2)}%）`;
+        const onceVar = k * miss / (n * n);
+        const twiceVar = onceVar * (n - 2) / (2 * (n - 1));
+        return [
+          `两次命中：${prob(k * (k - 1))}，赢全池。`,
+          `恰好一次命中：${prob(2 * k * miss)}，赢半池。`,
+          `两次均未命中：${prob(miss * (miss - 1))}，未赢得筹码。`,
+          `两种发法的期望所得均为 ${k}/${n} 个底池。`,
+          `所得方差（底池²）：发一次 ${onceVar.toFixed(6)}，发两次 ${twiceVar.toFixed(6)}。`
+        ];
+      }
+    }
+  ];
+}
+/* END shared poker lab */
+  const dialog = document.getElementById('pokerLab'), select = document.getElementById('labTool');
+  const form = document.getElementById('labForm'), fields = document.getElementById('labFields'), result = document.getElementById('labResult');
+  const groups = [['锦标赛',tournamentLab],['翻后决策',postflopLab],['牌桌规则',tableLab]];
+  const tools = new Map();
+  for (const [name,factory] of groups) {
+    const group = document.createElement('optgroup'); group.label = name;
+    for (const def of factory({num,list})) {
+      tools.set(def.id,def); group.append(new Option(def.title,def.id));
+    }
+    select.append(group);
+  }
+  function calculate() {
+    const values = Object.fromEntries(new FormData(form));
+    result.replaceChildren();
+    try {
+      for (const line of tools.get(select.value).run(values)) {
+        const p = document.createElement('p'); p.textContent = line; result.append(p);
+      }
+      result.dataset.error = 'false';
+    } catch (e) { result.dataset.error = 'true'; result.textContent = e.message; }
+  }
+  function showExample() {
+    const def = tools.get(select.value); document.getElementById('labAssumption').textContent = def.assumption;
+    fields.replaceChildren();
+    for (const [key,title,example] of def.fields) {
+      const label = document.createElement('label'), input = document.createElement('input');
+      label.textContent = title; input.type = 'text'; input.name = key; input.value = example; input.maxLength = 200;
+      label.append(input); fields.append(label);
+    }
+    calculate();
+  }
+  fields.oninput = () => { result.dataset.error = 'false'; result.textContent = '输入已改变，请重新计算。'; };
+  form.onsubmit = event => { event.preventDefault(); calculate(); };
+  select.onchange = showExample; document.getElementById('labReset').onclick = showExample;
+  document.getElementById('openPokerLab').onclick = () => { if (!fields.childElementCount) showExample(); dialog.showModal(); };
+})();
 
 /* ----- Open-raise charts and drills ----- */
 // Each [add, drop] pair is relative to the 100 BB chart, not to the previous depth.
