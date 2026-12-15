@@ -163,6 +163,77 @@ test('batch selection/counts respect table membership, hand-specific limits and 
   p.applyBatch(evt({op:'unselect'})); assert.equal(p.data.used,0);
 });
 
+test('breakdown shows checked hands across groups, without masking the underlying combo math', () => {
+  const {p}=harness(); openTableWithGrid(p,'AA:33.3, AKs, AKo:0');
+  p.w.counts.AA=2;
+  p.toggleUsed(evt({h:'AA'})); p.toggleUsed(evt({h:'AKo'}));
+  function displays(group,key,used,total) {
+    p.selectGroup(evt({id:group}));
+    assert.equal(p.data.selectedCount,2,'includes the checked zero-frequency hand in another group');
+    const row=p.data.rows.find(r=>r.key===key);
+    assert.deepEqual([row.displayUsed,row.displayTotal],[used,total],key);
+    const underlying=W.tableRow(p.w,key);
+    assert.deepEqual([row.effective,row.total],[W.fmt(underlying.effective),W.fmt(underlying.total)],key);
+  }
+  displays('pair','AA',0.67,2);   // 2 × .333 used; 6 × .333 possible, rounded for display only
+  displays('pair','KK',0,0);      // inactive, but still has six theoretical combos
+  displays('suited','AKs',0,4);   // active, unchecked
+  displays('off','AKo',0,0);      // active, checked, zero weight
+  assert.equal(p.data.used,0.67); assert.equal(p.data.possible,6);
+  for (const [h,effective,total] of [['AA',0.666,1.998],['KK',6,6],['AKs',4,4]]) {
+    const row=W.tableRow(p.w,h);
+    assert.ok(Math.abs(row.effective-effective)<1e-10 && Math.abs(row.total-total)<1e-10,h);
+  }
+  const markup=tabMarkup('table');
+  for(const field of ['selectedCount','item.displayUsed','item.displayTotal']) assert.ok(markup.includes(field),field);
+});
+
+// Only check the reported number or meaning; the surrounding UI copy can change.
+function feedbackCount(p,n) { assert.match(p.data.feedback,new RegExp(`\\b${n}\\b`)); }
+function feedbackNoChange(p) { assert.match(p.data.feedback,/\b0\b|无差异|一致|相同|不变|未变|无变化|无需|未改|没有变化/); }
+
+for (const op of ['pull','push']) test(`breakdown ${op} counts action, frequency and membership differences, not source size`, () => {
+  const {p}=harness(); openTableWithGrid(p,'AA, KK, AKs:50, QQ, JJ');
+  const [source,target]=op==='pull'?['grid','table']:['table','grid'];
+  const sync=()=>p.tableOp(evt({op}));
+  p.w[source].AA='call'; // same keys and size; only the action changes
+  sync(); feedbackCount(p,1); assert.deepEqual(p.w[target],p.w[source]);
+  p.w[source].AKs='raise:25'; delete p.w[source].KK; p.w[source].TT='raise';
+  sync(); feedbackCount(p,3); assert.deepEqual(p.w[target],p.w[source]);
+  sync(); feedbackNoChange(p);
+});
+
+test('all, none, filter and reset count changed hands and distinguish repeats', () => {
+  const {p}=harness(); openTableWithGrid(p,'AA, AKs, AKo');
+  const op=name=>p.tableOp(evt({op:name}));
+  p.toggleUsed(evt({h:'AA'})); op('all'); feedbackCount(p,2); assert.equal(p.data.selectedCount,3);
+  op('all'); feedbackNoChange(p);
+  p.toggleUsed(evt({h:'AKo'})); op('none'); feedbackCount(p,2); assert.equal(p.data.selectedCount,0);
+  op('none'); feedbackNoChange(p);
+  p.toggleUsed(evt({h:'AKs'})); op('filter'); feedbackCount(p,2); assert.deepEqual(p.w.table,{AKs:'raise'});
+  op('filter'); feedbackNoChange(p);
+  op('reset'); feedbackCount(p,169); assert.equal(p.data.tableCount,169); assert.equal(p.data.selectedCount,0);
+  p.toggleUsed(evt({h:'AA'})); p.w.counts.AA=2; // two edits to one neutral hand
+  op('reset'); feedbackCount(p,1); assert.equal(p.data.selectedCount,0); assert.deepEqual(p.w.counts,{});
+  op('reset'); feedbackNoChange(p);
+});
+
+test('batch feedback counts only changed matches, including after per-hand clamping', () => {
+  const {p}=harness(); openTableWithGrid(p,'AA, AKs, AKo'); p.toggleBatch();
+  const batch=name=>p.applyBatch(evt({op:name}));
+  p.toggleUsed(evt({h:'AA'})); p.setData({batchRange:'AA, AKs, 72o'});
+  batch('select'); feedbackCount(p,1); assert.equal(p.data.selectedCount,2);
+  batch('select'); feedbackNoChange(p);
+  p.setData({batchRange:'',batchCount:'4'}); batch('count'); feedbackCount(p,1); // AKs already defaults to 4
+  p.setData({batchCount:'7'}); batch('count'); feedbackCount(p,1); // AKs stays at 4; AA goes to 6
+  assert.deepEqual(p.w.counts,{AA:6,AKs:4}); batch('count'); feedbackNoChange(p);
+  p.setData({batchRange:'AA, AKo'}); batch('unselect'); feedbackCount(p,1); assert.equal(p.data.selectedCount,1);
+  batch('unselect'); feedbackNoChange(p);
+  const before=structuredClone(p.w); p.setData({batchRange:'72o'}); batch('select');
+  assert.match(p.data.feedback,/未匹配|无匹配|没有.*匹配|匹配.*(?:为空|为零|0)|未命中|不在.*范围/);
+  assert.deepEqual(p.w,before);
+});
+
 test('board: exact-card conflicts, staged random fills/re-rolls, weighted made hands and dead draws', () => {
   const {p}=harness(); p.goTab(evt({id:'board'})); p.openSlot(evt({i:0})); p.pickCard(evt({c:'As'}));
   p.openSlot(evt({i:4})); p.pickCard(evt({c:'As'})); assert.equal(p.w.board[4],''); p.pickCard(evt({c:'Kh'}));

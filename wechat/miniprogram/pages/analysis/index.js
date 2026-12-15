@@ -20,6 +20,8 @@ const seatOrder = ['utg','utg1','mp','lj','hj','co','btn','sb','bb'];
 const seatOptions = game => seatOrder.filter(id => id in OPEN_RANGES[game]).map(id => ({id,label:game.startsWith('hu') && id === 'btn' ? 'BTN / SB' : seatLabels[id].split(' ')[0]}));
 const actions = W.ACTIONS.map(id => ({id,label:W.labels[id]}));
 const weighted = grid => Object.entries(grid).reduce((sum,[h,a]) => sum + comboCount(h)*W.pctOf(a)/100, 0);
+const actionChanges = (before,after) => W.HANDS.filter(h => before[h] !== after[h]).length;
+const changeReport = (label,n) => `${label}：${n ? `已变更 ${n} 种手牌` : '无差异，0 种手牌变更'}。`;
 Page({
   data:{tabs,tools,tab:'preflop',actions,groups,group:'pair',games,situations,gameIdx:0,seatIdx:0,sitIdx:0,seats:seatOptions(games[0].id),
     brush:'cycle',weight:'100',rectangle:false,busyAI:false,
@@ -37,7 +39,7 @@ Page({
   },
   onUnload() { this.visible = false; this.epoch++; this.gesture = null; },
   valid(epoch) { return this.visible && this.epoch === epoch; },
-  tell(feedback) { this.setData({feedback}); },
+  tell(feedback,batchFeedback = false) { this.setData({feedback,batchFeedback}); },
   field(e) { this.setData({[ds(e).key]:e.detail.value}); },
   goTab(e) { this.setData({tab:ds(e).id,editor:null,slot:-1}); this.render(); },
   openTool(e) { wx.navigateTo({url:'/tools/pages/index/index?tool='+ds(e).id}); },
@@ -47,8 +49,12 @@ Page({
     if (tab === 'preflop') view.cells = W.HANDS.map(h => cell(h,w.grid[h]));
     if (tab === 'table') {
       const b = W.breakdown(w);
+      view.selectedCount = b.rows.filter(r => r.active && r.used).length;
       view.rows = b.rows.filter(r => r.group === this.data.group && (!this.data.compact || r.active))
-        .map(r => ({...r,effective:W.fmt(r.effective),total:W.fmt(r.total)}));
+        .map(r => {
+          const effective = W.fmt(r.effective), total = W.fmt(r.total);
+          return {...r,effective,total,displayUsed:r.active && r.used ? effective : 0,displayTotal:r.active ? total : 0};
+        });
       view.totals = groups.map(g => ({...g,used:W.fmt(b.groups[g.id].used),possible:W.fmt(b.groups[g.id].possible)}));
       Object.assign(view,{used:W.fmt(b.used),possible:W.fmt(b.possible),usePct:b.possible ? (100*b.used/b.possible).toFixed(1)+'%' : '—'});
     }
@@ -194,13 +200,39 @@ Page({
   setCompact(e) { this.setData({compact:e.detail.value}); this.render(); },
   tableOp(e) {
     const op = ds(e).op, w = this.w; w.seeded = true;
-    if (op === 'pull') { W.syncFromGrid(w); this.setData({compact:false}); }
-    if (op === 'push') W.syncToGrid(w);
-    if (op === 'reset') { W.resetTable(w); this.setData({compact:false}); }
-    if (op === 'all') Object.keys(w.table).forEach(h => { w.used[h] = true; });
-    if (op === 'none') w.used = {};
-    if (op === 'filter') { Object.keys(w.table).filter(h => !w.used[h]).forEach(h => W.removeHand(w,h)); this.setData({compact:true}); }
-    this.change({pull:'已用矩阵替换分解表。',push:'已推送动作与频率到矩阵（不含中性牌）。',reset:'已重置为 169 种中性手牌，均未勾选。',all:'已勾选全部范围内手牌。',none:'已取消全部勾选。',filter:'已移除未勾选手牌。'}[op]);
+    const hands = Object.keys(w.table);
+    let changed;
+    switch (op) {
+      case 'pull':
+        changed = actionChanges(w.table,w.grid);
+        W.syncFromGrid(w); this.setData({compact:false});
+        break;
+      case 'push': {
+        const before = w.grid;
+        W.syncToGrid(w); changed = actionChanges(before,w.grid);
+        break;
+      }
+      case 'reset':
+        changed = W.HANDS.filter(h => w.table[h] !== 'none' || w.used[h] || w.counts[h] !== undefined).length;
+        W.resetTable(w); this.setData({compact:false});
+        break;
+      case 'all':
+        changed = hands.filter(h => !w.used[h]).length;
+        hands.forEach(h => { w.used[h] = true; });
+        break;
+      case 'none':
+        changed = hands.filter(h => w.used[h]).length;
+        w.used = {};
+        break;
+      case 'filter': {
+        const removed = hands.filter(h => !w.used[h]);
+        removed.forEach(h => W.removeHand(w,h)); changed = removed.length;
+        this.setData({compact:true});
+        break;
+      }
+      default: return;
+    }
+    this.change(changeReport({pull:'从矩阵同步到分解表',push:'推送到矩阵（不含中性牌）',reset:'重置为 169 种未勾选的中性手牌',all:'全部勾选',none:'全部取消勾选',filter:'移除未勾选手牌'}[op],changed));
   },
   toggleBatch() { this.setData({batch:!this.data.batch}); },
   randomBatch() {
@@ -213,14 +245,24 @@ Page({
   applyBatch(e) {
     const w = this.w, op = ds(e).op, targets = this.data.batchRange.trim();
     const hands = (targets ? Object.keys(W.rangeFrom(targets)) : Object.keys(w.used).filter(h => w.used[h])).filter(h => w.table[h]);
-    if (!hands.length) return this.tell('批量操作未匹配范围内手牌。填写手牌，或先勾选后留空。');
+    if (!hands.length) return this.tell('批量操作未匹配范围内手牌，未作更改。填写手牌，或先勾选后留空。',true);
     const n = Number(this.data.batchCount);
-    if (op === 'count' && (!this.data.batchCount.trim() || !Number.isFinite(n) || n < 0)) return this.tell('请输入非负的基础组合数。');
+    if (op === 'count' && (!this.data.batchCount.trim() || !Number.isFinite(n) || n < 0)) return this.tell('请输入非负的基础组合数，未作更改。',true);
+    let changed = 0, capped = 0;
     for (const h of hands) {
-      if (op === 'count') w.counts[h] = Math.min(comboCount(h),n);
-      else w.used[h] = op === 'select';
+      if (op === 'count') {
+        const max = comboCount(h), next = Math.min(max,n);
+        if (n > max) capped++;
+        if ((w.counts[h] ?? max) !== next) changed++;
+        w.counts[h] = next;
+      } else {
+        const selected = op === 'select';
+        if (!!w.used[h] !== selected) changed++;
+        w.used[h] = selected;
+      }
     }
-    this.change(`已批量${{count:'更新组合数',select:'勾选',unselect:'取消勾选'}[op]}：${hands.length} 种手牌。`);
+    const report = changeReport({count:'批量更新基础组合数',select:'批量勾选',unselect:'批量取消勾选'}[op],changed);
+    this.tell(report + (capped ? `${capped} 种手牌按各自的组合数上限设置。` : ''),true); this.change();
   },
   toggleUsed(e) { const h = ds(e).h; if (this.w.table[h]) { this.w.used[h] = !this.w.used[h]; this.change(); } },
   edit(e) {
@@ -247,7 +289,7 @@ Page({
     const rows = W.breakdown(this.w).rows.filter(r => r.active), total = rows.reduce((s,r) => s+r.effective,0);
     if (!total) return this.tell('分解表没有有效组合，先同步矩阵或编辑手牌。');
     const rev = this.revision, epoch = this.epoch;
-    this.setData({busyAI:true,feedback:'正在按当前牌面分析分解表…'});
+    this.setData({busyAI:true,batchFeedback:false,feedback:'正在按当前牌面分析分解表…'});
     try {
       const {text} = await api('ai',{kind:'recommend',prompt:`公共牌：${this.w.board.filter(Boolean).join(' ') || '无'}。按牌力、成牌及听牌价值挑选以下范围前 70% 的有效组合，目标 ${W.fmt(total*0.7)} / ${W.fmt(total)}。每项为手牌与最大有效组合数：\n${rows.map(r=>r.key+' '+W.fmt(r.effective)).join('\n')}\n只返回 JSON 对象，包含每种手牌，值为保留组合数（可为小数，0 到该牌上限），如 {"AA":3,"AKs":0}。`});
       if (!this.valid(epoch) || this.revision !== rev) return;
