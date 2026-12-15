@@ -6,19 +6,26 @@ const courses = [
 
 function readLesson(v, stage, body, verb) {
   if (!v || v.id !== body.id || v.stage !== stage || !Number.isSafeInteger(v.version) ||
-      (body.version != null && verb !== 'get' && v.version <= body.version) ||
-      !['hero','opponent','review','done'].includes(v.phase)) throw Error('收到的题目不匹配，请同步进度。');
+      (body.version != null && verb !== 'get' && v.version <= body.version)) throw Error('收到的题目不匹配，请同步进度。');
+  if (!['hero','done'].includes(v.phase)) throw Object.assign(Error('此题不支持预生成解析，请切换到新版题库后重新抽题。'),{retry:'restart'});
   const {id, version, phase, step, total} = v, q = v.question;
   const text = x => typeof x === 'string' ? x : '';
   const cards = xs => (Array.isArray(xs) ? xs : []).filter(c => /^([2-9TJQKA]|10)[cdhs]$/.test(c)).map(c => ({text:c.slice(0,-1).replace('T','10')+({c:'♣',d:'♦',h:'♥',s:'♠'}[c.slice(-1)]),red:/[dh]$/.test(c)}));
   if (phase === 'hero' && (!q || !text(q.prompt) || !Array.isArray(q.choices) || q.choices.length < 2 || !q.choices.every(s => text(s)))) throw Error('题面不完整，请同步进度。');
   // Whitelist the public fields. Never bind model feedback or a solution on an unanswered step.
   const solution = phase === 'done' && v.solution || {};
+  const reviews = phase === 'done' && Array.isArray(v.reviewSteps) ? v.reviewSteps : [];
+  const parts = reviews.flatMap(r => [
+    {label:`${r.street} · 决策复盘`,text:`你的选择：${r.selection}\n建议选择：${r.recommended}\n${r.explanation}`},
+    {label:`${r.street} · 选项对比`,text:r.options.map(o => `${o.label}：${o.note}`).join('\n')},
+    {label:`${r.street} · 带走一点`,text:r.takeaway}
+  ]);
+  if (phase === 'done' && Array.isArray(v.examples)) v.examples.forEach((example,i) => parts.push({label:`相似例子 ${i+1}`,text:example}));
   return {id,version,phase,step,total, prompt:text(q?.prompt),context:text(q?.context),heroCards:cards(q?.heroCards),board:cards(q?.board),
     choices:phase === 'hero' ? q.choices.map((label,index) => ({index,label,letter:String.fromCharCode(65+index)})) : [],
     selection:phase === 'done' ? text(v.selection) : '',
-    feedback:phase === 'done' && (total > 1 || !solution.recommended) ? text(v.feedback) : '',
-    solution:[['建议选择','recommended'],['解题思路','explanation'],['选项对比','comparison'],['带走一点','takeaway']]
+    feedback:phase === 'done' && !reviews.length ? text(v.feedback) : '',
+    solution:parts.length ? parts : [['建议选择','recommended'],['解题思路','explanation'],['选项对比','comparison'],['带走一点','takeaway']]
       .map(([label,key]) => ({label,text:text(solution[key])})).filter(x => x.text)};
 }
 
@@ -28,12 +35,11 @@ function lesson(stage, uuid, call, render) {
   async function send(verb, body) {
     if (busy) return;
     const ticket = ++epoch;
-    if (verb === 'start') hand = null;
-    pending = {verb,body}; error = ''; busy = {start:'正在从题库抽题…',act:'正在提交答案…',next:'AI 正在推演…',get:'正在同步进度…'}[verb]; draw();
+    pending = {verb,body}; error = ''; busy = {start:'正在从题库抽题…',act:'正在提交答案…',get:'正在同步进度…'}[verb]; draw();
     try {
       const result = await call(verb, body);
       if (ticket !== epoch) return;
-      if (hand && result?.version < hand.version) throw Error('题目进度已变化，请同步进度。');
+      if (hand?.id === body.id && result?.version < hand.version) throw Error('题目进度已变化，请同步进度。');
       hand = readLesson(result,stage,body,verb); pending = null;
     } catch (e) {
       if (ticket !== epoch) return;
@@ -42,14 +48,13 @@ function lesson(stage, uuid, call, render) {
       else if (e.retry === 'new' && verb !== 'get') pending = {verb,body:{...body,requestId:uuid()}};
       else if (['change','restart'].includes(e.retry) || [401,403,404,410,422].includes(e.status)) {
         pending = null;
-        if (e.retry !== 'change' || verb === 'start') hand = null;
+        if (hand?.id === body.id && e.retry !== 'change') hand = null;
       }
     } finally { if (ticket === epoch) { busy = ''; draw(); } }
   }
   return {
-    start() { if (!busy && !pending && (!hand || hand.phase === 'done')) return send('start',{id:uuid(),requestId:uuid(),config:{stage}}); },
+    start() { if (!busy && !pending) return send('start',{id:uuid(),requestId:uuid(),config:{stage}}); },
     answer(index) { if (!busy && !pending && hand?.phase === 'hero' && Number.isInteger(index) && hand.choices[index]) return send('act',{id:hand.id,version:hand.version,requestId:uuid(),action:'answer',amount:index}); },
-    next() { if (!busy && !pending && ['review','opponent'].includes(hand?.phase)) return send('next',{id:hand.id,version:hand.version,requestId:uuid()}); },
     retry() { if (!busy && pending) return send(pending.verb,pending.body); },
     pause() { ++epoch; if (busy) { busy = ''; error = '上一步尚未确认，可重试原请求。'; draw(); } }
   };

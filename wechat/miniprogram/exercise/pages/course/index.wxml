@@ -1,7 +1,7 @@
 <view class="lesson" wx:if="{{course}}">
   <view class="kicker">阶段 0{{course.stage}} / 08 <text class="stars">{{course.rating}}</text></view>
   <view class="title">{{course.name}}</view>
-  <view class="sheet" wx:if="{{!hand}}"><view>{{course.stage === 8 ? '跟着同一手牌，分步做决定。' : '读题，选出你会采取的打法。'}}</view><view class="muted">答完后，AI 会对比选项并解释思路。</view></view>
+  <view class="sheet" wx:if="{{!hand}}"><view>{{course.stage === 8 ? '跟着同一手牌，分步做决定。' : '读题，选出你会采取的打法。'}}</view><view class="muted">答完即看 AI 预生成参考解析，作答和查看都不调用实时模型。</view></view>
   <block wx:if="{{hand}}">
     <view class="sheet" wx:if="{{hand.phase !== 'done'}}">
       <view class="kicker">决策 {{hand.step}} / {{hand.total}}</view><view class="context" wx:if="{{hand.context}}">{{hand.context}}</view>
@@ -9,14 +9,13 @@
       <view class="prompt">{{hand.prompt}}</view>
       <button class="choice" wx:for="{{hand.choices}}" wx:key="index" bindtap="answer" data-index="{{item.index}}" disabled="{{!!(busy || retry)}}"><text>{{item.letter}}</text>　{{item.label}}</button>
     </view>
-    <view wx:else class="sheet"><view class="kicker">本题完成</view><view class="prompt">AI 解题</view><view wx:if="{{hand.selection}}">你的选择：{{hand.selection}}</view><view wx:if="{{hand.feedback}}">{{hand.feedback}}</view>
+    <view wx:else class="sheet"><view class="kicker">本题完成</view><view class="prompt">AI 预生成参考解析</view><view wx:if="{{hand.selection}}">你的选择：{{hand.selection}}</view><view wx:if="{{hand.feedback}}">{{hand.feedback}}</view>
       <view class="part" wx:for="{{hand.solution}}" wx:key="label"><view class="kicker">{{item.label}}</view><view>{{item.text}}</view></view>
     </view>
   </block>
   <view class="message" wx:if="{{busy || error}}">{{busy || error}}</view>
   <button wx:if="{{guest}}" class="primary" bindtap="login">登录后抽题</button>
   <button wx:elif="{{retry}}" class="primary" bindtap="retry" disabled="{{!!busy}}">{{retry}}</button>
-  <button wx:elif="{{!hand || hand.phase === 'done'}}" class="primary" bindtap="start" disabled="{{!!busy}}">{{hand ? '同阶段再来一题' : '从题库抽题'}}</button>
-  <button wx:elif="{{hand.phase !== 'hero'}}" class="primary" bindtap="next" disabled="{{!!busy}}">{{hand.phase === 'review' ? '查看 AI 解析' : '继续推演'}}</button>
+  <button wx:else class="{{hand.phase === 'hero' ? 'back' : 'primary'}}" bindtap="start" disabled="{{!!busy}}">{{!hand ? '从题库抽题' : hand.phase === 'done' ? '同阶段再来一题' : '换一题'}}</button>
   <button class="back" bindtap="switchStage">切换阶段</button>
 </view><view wx:else class="lesson">未找到该课程。<button bindtap="switchStage">返回课程目录</button></view>

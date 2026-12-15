@@ -8,6 +8,7 @@ import {createHash} from 'node:crypto';
 import {dayKey} from './wechat/cloudfunctions/poker/account.js';
 import {createDesktopRefill} from './battle-course-refill.mjs';
 import refill from './wechat/cloudfunctions/poker/course-refill.js';
+import course from './wechat/cloudfunctions/poker/lib/exercise-course.js';
 import banks from './wechat/cloudfunctions/poker/course-bank.js';
 
 // Retryable, serial transactions; get() never returns a mutable reference to committed data.
@@ -33,11 +34,13 @@ function cap(t, name, value) {
   const old = process.env[name]; process.env[name] = value;
   t.after(() => { if (old === undefined) delete process.env[name]; else process.env[name] = old; });
 }
-function validQuestion(prompt) {
+const decision = {recommended:0,explanation:'过牌可控制底池。',comparisons:['保留摊牌价值。','小注难以保护。','大注孤立强牌。'],takeaway:'看清更差牌的继续范围。'};
+function validReply(prompt) {
   const anchor = prompt.match(/包含 ([2-9TJQKA][cdhs])/)[1];
   const cards = ['4d','7d','9d','Jd','Qd'].filter(c => c !== anchor);
-  return '```json\n' + JSON.stringify({heroCards:[anchor,cards[0]],board:cards.slice(1,4),open:3,menus:[[40,90]],
-    ...(prompt.includes('threeBet') && {threeBet:11,depth:251})}) + '\n```';
+  const question = {heroCards:[anchor,cards[0]],board:cards.slice(1,4),open:3,menus:[[40,90]],
+    ...(prompt.includes('threeBet') && {threeBet:11,depth:251})};
+  return '```json\n' + JSON.stringify({question,answerKey:[decision]}) + '\n```';
 }
 for (const platform of ['desktop','cloud']) test(platform+' refill: low signal only, bounded across workers/restarts, validated shared questions', async t => {
   const dir = await mkdtemp(join(tmpdir(),'course-refill-')); t.after(() => rm(dir,{recursive:true,force:true}));
@@ -49,7 +52,7 @@ for (const platform of ['desktop','cloud']) test(platform+' refill: low signal o
   let invalid = false;
   async function model(owner,prompt,requestId) {
     assert.notEqual(owner,learner); assert.ok(!prompt.includes(learner)); calls.push(requestId);
-    entered(); await block; return invalid ? '{"future":"leaked"}' : validQuestion(prompt);
+    entered(); await block; return invalid ? '{"future":"leaked"}' : validReply(prompt);
   }
   const worker = () => platform === 'desktop' ? createDesktopRefill({dir,bank,model}) : {
     markLow:stage => refill.markCloudLow(db,stage,learner),
@@ -81,14 +84,48 @@ for (const platform of ['desktop','cloud']) test(platform+' refill: low signal o
   }
 });
 
+test('one author reply must solve the actual hand, including both stage-8 rivers, before bank.add', async t => {
+  const req = createRequire(import.meta.url), seeds = req('./wechat/cloudfunctions/poker/lib/course-seeds.json');
+  const sample = stage => seeds.find(row => row.stage === stage).question;
+  t.mock.method(course,'prepare',({stage}) => ({stage,anchor:sample(stage).heroCards[0]}));
+  async function attempt(stage,reply,ok = false) {
+    let state, calls = 0, additions = [];
+    const worker = refill.createRefill({caps:{stage:1,daily:1},mutate:fn => {
+      const update = fn(state); if (update) state = update.state; return update?.value;
+    }, infer:async prompt => {
+      calls++; assert.match(prompt,/answerKey/); assert.doesNotMatch(prompt,/不解题/);
+      if (stage === 8) assert.match(prompt,/弃牌,跟注,加注/);
+      return typeof reply === 'string' ? reply : JSON.stringify(reply);
+    },bank:{add:async (...args) => { additions.push(args); return true; }}});
+    await worker.markLow(stage);
+    assert.equal(await worker.runOne(),ok ? 'inserted' : 'failed');
+    assert.deepEqual(additions,ok ? [[stage,reply.question,reply.answerKey]] : []);
+    assert.equal(await worker.runOne(),'idle'); assert.equal(calls,1);
+  }
+  const question = sample(8), answerKey = Array.from({length:5},() => structuredClone(decision));
+  await attempt(8,{question,answerKey},true);
+  await attempt(8,{question,answerKey:answerKey.slice(0,4)});
+  await attempt(8,{question,answerKey:[...answerKey.slice(0,4),{...decision,comparisons:decision.comparisons.slice(0,2)}]});
+  await attempt(8,{question,answerKey,unexpected:true});
+  await attempt(8,{question:{...question,heroCards:[question.board[0],question.heroCards[1]]},answerKey});
+  await attempt(8,JSON.stringify({question,answerKey}).padEnd(8193));
+  await attempt(8,question);
+  const catcher = sample(4), state = course.deal(course.prepare({stage:4}),JSON.stringify(catcher));
+  assert.notEqual(state.math.edge,0);
+  const correct = {...decision,comparisons:['弃牌不再投入。','跟注要比较组合权益。'],recommended:Number(state.math.edge > 0)};
+  await attempt(4,{question:catcher,answerKey:[correct]},true);
+  await attempt(4,{question:catcher,answerKey:[{...correct,recommended:1-correct.recommended}]});
+});
+
 test('production cloud ai transport charges only the reserved system owner', async t => {
   const db = database(), learner = 'wx_private_a'; let now = Date.UTC(2026,11,16,1);
   t.mock.method(Date,'now',()=>now);
   cap(t,'MINIMAX_API_KEY','test-only'); cap(t,'MINIMAX_ENDPOINT','https://api.minimax.cn/anthropic/v1/messages');
   cap(t,'POKER_AI_DAILY_LIMIT','1'); cap(t,'POKER_COURSE_REFILL_DAILY_LIMIT','4'); cap(t,'POKER_COURSE_REFILL_STAGE_LIMIT','2');
   const vendor = t.mock.method(globalThis,'fetch',async (_url, init) => {
-    const prompt = JSON.parse(init.body).messages[0].content;
-    assert.ok(!prompt.includes(learner)); return Response.json({content:[{type:'text',text:validQuestion(prompt)}],stop_reason:'end_turn'});
+    const body = JSON.parse(init.body), prompt = body.messages[0].content;
+    assert.equal(body.max_tokens,2048);
+    assert.ok(!prompt.includes(learner)); return Response.json({content:[{type:'text',text:validReply(prompt)}],stop_reason:'end_turn'});
   });
   // A player with no personal allowance left can still signal shared demand.
   const quota = owner => 'poker_ai_quota/' + createHash('sha256').update(JSON.stringify([owner,dayKey(now)])).digest('hex').slice(0,32);
@@ -113,7 +150,7 @@ test('disabled/invalid caps do not even reserve; slow storage and crashes fail c
   // A worker lost after reservation cannot buy the same work on redelivery.
   db.runTransaction = tx; now+=86400000; await refill.markCloudLow(db,5);
   let wrote=false; db.runTransaction = fn => { if (wrote) throw Error('storage down'); return tx(fn); };
-  const worker = () => refill.drainCloudRefill(db,{ai:async (_db,_owner,{prompt}) => { calls++; wrote=true; return {text:validQuestion(prompt)}; },bank:{add:async()=>true}});
+  const worker = () => refill.drainCloudRefill(db,{ai:async (_db,_owner,{prompt}) => { calls++; wrote=true; return {text:validReply(prompt)}; },bank:{add:async()=>true}});
   await assert.rejects(worker(),/storage down/); wrote=false; assert.equal(await worker(),'idle');
   now+=20*60000; await refill.markCloudLow(db,5); assert.equal(await worker(),'idle'); assert.equal(calls,1);
 });

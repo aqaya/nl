@@ -26,7 +26,7 @@ Page({
   onUnload() { this.onHide(); },
   start() { return this.game?.start(); },
   answer(e) { return this.game?.answer(Number(e.currentTarget.dataset.index)); },
-  next() { return this.game?.next(); }, retry() { return this.game?.retry(); },
+  retry() { return this.game?.retry(); },
   login() { wx.navigateTo({url:'/pages/data/account'}); },
   switchStage() { wx.switchTab({url:'/pages/exercise/index'}); }
 });

@@ -2,6 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {battleServer} from './battle-server.mjs';
 const read = p => readFileSync(new URL(p,import.meta.url),'utf8');
 const require = createRequire(import.meta.url), root = './wechat/miniprogram/';
 const html = read('./poker-range-analyzer.html'), shared = require(root+'lib/course-ui');
@@ -9,7 +13,7 @@ const names = ['转牌对双方范围的影响','价值下注与过度保护','�
 const coursePath = 'exercise/pages/course/index', taboo = '未答不可见';
 const fixture = (id,phase='hero',version=1,step=1) => ({id,stage:8,phase,version,step,total:2,
   question:{heroCards:['As','Td'],board:['3h','9s','Qc'],context:'按钮位，底池 12 BB。',prompt:`第 ${step} 步怎么打？`,choices:['过牌','下注 6 BB']},
-  feedback:phase === 'done' ? '点评：考虑对方继续范围。' : taboo,solution:{recommended:'过牌',explanation:'保留摊牌价值。',comparison:'下注难以得到更差牌跟注。',takeaway:phase==='done' ? '先想清楚下注对象。' : taboo}});
+  selection:phase === 'done' ? '过牌' : taboo, feedback:phase === 'done' ? '点评：考虑对方继续范围。' : taboo,solution:{recommended:'过牌',explanation:'保留摊牌价值。',comparison:'下注难以得到更差牌跟注。',takeaway:phase==='done' ? '先想清楚下注对象。' : taboo}});
 const uuid = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/;
 const evt = data => ({currentTarget:{dataset:data}});
 function native(path,svc,wx) {
@@ -40,42 +44,96 @@ test('native: tagged requests, locked retries, same-hand follow-up, stale versio
   response=b=>fixture(b.id,'hero',2,2);await p.retry();assert.deepEqual(calls[1],calls[2]);assert.equal(p.data.hand.step,2);
   assert.deepEqual(calls[1].b,{id,version:1,requestId:calls[1].b.requestId,action:'answer',amount:1});
   response=()=>{throw Object.assign(Error('版本已变更'),{status:409});};await p.answer(evt({index:0}));
-  response=b=>fixture(b.id,'opponent',3,2);await p.retry();assert.deepEqual(calls.at(-1),{route:'exercise-get',b:{id},owner:'alice'});
-  response=b=>fixture(b.id,'review',4,2);await p.next();assert.equal(calls.at(-1).b.version,3);assert.ok(!JSON.stringify(p.data).includes(taboo));
-  response=b=>fixture(b.id,'done',5,2);await p.next();assert.equal(p.data.hand.solution.length,4);assert.equal(calls.at(-1).b.version,4);
+  response=b=>fixture(b.id,'done',3,2);await p.retry();assert.deepEqual(calls.at(-1),{route:'exercise-get',b:{id},owner:'alice'});
+  assert.equal(p.data.hand.selection,'过牌');assert.equal(p.data.hand.feedback,'点评：考虑对方继续范围。');assert.equal(p.data.hand.solution.length,4);
+  assert.deepEqual(calls.map(c=>c.route),['exercise-start','exercise-act','exercise-act','exercise-act','exercise-get']);
+  assert.equal(calls.filter(c=>c.route==='exercise-next').length,0);
   let finish; response=b=>new Promise(ok=>{finish=()=>ok(fixture(b.id));});const waiting=p.start();await Promise.resolve();
   assert.notEqual(calls.at(-1).b.id,id);tag='bob';finish();await waiting;assert.equal(p.data.hand,null);assert.ok(calls.every(c=>c.owner==='alice'));
+});
+
+test('fixed questions reveal a single-step answer immediately and never advance a legacy model phase',async()=>{
+  for(const phase of ['done','opponent','review']) {
+    const calls=[];const svc={hasSession:()=>true,currentTag:()=>'alice',session:async()=>'alice',api:async(route,b)=>{
+      calls.push(route);return {...fixture(b.id,route==='exercise-start'?'hero':phase,(b.version||0)+1),stage:1,total:1};
+    }};
+    const p=native(coursePath,svc,{});p.onLoad({stage:'1'});p.onShow();await p.start();
+    assert.deepEqual(p.data.hand.heroCards,[{text:'A♠',red:false},{text:'10♦',red:true}]);
+    await Promise.all([p.answer(evt({index:0})),p.answer(evt({index:0}))]);
+    if(phase==='done') {
+      assert.equal(p.data.hand.phase,'done');assert.equal(p.data.hand.selection,'过牌');
+      assert.equal(p.data.hand.solution[0].text,'过牌');assert.equal(p.data.hand.feedback,'点评：考虑对方继续范围。');
+    } else { assert.equal(p.data.hand,null);assert.match(p.data.error,/重新抽题/); }
+    assert.equal(p.next,undefined);await p.retry();assert.deepEqual(calls,['exercise-start','exercise-act']);
+  }
+});
+
+test('native redraw during a lesson keeps the stage, locks double taps, and retries the same new hand', async()=>{
+  const calls=[];let drop=false;const svc={hasSession:()=>true,currentTag:()=>'a',session:async()=>'a',api:async(route,b)=>{
+    calls.push({route,b});if(drop)throw Error('连接中断');return route==='exercise-start'?fixture(b.id):fixture(b.id,'hero',2,2);
+  }};
+  const p=native(coursePath,svc,{});p.onLoad({stage:'8'});p.onShow();await p.start();await p.answer(evt({index:0}));
+  const first=p.data.hand.id;drop=true;await Promise.all([p.start(),p.start()]);assert.equal(p.data.hand.id,first);assert.equal(p.data.hand.step,2);
+  await p.answer(evt({index:1}));await p.start();assert.equal(calls.length,3);drop=false;await p.retry();
+  assert.deepEqual(calls[2],calls[3]);assert.notEqual(p.data.hand.id,first);assert.notEqual(calls[0].b.requestId,calls[2].b.requestId);
+  assert.deepEqual(calls[2].b.config,{stage:8});assert.equal(p.data.hand.step,1);assert.deepEqual(p.data.hand.solution,[]);
 });
 
 let chromium;for(const pkg of [process.env.PLAYWRIGHT_CORE,'playwright-core'].filter(Boolean)) {
   try {({chromium}=require(pkg));break;}catch(e){if(e.code!=='MODULE_NOT_FOUND')throw e;}
 }
-test('desktop Chrome: browse, answer a multi-step hand, generate a review and discard late replies', {skip:!chromium && 'Install playwright-core'},async t=>{
+test('desktop Chrome: final answer reveals the precomputed multi-step review; late replies are discarded', {skip:!chromium && 'Install playwright-core'},async t=>{
   const browser=await chromium.launch(process.env.CHROME_BIN ? {executablePath:process.env.CHROME_BIN} : {channel:'chrome'});t.after(()=>browser.close());
-  const page=await browser.newPage({viewport:{width:1280,height:900}}),calls=[],errors=[];let response;
+  const page=await browser.newPage({viewport:{width:1280,height:900}}),calls=[],errors=[];let response,onCourse=false;
   page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(5000);
   await page.route(/^https?:/,async r=>{const path=new URL(r.request().url()).pathname;
     if(path==='/')return r.fulfill({contentType:'text/html; charset=utf-8',body:html});
-    if(!path.startsWith('/api/exercise/'))return r.abort();
+    if(!path.startsWith('/api/exercise/')) { if(onCourse && r.request().method()==='POST')errors.push(`Unexpected course POST ${path}`);return r.abort(); }
     const b=r.request().postDataJSON(),verb=path.split('/').pop();calls.push({verb,b});assert.equal(r.request().method(),'POST');
     await r.fulfill({json:await response(b)});
   });
   const btn=name=>page.getByRole('button',{name,exact:true}), title=t=>page.getByRole('heading',{name:t,exact:true}).waitFor();
-  await page.goto('http://127.0.0.1:8787/');await page.locator('#exerciseTab').click();await page.locator('#courseOpen').click();
+  await page.goto('http://127.0.0.1:8787/');await page.locator('#exerciseTab').click();onCourse=true;await page.locator('#courseOpen').click();
   const tiles=page.locator('.course-tile');assert.equal(await tiles.count(),8);
   for(let i=0;i<8;i++)assert.ok((await tiles.nth(i).innerText()).includes(names[i]));
   await tiles.last().click();await title(names[7]);assert.deepEqual(calls,[]);
+  assert.match(await page.locator('#courseIntro').innerText(),/AI 预生成参考解析.*作答和查看都不调用实时模型/);
   let release;response=b=>new Promise(ok=>{release=()=>ok(fixture(b.id));});await btn('从题库抽题').click();await page.locator('#courseStatus').getByText('正在从题库抽题…').waitFor();
   assert.ok(await btn('从题库抽题').isDisabled());while(!release) await new Promise(setImmediate);release();await title('第 1 步怎么打？');
   assert.doesNotMatch(await page.locator('#courseSpace').textContent(),/未答不可见|保留摊牌价值/);
+  const suits=page.locator('#courseContent .ex-card');assert.deepEqual(await suits.allTextContents(),['A♠','10♦','3♥','9♠','Q♣']);
+  const colors=await suits.evaluateAll(ns=>ns.map(n=>getComputedStyle(n).color));assert.notEqual(colors[0],colors[1]);assert.deepEqual(colors,[colors[0],colors[1],colors[1],colors[0],colors[0]]);
   response=b=>fixture(b.id,'hero',2,2);await btn('B　下注 6 BB').click();await title('第 2 步怎么打？');
   await page.setViewportSize({width:360,height:760});assert.ok(await page.locator('#courseSpace').evaluate(n=>n.scrollWidth<=n.clientWidth));
-  response=b=>fixture(b.id,'review',3,2);await btn('A　过牌').click();await btn('查看 AI 解析').waitFor();
-  response=b=>fixture(b.id,'done',4,2);await btn('查看 AI 解析').click();await title('AI 解题');
+  response=b=>fixture(b.id,'done',3,2);await btn('A　过牌').click();await title('AI 预生成参考解析');
+  await page.getByText('你的选择：过牌',{exact:true}).waitFor();assert.equal(await page.locator('#courseContent details').count(),0);
+  await page.getByText('点评：考虑对方继续范围。',{exact:true}).waitFor();
   for(const field of ['建议选择','解题思路','选项对比','带走一点'])await title(field);
-  assert.deepEqual(calls.map(x=>x.verb),['start','act','act','next']);assert.deepEqual(calls.map(x=>x.b.version),[undefined,1,2,3]);
-  assert.deepEqual(calls.map(x=>x.b.amount),[undefined,1,0,undefined]);assert.ok(calls.every(x=>uuid.test(x.b.requestId)));
+  assert.doesNotMatch(await page.locator('#courseSpace').innerText(),/实时 AI 推演|查看 AI 解析|继续推演/);
+  assert.equal(calls.filter(x=>x.verb==='next').length,0);assert.deepEqual(calls.map(x=>x.verb),['start','act','act']);
+  assert.deepEqual(calls.map(x=>x.b.version),[undefined,1,2]);assert.deepEqual(calls.map(x=>x.b.amount),[undefined,1,0]);
+  assert.ok(calls.every(x=>uuid.test(x.b.requestId) && x.b.id===calls[0].b.id));
   release=null;response=b=>new Promise(ok=>{release=()=>ok(fixture(b.id));});await btn('同阶段再来一题').click();await btn('切换阶段').click();await tiles.first().click();
   while(!release)await new Promise(setImmediate);const arrived=page.waitForResponse(r=>r.url().endsWith('/start'));release();await arrived;await title(names[0]);assert.ok(await btn('从题库抽题').isEnabled());
   await btn('切换阶段').click();await btn('返回自定义练习').click();assert.ok(await page.locator('#exForm').isVisible());assert.deepEqual(errors,[]);
+});
+
+test('desktop and local bank: skip mid-hand, restart at preflop, then reveal every comparison and example with no model', {skip:!chromium && 'Install playwright-core'}, async t=>{
+  const courseDir=await mkdtemp(join(tmpdir(),'course-skip-'));t.after(()=>rm(courseDir,{recursive:true,force:true}));
+  let inferences=0;
+  const server=battleServer({courseDir,client:{async getSession(){return {status:'disconnected'};},async streamResponse(){inferences++;throw Error('unexpected model call');}}});
+  await new Promise(ok=>server.listen(0,'127.0.0.1',ok));t.after(()=>server.close());
+  const browser=await chromium.launch(process.env.CHROME_BIN ? {executablePath:process.env.CHROME_BIN} : {channel:'chrome'});t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:390,height:850}}), btn=name=>page.getByRole('button',{name,exact:true});page.setDefaultTimeout(7000);
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);await page.locator('#exerciseTab').click();await page.locator('#courseOpen').click();await page.locator('.course-tile').last().click();
+  const command=async (verb,button)=>{const [reply]=await Promise.all([page.waitForResponse(r=>r.url().endsWith('/api/exercise/'+verb)),button.click()]);assert.equal(reply.status(),200);return reply.json();};
+  const first=await command('start',btn('从题库抽题')), pick=page.locator('.course-answer').first();
+  await command('act',pick);await page.getByText('决策 2 / 4',{exact:true}).waitFor();
+  const next=await command('start',btn('换一题'));await page.getByText('决策 1 / 4',{exact:true}).waitFor();
+  assert.notEqual(next.id,first.id);assert.equal(next.stage,8);assert.deepEqual(next.question.board,[]);
+  assert.doesNotMatch(JSON.stringify(next),/reviewSteps|answerKey|examples/);
+  let final;for(let i=1;i<=4;i++){await page.getByText(`决策 ${i} / 4`,{exact:true}).waitFor();final=await command('act',pick);}
+  assert.equal(final.reviewSteps.length,4);assert.equal(final.examples.length,2);
+  for(const step of final.reviewSteps)await page.getByText(`${step.street} · 选项对比`,{exact:true}).waitFor();
+  for(const ex of final.examples)await page.getByText(ex,{exact:true}).waitFor();assert.equal(inferences,0);
 });

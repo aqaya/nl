@@ -8,13 +8,21 @@ const deck = abBuildDeck();
 const streets = ['翻前', '翻牌', '转牌', '河牌'];
 const counts = [0, 3, 4, 5];
 const lessons = [null,
-  ['转牌对双方范围的影响 ★★★★★', 4, '从翻牌跟注范围出发，这张转牌如何改变双方的强牌分布？据此选择行动。'],
-  ['价值下注与过度保护 ★★★★★', 3, '哪些更差的牌愿意继续，哪些牌仅被迫放弃权益？选择价值与保护相称的行动。'],
-  ['河牌诈唬与阻断牌 ★★★★★', 5, '考虑底牌移除了哪些跟注和弃牌组合，这里应摊牌还是诈唬？'],
-  ['组合数与抓诈唬 ★★★★★', 5, '扣除已知牌后，按对手下注范围的剩余组合及底池赔率，选择跟注或弃牌。'],
-  ['多人底池决策 ★★★★', 3, '两名对手都仍在局；考虑两段继续范围，选择行动。'],
-  ['深筹码3bet底池 ★★★★', 3, '在这个深筹码 3bet 底池中，考虑有效后手、坚果潜力与后续街尺度，选择行动。'],
-  ['针对娱乐玩家的剥削 ★★★★', 5, '基于这个对手的实际样本，而非仅凭娱乐玩家标签，你会怎样调整河牌策略？'],
+  // The third field is the generator's focus; the fourth addresses the player.
+  ['转牌对双方范围的影响 ★★★★★', 4, '从翻牌跟注范围出发，这张转牌如何改变双方的强牌分布？据此选择行动。',
+    '大盲在翻牌跟了你的下注。这张转牌如何改变双方可能持有的强牌？你会随后过牌，还是下注？如果下注，你会选哪个尺度？'],
+  ['价值下注与过度保护 ★★★★★', 3, '哪些更差的牌愿意继续，哪些牌仅被迫放弃权益？选择价值与保护相称的行动。',
+    '如果你在翻牌下注，大盲有哪些比你弱的牌会跟注，又有哪些仍有机会反超的牌会弃掉？权衡价值与保护，你会过牌还是下注？下多少？'],
+  ['河牌诈唬与阻断牌 ★★★★★', 5, '考虑底牌移除了哪些跟注和弃牌组合，这里应摊牌还是诈唬？',
+    '你的两张底牌移除了哪些原本可能跟注或弃牌的组合？大盲在河牌过牌后，你会过牌摊牌，还是下注？如果下注，你会选哪个尺度？'],
+  ['组合数与抓诈唬 ★★★★★', 5, '扣除已知牌后，按对手下注范围的剩余组合及底池赔率，选择跟注或弃牌。',
+    '扣除与已知牌冲突的组合后，你对这个下注范围有多少权益？对照跟注所需的底池赔率，你会跟注还是弃牌？'],
+  ['多人底池决策 ★★★★', 3, '两名对手都仍在局；考虑两段继续范围，选择行动。',
+    '两人都过牌到了你。如果你下注，翻前开池的 CO 和跟注的大盲分别可能拿什么牌继续？在这个三人底池里，你会过牌还是下注？下多少？'],
+  ['深筹码3bet底池 ★★★★', 3, '在这个深筹码 3bet 底池中，考虑有效后手、坚果潜力与后续街尺度，选择行动。',
+    'CO 跟了你的翻前再加注，现在过牌到你。以当前底池和身后的筹码来看，你希望这个底池增长多快？请选择翻牌过牌或一个下注尺度。'],
+  ['针对娱乐玩家的剥削 ★★★★', 5, '基于这个对手的实际样本，而非仅凭娱乐玩家标签，你会怎样调整河牌策略？',
+    '结合大盲以往面对河牌下注的记录，以及你这手牌的摊牌价值，你会过牌摊牌，还是下注？如果下注，你会选哪个尺度？'],
   ['完整牌局动态决策 ★★★★★', 5, '按已发生的行动和当前可见牌面选择行动。'],
 ];
 const cap = 8192;
@@ -34,10 +42,11 @@ function prepare(c) {
   return { stage:c.stage, anchor:deck[randomInt(deck.length)] };
 }
 const extras = {4:['range','wager'], 6:['threeBet','depth'], 7:['samples','folds']};
-function questionPrompt({stage, anchor}) {
+function questionPrompt({stage, anchor}, withKey = false) {
   const [title, count, focus] = lessons[stage];
   return `为无限注德州课程「${title}」新编一道结构化选择题。教学目标：${focus}\n` +
-    `你是出题人，不解题。只输出一个 JSON 对象（不超过 8192 字节），字段恰为 ${['heroCards','board','open','menus',...(extras[stage] || [])].join(', ')}。` +
+    (withKey ? '只输出含 question、answerKey 的 JSON 对象。question 是题面对象，' : '你是出题人，不解题。只输出一个 JSON 对象（不超过 8192 字节），') +
+    `字段恰为 ${['heroCards','board','open','menus',...(extras[stage] || [])].join(', ')}。` +
     `heroCards 两张且包含 ${anchor}，board ${count} 张，按发牌顺序，牌码如 As、Th，不可重复。open 为 2、2.5 或 3（开池 BB）。` +
     (stage === 4 ? 'menus 填空数组。' : `menus 是 ${stage === 8 ? 3 : 1} 个二元数组${stage === 8 ? '，依次用于翻牌、转牌、河牌' : ''}；` +
       '每个二元数组是你为此牌面设计的两个下注尺度（25 至 100 的整数底池百分比，至少相差 10 个百分点），另有过牌选项。') +
@@ -50,7 +59,7 @@ function questionPrompt({stage, anchor}) {
       6:'CO 开池、hero BTN 3bet、CO 跟注，翻牌 CO 过牌。threeBet 为 9 至 12 的整数（加注到多少 BB），depth 为 200 至 300 的整数（起始有效 BB）。',
       7:'BTN 开池、娱乐玩家 BB 跟；翻牌过牌跟注半池，转牌双方过牌，河牌 BB 过牌。samples 为 12 至 40 的整数，folds 为此前相似河牌过牌后面对下注的弃牌次数；选有明显倾向的样本（至多 25% 或至少 75% 弃牌）。',
       8:'hero BTN 已决定开池，翻前选较小、常规或较大开池尺度（open、open+0.5、open+1 BB）。BB 跟注。翻牌和转牌 BB 过牌，玩家可过牌或下注，下注则 BB 跟注。若转牌过回，河牌 BB 领打半池，否则 BB 过牌。为同一手牌设计三个有意义的后续决策，不预设玩家实际选择。',
-    })[stage]} 只给参数，不给暗牌、题解、推荐选项或任何文字字段。`;
+    })[stage]} ${withKey ? 'question 内' : ''}只给参数，不给暗牌、题解、推荐选项或任何文字字段。`;
 }
 
 // A class such as AKs denotes *all* its unblocked combos at equal weight.
@@ -105,30 +114,40 @@ function menu(pot, percentages) {
 const betLabels = sizes => sizes.map(n => n ? `下注 ${n} BB` : '过牌');
 function question(s, at) {
   const {stage, hand:q} = s;
-  let pot, stack, history, choices, prompt = lessons[stage][2];
+  let pot, stack, history, choices, prompt = lessons[stage][3], call = 0;
+  let read = '';
   const board = q.board.slice(0, stage === 8 ? counts[at] : q.board.length);
   const street = streets[counts.indexOf(board.length)];
   if (stage === 8) {
     const opens = [q.open, q.open + 0.5, q.open + 1];
     // No folded branch is carried forward. Reconstruct from submitted indices,
     // not from a speculative line written before the player chose their sizes.
-    history = '轮到 BTN，前位全弃。'; stack = 150; pot = 1.5;
+    history = '翻前，你之前的玩家都已弃牌。'; stack = 150; pot = 1.5;
     if (!at) {
-      prompt = '你已决定从 BTN 开池。按手牌和位置，选择本次开池尺度。';
+      history += '你和两名盲位玩家仍在局，小盲和大盲都还没行动。';
+      prompt = '你已决定从按钮位开池。底池里只有两笔盲注，结合你的底牌，你要加注到多少 BB？';
       choices = opens.map(n => `开池到 ${n} BB`);
     } else {
       const open = opens[s.answers[0]];
-      history += `你开池到 ${open} BB，SB 弃牌，BB 跟注。`; stack -= open; pot = 2*open + 0.5;
+      history += `你开池到 ${open} BB，小盲弃牌，大盲跟注，两人进入翻牌。`; stack -= open; pot = 2*open + 0.5;
       for (let i = 1; i <= at; i++) {
         if (i === 3 && s.answers[2] === 0) {
           const bet = size(pot,50);
           history += `河牌 BB 向 ${pot} BB 底池领打 ${bet} BB。`;
           pot = bb(pot + bet); stack = bb(stack - bet);
+          call = bet;
+          prompt = `转牌双方过牌后，大盲在河牌率先下注。面对这 ${bet} BB，你会弃牌、跟注，还是加注？`;
           choices = ['弃牌',`跟注 ${bet} BB`,`加注到 ${bb(3*bet)} BB`]; break;
         }
         history += `${streets[i]} BB 过牌。`;
         const sizes = menu(pot,q.menus[i-1]);
-        if (i === at) { choices = betLabels(sizes); break; }
+        if (i === at) {
+          if (i === 1) prompt = '大盲跟了你的开池，在翻牌过牌到你。结合这三张公共牌，你会随后过牌，还是下注？如果下注，下多少？';
+          if (i === 2) prompt = (s.answers[1] === 0 ? '翻牌双方都过牌了。' : '大盲在翻牌跟了你的下注。') +
+            '现在大盲在转牌过牌。结合这张新牌，你会过牌还是下注？如果下注，下多少？';
+          if (i === 3) prompt = '大盲跟了你的转牌下注，现在河牌过牌到你。你会过牌摊牌，还是再下一注？如果下注，下多少？';
+          choices = betLabels(sizes); break;
+        }
         const paid = sizes[s.answers[i]];
         history += paid ? `你下注 ${paid} BB，BB 跟注。` : '你过牌。';
         pot = bb(pot + 2*paid); stack = bb(stack - paid);
@@ -137,13 +156,13 @@ function question(s, at) {
   } else {
     const open = q.open;
     pot = 2*open + 0.5; stack = 100 - open;
-    history = `你在 BTN 开池到 ${open} BB，仅 BB 跟注。`;
+    history = `翻前，你开池到 ${open} BB，只有大盲跟注，两人进入翻牌。`;
     if (stage === 5) {
       pot = 3*open + 0.5;
-      history = `CO 开池到 ${open} BB，你在 BTN 跟注，BB 跟注。翻牌 BB、CO 依次过牌，三人仍在局。`;
+      history = `翻前，你右手的 CO 位开池到 ${open} BB，你跟注，小盲弃牌，大盲跟注。翻牌 BB、CO 依次过牌，三人仍在局。`;
     } else if (stage === 6) {
       pot = 2*q.threeBet + 1.5; stack = q.depth - q.threeBet;
-      history = `起始有效 ${q.depth} BB，CO 开池到 ${open} BB，你在 BTN 3bet 到 ${q.threeBet} BB，仅 CO 跟注。翻牌 CO 过牌。`;
+      history = `起始有效筹码 ${q.depth} BB。翻前，你右手的 CO 位开池到 ${open} BB，你 3bet 到 ${q.threeBet} BB。两名盲位玩家弃牌，CO 跟注，两人进入翻牌。翻牌 CO 过牌。`;
     } else {
       if (board.length >= 4) {
         const bet = size(pot,50); history += `翻牌 BB 过牌，你下注 ${bet} BB，BB 跟注。`;
@@ -152,21 +171,38 @@ function question(s, at) {
       if (board.length === 5) history += '转牌双方过牌。';
       if (stage === 4) {
         const bet = size(pot,q.wager);
-        history += `河牌 BB 面对 ${pot} BB 底池下注 ${bet} BB。假定其下注范围仅为 ${q.range.join('、')}，全部可用组合等频下注。`;
+        history += `河牌 BB 向 ${pot} BB 的底池下注 ${bet} BB。`;
+        read = `题设：BB 只用 ${q.range.join('、')} 下注，其中所有可用组合等频下注。`;
+        call = bet;
         pot = bb(pot + bet); stack = bb(stack - bet); choices = ['弃牌',`跟注 ${bet} BB`];
       } else history += `${street} BB 过牌。`;
-      if (stage === 7) history += `娱乐玩家 BB 此前在 ${q.samples} 次相似河牌过牌后面对下注，弃牌 ${q.folds} 次。`;
+      if (stage === 7) read = `对手记录：大盲是一名娱乐玩家。此前有 ${q.samples} 次相似局面：他在河牌过牌后面对下注，其中弃牌 ${q.folds} 次。`;
     }
     choices ||= betLabels(menu(pot,q.menus[0]));
   }
-  return {prompt, context:`${lessons[stage][0]}｜${street}，盲注 0.5/1 BB，无前注、无抽水。${history}当前底池 ${pot} BB，有效后手 ${stack} BB。`,
-    heroCards:q.heroCards.slice(), board, choices};
+  const context = [
+    `${lessons[stage][0]}｜${street}`,
+    '你在按钮位（BTN）。小盲位投入 0.5 BB，大盲位（BB）投入 1 BB；无前注、无抽水。',
+    `${history}当前底池 ${pot} BB，有效后手 ${stack} BB。`,
+  ];
+  if (!board.length) context.push('底池里只有两笔盲注，有效后手按投入盲注前的起始有效筹码计。');
+  if (call) context.push(`底池已含大盲刚下的 ${call} BB，不含你的跟注；有效后手按你跟平后计算。`);
+  if (read) context.push(read);
+  return {prompt, context:context.join('\n'), heroCards:q.heroCards.slice(), board, choices};
 }
 const total = s => s.stage === 8 ? 4 : 1;
 const current = s => Math.min(s.answers.length, total(s) - 1);
 function view(s) {
   const at = current(s), result = {stage:s.stage, phase:s.phase, question:question(s,at), step:at+1, total:total(s), feedback:''};
   if (s.phase === 'done') {
+    if (s.optionNotes) {
+      result.reviewSteps = s.solutions.map((sol,i) => {
+        const q = question(s,i);
+        return {street:streets[counts.indexOf(q.board.length)],selection:q.choices[s.answers[i]],...sol,
+          options:q.choices.map((label,j) => ({label,note:s.optionNotes[i][j]}))};
+      });
+      result.examples = s.examples;
+    }
     result.selection = result.question.choices[s.answers[at]];
     result.solution = {...s.solutions[at]};
     result.feedback = s.solutions.map((sol,i) => {

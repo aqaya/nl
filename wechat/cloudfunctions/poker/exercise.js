@@ -5,12 +5,14 @@ const {randomUUID} = require('node:crypto');
 const {hash} = require('./prefs');
 const {exact, id:uuid, ownerId} = require('./history-validation');
 const {readDoc} = require('./account');
+const courseKey = require('./lib/course-key');
 const TTL = 2 * 3600000, MAX_COMMANDS = 96, MAX_CALLS = 32, MAX_ATTEMPTS = 3;
 const errors = {
   INPUT: [400,'change','专项参数或行动格式无效，请修改后使用新操作编号。'],
   CONFIG: [422,'change','该桌型和位置不能在所选街形成指定的双人决策点。请选择不同位置、随机底池或改从翻后开始。'],
   MOVE: [422,'change','当前不能这样行动，请检查合法动作及本街下注总额后用新编号提交。'],
   MISSING: [404,'restart','未找到本人的专项练习，请重新开始。'],
+  KEY: [410,'restart','这道题没有可用的预存解析，请重新从题库抽题。不消耗模型额度。'],
   EXPIRED: [410,'restart','专项练习已过期，请开始新题。'],
   VERSION: [409,'get','状态已变更，请重新读取专项练习。'],
   CONFLICT: [409,'get','编号已用于不同操作或配置，请重新读取专项练习。'],
@@ -133,6 +135,7 @@ function createExercise({store,model,core,bank,onLow,clock = Date.now}) {
           let plan; try { plan = rulesFor(course).prepare(b.config); } catch { fail('CONFIG'); }
           row = {course,plan,configHash,state:null,version:0,expiry:clock()+TTL,ops:{},calls:0,attempts:0,pending:null};
         }
+        if (row.course && row.state && row.state.phase !== 'done' && !row.answerKey) fail('KEY');
         if (verb === 'get') {
           if (!row.state) fail(row.pending ? 'PENDING' : row.lastError || 'MISSING');
           return {value:{result:view(row)}};
@@ -144,12 +147,15 @@ function createExercise({store,model,core,bank,onLow,clock = Date.now}) {
         if (verb === 'start' ? row.configHash !== configHash || row.version !== 0 : row.version !== b.version) fail('VERSION');
         const rules = rulesFor(row.course);
         const phase = row.state && rules.view(row.state).phase;
-        if (verb === 'act' && phase !== 'hero' || verb === 'next' && !['opponent','review'].includes(phase)) fail('VERSION');
+        if (verb === 'act' && phase !== 'hero' || verb === 'next' && (row.course || !['opponent','review'].includes(phase))) fail('VERSION');
         if (!prior && Object.keys(row.ops).length >= MAX_COMMANDS) fail('LIMIT');
         const r = row.ops[rid] ||= {fp:fingerprint};
         if (verb === 'act') {
           let state; try { state = rules.act(JSON.parse(JSON.stringify(row.state)),{action:b.action,amount:b.amount}); }
           catch { return finish(row,r,null,'MOVE'); }
+          if (row.course && state.phase === 'review') {
+            try { state = courseKey.grade(state,row.answerKey); } catch { return finish(row,r,null,'KEY'); }
+          }
           return finish(row,r,state);
         }
         if (!prior) {
@@ -197,7 +203,8 @@ function createExercise({store,model,core,bank,onLow,clock = Date.now}) {
               if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text)>16384) throw Error();
               const base = draw ? draw.plan : p.kind === 'deal' ? row.plan : row.state;
               state = rulesFor(row.course)[draw ? 'deal' : p.kind](JSON.parse(JSON.stringify(base)),text);
-            } catch { return finish(row,r,null,'OUTPUT'); }
+              if (draw) row.answerKey = courseKey.validate(state,draw.answerKey);
+            } catch { return finish(row,r,null,draw ? 'KEY' : 'OUTPUT'); }
           }
           return finish(row,r,state,error);
         });

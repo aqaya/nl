@@ -3613,7 +3613,7 @@
 <section id="exercisePage" role="tabpanel" aria-labelledby="exerciseTab" hidden>
   <section id="courseSpace" class="ex-panel" aria-labelledby="courseTitle" hidden>
     <header class="course-head"><div><p class="course-kicker" id="courseKicker">AI 专项练习</p><h2 id="courseTitle" tabindex="-1">八阶段课程</h2></div><button type="button" id="courseBack">返回自定义练习</button></header>
-    <p class="ex-sub" id="courseIntro">任选一个阶段。读题做决定，答完看 AI 解析。</p>
+    <p class="ex-sub" id="courseIntro">任选一个阶段。答完即看 AI 预生成参考解析，作答和查看都不调用实时模型。</p>
     <div id="courseCatalog"></div><div id="courseLesson" hidden>
       <div id="courseContent"></div><p role="status" id="courseStatus"></p><div class="ex-controls" id="courseControls"></div>
     </div>
@@ -3636,9 +3636,9 @@
       </section>
     </div>
     <div class="ex-column">
-      <section class="ex-panel"><h3>八阶段课程</h3><p class="ex-sub">任选一个阶段，从 AI 题库抽题，作答后看解析。</p><button type="button" id="courseOpen">浏览八阶段课程 ›</button></section>
+      <section class="ex-panel"><h3>八阶段课程</h3><p class="ex-sub">固定题答完即看 AI 预生成参考解析，作答和查看都不调用实时模型。</p><button type="button" id="courseOpen">浏览八阶段课程 ›</button></section>
       <form id="exForm" class="ex-panel" aria-labelledby="exConfigTitle">
-        <h3 id="exConfigTitle">出题设置</h3><p class="ex-sub">设置仅用于新题。开始出题、对手行动和复盘时才会调用模型。</p>
+        <h3 id="exConfigTitle">自定义练习桌</h3><p class="ex-sub">以下设置仅用于自定义练习。出题、对手行动和复盘会调用实时模型。</p>
         <fieldset id="exConfig" class="ex-fields" aria-labelledby="exConfigTitle">
           <label>桌型<select id="exCount"><option value="6">6 人桌</option><option value="9">9 人桌</option></select></label>
           <label>底池类型<select id="exType"><option value="random">随机</option><option value="srp">单次加注</option><option value="3bet">3-bet</option><option value="4bet">4-bet</option><option value="squeeze">挤压</option></select></label>
@@ -13180,19 +13180,26 @@ const courses = [
 
 function readLesson(v, stage, body, verb) {
   if (!v || v.id !== body.id || v.stage !== stage || !Number.isSafeInteger(v.version) ||
-      (body.version != null && verb !== 'get' && v.version <= body.version) ||
-      !['hero','opponent','review','done'].includes(v.phase)) throw Error('收到的题目不匹配，请同步进度。');
+      (body.version != null && verb !== 'get' && v.version <= body.version)) throw Error('收到的题目不匹配，请同步进度。');
+  if (!['hero','done'].includes(v.phase)) throw Object.assign(Error('此题不支持预生成解析，请切换到新版题库后重新抽题。'),{retry:'restart'});
   const {id, version, phase, step, total} = v, q = v.question;
   const text = x => typeof x === 'string' ? x : '';
   const cards = xs => (Array.isArray(xs) ? xs : []).filter(c => /^([2-9TJQKA]|10)[cdhs]$/.test(c)).map(c => ({text:c.slice(0,-1).replace('T','10')+({c:'♣',d:'♦',h:'♥',s:'♠'}[c.slice(-1)]),red:/[dh]$/.test(c)}));
   if (phase === 'hero' && (!q || !text(q.prompt) || !Array.isArray(q.choices) || q.choices.length < 2 || !q.choices.every(s => text(s)))) throw Error('题面不完整，请同步进度。');
   // Whitelist the public fields. Never bind model feedback or a solution on an unanswered step.
   const solution = phase === 'done' && v.solution || {};
+  const reviews = phase === 'done' && Array.isArray(v.reviewSteps) ? v.reviewSteps : [];
+  const parts = reviews.flatMap(r => [
+    {label:`${r.street} · 决策复盘`,text:`你的选择：${r.selection}\n建议选择：${r.recommended}\n${r.explanation}`},
+    {label:`${r.street} · 选项对比`,text:r.options.map(o => `${o.label}：${o.note}`).join('\n')},
+    {label:`${r.street} · 带走一点`,text:r.takeaway}
+  ]);
+  if (phase === 'done' && Array.isArray(v.examples)) v.examples.forEach((example,i) => parts.push({label:`相似例子 ${i+1}`,text:example}));
   return {id,version,phase,step,total, prompt:text(q?.prompt),context:text(q?.context),heroCards:cards(q?.heroCards),board:cards(q?.board),
     choices:phase === 'hero' ? q.choices.map((label,index) => ({index,label,letter:String.fromCharCode(65+index)})) : [],
     selection:phase === 'done' ? text(v.selection) : '',
-    feedback:phase === 'done' && (total > 1 || !solution.recommended) ? text(v.feedback) : '',
-    solution:[['建议选择','recommended'],['解题思路','explanation'],['选项对比','comparison'],['带走一点','takeaway']]
+    feedback:phase === 'done' && !reviews.length ? text(v.feedback) : '',
+    solution:parts.length ? parts : [['建议选择','recommended'],['解题思路','explanation'],['选项对比','comparison'],['带走一点','takeaway']]
       .map(([label,key]) => ({label,text:text(solution[key])})).filter(x => x.text)};
 }
 
@@ -13202,12 +13209,11 @@ function lesson(stage, uuid, call, render) {
   async function send(verb, body) {
     if (busy) return;
     const ticket = ++epoch;
-    if (verb === 'start') hand = null;
-    pending = {verb,body}; error = ''; busy = {start:'正在从题库抽题…',act:'正在提交答案…',next:'AI 正在推演…',get:'正在同步进度…'}[verb]; draw();
+    pending = {verb,body}; error = ''; busy = {start:'正在从题库抽题…',act:'正在提交答案…',get:'正在同步进度…'}[verb]; draw();
     try {
       const result = await call(verb, body);
       if (ticket !== epoch) return;
-      if (hand && result?.version < hand.version) throw Error('题目进度已变化，请同步进度。');
+      if (hand?.id === body.id && result?.version < hand.version) throw Error('题目进度已变化，请同步进度。');
       hand = readLesson(result,stage,body,verb); pending = null;
     } catch (e) {
       if (ticket !== epoch) return;
@@ -13216,14 +13222,13 @@ function lesson(stage, uuid, call, render) {
       else if (e.retry === 'new' && verb !== 'get') pending = {verb,body:{...body,requestId:uuid()}};
       else if (['change','restart'].includes(e.retry) || [401,403,404,410,422].includes(e.status)) {
         pending = null;
-        if (e.retry !== 'change' || verb === 'start') hand = null;
+        if (hand?.id === body.id && e.retry !== 'change') hand = null;
       }
     } finally { if (ticket === epoch) { busy = ''; draw(); } }
   }
   return {
-    start() { if (!busy && !pending && (!hand || hand.phase === 'done')) return send('start',{id:uuid(),requestId:uuid(),config:{stage}}); },
+    start() { if (!busy && !pending) return send('start',{id:uuid(),requestId:uuid(),config:{stage}}); },
     answer(index) { if (!busy && !pending && hand?.phase === 'hero' && Number.isInteger(index) && hand.choices[index]) return send('act',{id:hand.id,version:hand.version,requestId:uuid(),action:'answer',amount:index}); },
-    next() { if (!busy && !pending && ['review','opponent'].includes(hand?.phase)) return send('next',{id:hand.id,version:hand.version,requestId:uuid()}); },
     retry() { if (!busy && pending) return send(pending.verb,pending.body); },
     pause() { ++epoch; if (busy) { busy = ''; error = '上一步尚未确认，可重试原请求。'; draw(); } }
   };
@@ -13264,16 +13269,15 @@ function lesson(stage, uuid, call, render) {
       body.append(node('h3',h.prompt));
       for (const c of h.choices) { const b = button(`${c.letter}　${c.label}`,() => game.answer(c.index),'course-answer'); b.disabled = !!(busy || retry); body.append(b); }
     } else if (h) {
-      body.append(node('small','本题完成'),node('h3','AI 解题'));
+      body.append(node('small','本题完成'),node('h3','AI 预生成参考解析'));
       if (h.selection) body.append(node('p',`你的选择：${h.selection}`));
-      if (h.feedback) { const detail = node('details',''); detail.append(node('summary','查看完整复盘'),node('p',h.feedback)); body.append(detail); }
+      if (h.feedback) body.append(node('p',h.feedback));
       for (const part of h.solution) body.append(node('h4',part.label),node('p',part.text));
     }
     el('Status').textContent = online ? busy || error : '请从本机牌桌服务打开，再从题库抽题。';
     let action;
     if (retry) action = button(retry,() => game.retry());
-    else if (!h || h.phase === 'done') action = button(h ? '同阶段再来一题' : '从题库抽题',() => game.start(),'ex-primary');
-    else if (h.phase !== 'hero') action = button(h.phase === 'review' ? '查看 AI 解析' : '继续推演',() => game.next(),'ex-primary');
+    else action = button(!h ? '从题库抽题' : h.phase === 'done' ? '同阶段再来一题' : '换一题',() => game.start(),h?.phase === 'hero' ? '' : 'ex-primary');
     if (action) { action.disabled = !online || !!busy; controls.append(action); }
   }
   function open(c) {
@@ -13281,7 +13285,8 @@ function lesson(stage, uuid, call, render) {
     custom.hidden = true; el('Space').hidden = false; el('Catalog').hidden = !!c; el('Lesson').hidden = !c;
     el('Kicker').textContent = c ? `阶段 0${c.stage} / 08　${c.rating}` : 'AI 专项练习';
     el('Title').textContent = c?.name || '八阶段课程'; el('Back').textContent = c ? '切换阶段' : '返回自定义练习';
-    el('Intro').hidden = false; el('Intro').textContent = !c ? '任选一个阶段。读题做决定，答完看 AI 解析。' : c.stage === 8 ? '跟着同一手牌，分步做决定。答完后看整手牌的解析。' : '读题，选出你会采取的打法。答完后，AI 会对比选项并解释思路。';
+    const lead = !c ? '任选一个阶段。' : c.stage === 8 ? '跟着同一手牌，分步做决定。' : '读题，选出你会采取的打法。';
+    el('Intro').textContent = lead + '答完即看 AI 预生成参考解析，作答和查看都不调用实时模型。';
     render({}); el('Title').focus();
   }
   for (const c of courses) {

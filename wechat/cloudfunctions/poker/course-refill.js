@@ -2,6 +2,7 @@
 
 const {randomUUID} = require('node:crypto');
 const course = require('./lib/exercise-course');
+const {validate} = require('./lib/course-key');
 const {dayKey, readDoc} = require('./account');
 const minute = 60000;
 const validStage = n => Number.isInteger(n) && n >= 1 && n <= 8;
@@ -17,6 +18,24 @@ function limits() {
 }
 const enabled = caps => caps.daily > 0 && caps.stage > 0;
 const fresh = () => ({day:'', counts:slot(), demand:slot(), cool:slot(), busyUntil:0, requestId:''});
+
+function authorPrompt(plan) {
+  const options = plan.stage === 8 ? '顺序恰好五项：翻前[三种开池尺度]；翻牌、转牌各[过牌,下注1,下注2]；转牌过回后河牌面对领打[弃牌,跟注,加注]；转牌下注被跟后河牌对方过牌[过牌,下注1,下注2]。每项三个对比，仅依据该步已知信息，不假定其他街的具体尺度。' :
+    plan.stage === 4 ? '仅一项，选项为[弃牌,跟注]。扣除死牌统计等频组合，平局计半，与跟注成本/(下注前底池+2倍下注额)比较；下注额四舍五入到0.1BB且至少1BB。' :
+    '仅一项，选项为[过牌,下注1,下注2]，下注尺度按 menus 原顺序。';
+  const stack = plan.stage === 8 ? '150BB' : plan.stage === 6 ? 'depth BB' : '100BB';
+  return course.questionPrompt(plan,true) + `\n盲注0.5/1，无前注、无抽水，起始有效筹码${stack}。` +
+    'answerKey 是数组，每项恰含 recommended（从0起的整数选项下标）、explanation（推荐依据）、comparisons（按选项顺序每项一个字符串，说明为何选或不选）、takeaway（可迁移要点）。' +
+    options + ' 用中文结合本题底牌、牌面和行动解释推荐：指出哪些具体组合愿意继续或会弃牌，并说明另一选择在什么条件下更合适。依据不超过80字，对比每项不超过60字，要点不超过40字；四步题按街简明作答。输出紧凑 JSON，2048 tokens、8192字节以内，不写推理过程。';
+}
+function solvedPair(plan, text) {
+  if (typeof text !== 'string' || Buffer.byteLength(text) > 8192) throw Error('Invalid author reply size');
+  const trimmed = text.trim(), fence = /^```(?:json)?\s*\n([\s\S]*?)\n```$/i.exec(trimmed);
+  const obj = JSON.parse(fence ? fence[1] : trimmed);
+  if (!obj || Object.keys(obj).length !== 2 || !Object.hasOwn(obj,'question') || !Object.hasOwn(obj,'answerKey')) throw Error('Invalid author reply');
+  const state = course.deal(plan,JSON.stringify(obj.question));
+  return {question:state.hand,answerKey:validate(state,obj.answerKey)};
+}
 
 // mutate(fn) runs one *synchronous*, side-effect-free state transition in a
 // transaction. Undefined means no write. Both adapters commit before dispatch.
@@ -56,9 +75,8 @@ function createRefill({mutate, infer, bank, clock = Date.now, caps = limits()}) 
     try {
       const plan = course.prepare({stage});
       if (clock() <= startBy) {
-        const text = await infer(course.questionPrompt(plan), requestId);
-        const {hand} = course.deal(plan, text); // checks bytes, exact keys, anchor, cards and lesson rules
-        result = await bank.add(stage, hand) ? 'inserted' : 'duplicate';
+        const {question,answerKey} = solvedPair(plan,await infer(authorPrompt(plan), requestId));
+        result = await bank.add(stage, question, answerKey) ? 'inserted' : 'duplicate';
       } else result = 'deferred';
     } catch { /* No prompt, owner or provider response in diagnostics. */ }
     await mutate(s => {
