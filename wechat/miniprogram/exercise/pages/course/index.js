@@ -8,20 +8,26 @@ Page({
     this.setData({course:courses.find(c => c.stage === Number(query.stage)) || null});
     this.reset();
   },
-  reset() {
+  reset(error = '') {
     this.game?.pause(); this.tag = ''; this.generation = (this.generation || 0)+1;
-    this.setData({...blank,guest:!service.hasSession()});
+    this.setData({...blank,error,guest:!service.hasSession()});
     if (!this.data.course) return;
     this.game = lesson(this.data.course.stage,uuid,async (verb,body) => {
       const generation = this.generation, tag = await service.session();
       if (generation !== this.generation || !this.visible) throw Error('页面已关闭。');
-      if (!tag || tag !== service.currentTag() || (this.tag && tag !== this.tag)) { this.reset(); throw Error('账号已切换。'); }
+      if (!tag || tag !== service.currentTag() || (this.tag && tag !== this.tag)) { this.reset('账号已切换，请重新抽题。'); throw Error('账号已切换。'); }
       this.tag = tag;
       try { return await service.api('exercise-'+verb,body,tag); }
-      finally { if (generation === this.generation && tag !== service.currentTag()) this.reset(); }
-    },state => this.setData(state));
+      finally { if (generation === this.generation && tag !== service.currentTag()) this.reset('账号已切换，请重新抽题。'); }
+    },state => this.setData({...state,guest:!service.hasSession()}));
   },
-  onShow() { this.visible = true; if (this.tag && this.tag !== service.currentTag()) this.reset(); else this.setData({guest:!service.hasSession()}); },
+  onShow() {
+    this.visible = true;
+    const guest = !service.hasSession();
+    if ((this.tag && this.tag !== service.currentTag()) || (this.data.guest && !guest)) this.reset();
+    else this.setData({guest});
+    if (!guest && !this.data.hand && !this.data.error && !this.data.busy) return this.game?.start();
+  },
   onHide() { this.visible = false; ++this.generation; this.game?.pause(); },
   onUnload() { this.onHide(); },
   start() { return this.game?.start(); },

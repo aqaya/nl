@@ -16,6 +16,6 @@
   <view class="message" wx:if="{{busy || error}}">{{busy || error}}</view>
   <button wx:if="{{guest}}" class="primary" bindtap="login">登录后抽题</button>
   <button wx:elif="{{retry}}" class="primary" bindtap="retry" disabled="{{!!busy}}">{{retry}}</button>
-  <button wx:else class="{{hand.phase === 'hero' ? 'back' : 'primary'}}" bindtap="start" disabled="{{!!busy}}">{{!hand ? '从题库抽题' : hand.phase === 'done' ? '同阶段再来一题' : '换一题'}}</button>
+  <button wx:elif="{{hand || (!busy && error)}}" class="{{hand.phase === 'hero' ? 'back' : 'primary'}}" bindtap="start" disabled="{{!!busy}}">{{!hand ? '重新抽题' : hand.phase === 'done' ? '同阶段再来一题' : '换一题'}}</button>
   <button class="back" bindtap="switchStage">切换阶段</button>
 </view><view wx:else class="lesson">未找到该课程。<button bindtap="switchStage">返回课程目录</button></view>

@@ -13363,7 +13363,7 @@ function lesson(stage, uuid, call, render) {
     el('Status').textContent = online ? busy || error : '请从本机牌桌服务打开，再从题库抽题。';
     let action;
     if (retry) action = button(retry,() => game.retry());
-    else action = button(!h ? '从题库抽题' : h.phase === 'done' ? '同阶段再来一题' : '换一题',() => game.start(),h?.phase === 'hero' ? '' : 'ex-primary');
+    else if (h || error) action = button(!h ? '重新抽题' : h.phase === 'done' ? '同阶段再来一题' : '换一题',() => game.start(),h?.phase === 'hero' ? '' : 'ex-primary');
     if (action) { action.disabled = !online || !!busy; controls.append(action); }
   }
   function open(c) {
@@ -13374,6 +13374,7 @@ function lesson(stage, uuid, call, render) {
     const lead = !c ? '任选一个阶段。' : c.stage === 8 ? '跟着同一手牌，分步做决定。' : '读题，选出你会采取的打法。';
     el('Intro').textContent = lead + '答完即看 AI 预生成参考解析，作答和查看都不调用实时模型。';
     render({}); el('Title').focus();
+    if (c && online) game.start();
   }
   for (const c of courses) {
     const b = button('',() => open(c),'course-tile'); b.append(node('small','0'+c.stage),node('span',c.name),node('span',c.rating,'course-rating')); el('Catalog').append(b);
