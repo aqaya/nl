@@ -13,7 +13,7 @@
     <block wx:for="{{form}}" wx:key="key" wx:for-item="f">
       <view wx:if="{{f.key !== 'customOuts' || values.outs === customOuts}}" class="control">
         <view class="label">{{f.label}}</view>
-        <input type="{{f.type}}" value="{{values[f.key]}}" placeholder="{{f.hint}}" maxlength="{{f.type === 'text' ? 3000 : 12}}" data-key="{{f.key}}" bindinput="input" confirm-type="done" />
+        <input type="{{f.type}}" value="{{values[f.key]}}" placeholder="{{f.hint}}" placeholder-class="input-hint" maxlength="{{f.type === 'text' ? 3000 : 12}}" data-key="{{f.key}}" bindinput="input" confirm-type="done" />
         <view class="chips" wx:if="{{f.random.length}}">
           <button wx:for="{{f.random}}" wx:key="label" size="mini" data-kind="{{item.kind}}" data-count="{{item.count}}" data-key="{{f.key}}" bindtap="random">{{item.label}}</button>
           <button wx:if="{{f.key === 'rankRange'}}" size="mini" bindtap="importRange">使用当前矩阵范围</button>
