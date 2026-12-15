@@ -66,6 +66,9 @@ test('pot odds, inverse price, M, outs presets and custom exact probabilities',(
 test('both position layouts, every seat description and all 16 web push/fold charts',()=>{
   for(const tableSize of [0,1]) {
     const {seats}=result('position',{tableSize}); assert.equal(seats.length,tableSize?9:6);
+    const clockwise = s => (Math.atan2(s.x-50,50-s.y)+2*Math.PI)%(2*Math.PI);
+    assert.deepEqual([...seats].sort((a,b)=>clockwise(a)-clockwise(b)).map(s=>s.id),tableSize
+      ? ['BTN','SB','BB','UTG','UTG1','MP','LJ','HJ','CO'] : ['BTN','SB','BB','UTG','MP','CO']);
     for(const seat of seats) {
       const r=result('position',{tableSize,selectedSeat:seat.id}), source=ref.POSITION_INFO[seat.id==='LJ'?'MP1':seat.id];
       assert.equal(r.stats[0].value,source.desc.replace(/<[^>]+>/g,''));

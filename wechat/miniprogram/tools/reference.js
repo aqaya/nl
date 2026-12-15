@@ -115,8 +115,8 @@ const POSITION_INFO = {
   MP: { name:'MP (中位)', color:'warn', desc:'中等紧度。可以加入：ATo、KJs、QJs、同花隔张 A9s-A2s。建议范围: 14-18%。' },
   MP1: { name:'MP+1 / LJ', color:'warn', desc:'后中位置，比 MP 稍宽。可以加 ATo、KJo、QTs。' },
   HJ: { name:'HJ (Hijack)', color:'warn', desc:'后位第二紧。可玩 KTo、QJo、更多同花连牌。建议范围: 18-22%。' },
-  CO: { name:'CO (Cutoff)', color:'late', desc:'按钮左侧，范围宽。可玩：所有对子、所有 AT+、所有 KT+、所有 QT+、所有 JT+、同花 76s+、部分非同花 KT/QJ。建议范围: 25-30%。' },
-  BTN: { name:'BTN (按钮)', color:'late', desc:'<strong>最有位置</strong>，最后行动。可玩范围最宽，几乎所有手牌（包括 65s、T7o、98o 等投机牌）。建议范围: 40-50%。' },
+  CO: { name:'CO (Cutoff)', color:'late', desc:'紧邻按钮位，翻前在按钮位之前行动，范围宽。可玩：所有对子、所有 AT+、所有 KT+、所有 QT+、所有 JT+、同花 76s+、部分非同花 KT/QJ。建议范围: 25-30%。' },
+  BTN: { name:'BTN (按钮)', color:'late', desc:'<strong>最有位置</strong>，翻牌后最后行动。可玩范围最宽，几乎所有手牌（包括 65s、T7o、98o 等投机牌）。建议范围: 40-50%。' },
   SB: { name:'SB (小盲)', color:'blind', desc:'翻牌后第一个行动，劣势位置。需要紧的范围 (3-bet 弃牌给大多数 3-bet)。可用 J9s、76s、K9s 等。' },
   BB: { name:'BB (大盲)', color:'blind', desc:'免费看翻牌，可以防守宽。建议面对加注时 4:1 赔率以下都可以跟。' },
 };
@@ -151,22 +151,22 @@ const PUSHFOLD_DATA = {
 const layouts = {
     6: [
       { id:'BTN', x:50, y:15 },
-      { id:'SB', x:20, y:35 },
-      { id:'BB', x:20, y:70 },
+      { id:'SB', x:80, y:35 },
+      { id:'BB', x:80, y:70 },
       { id:'UTG', x:50, y:88 },
-      { id:'MP', x:80, y:70 },
-      { id:'CO', x:80, y:35 },
+      { id:'MP', x:20, y:70 },
+      { id:'CO', x:20, y:35 },
     ],
     9: [
       { id:'BTN', x:50, y:10 },
-      { id:'SB', x:25, y:25 },
-      { id:'BB', x:15, y:50 },
-      { id:'UTG', x:25, y:75 },
-      { id:'UTG1', x:50, y:90 },
-      { id:'MP', x:75, y:75 },
-      { id:'LJ', x:85, y:50 },
-      { id:'HJ', x:75, y:25 },
-      { id:'CO', x:60, y:15 },
+      { id:'SB', x:74, y:19 },
+      { id:'BB', x:87, y:44 },
+      { id:'UTG', x:83, y:69 },
+      { id:'UTG1', x:64, y:86 },
+      { id:'MP', x:36, y:86 },
+      { id:'LJ', x:17, y:69 },
+      { id:'HJ', x:13, y:44 },
+      { id:'CO', x:26, y:19 },
     ]
   };
 
