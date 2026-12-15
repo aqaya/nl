@@ -334,7 +334,8 @@ test('顺序轮次写入失败可跨刷新重试，不影响已结算余额', op
   const {evaluate,click,tab,waitFor,store,rounds,reload} = await arena(t,'offline');
   const save = store.saveRound; store.saveRound = async () => {throw Error('test offline');};
   await click(tab('arena')); await evaluate(`abUserPos.value='sequential'; abUserPos.dispatchEvent(new Event('change')); Math.random=()=>0`);
-  await click('#abStartBtn'); await click('#abResignBtn'); await waitFor(`!abRoundRetry.hidden`);
+  await click('#abStartBtn'); await waitFor(`!abRoundRetry.hidden`);
+  await click('#abResignBtn'); await waitFor(`abRound.hands === 1 && abRoundSync.textContent.includes('轮次未同步')`);
   const sheet = await evaluate('abRound.stacks'); assert.equal(rounds.length,0); store.saveRound = save;
   await reload(); await click(tab('arena')); await waitFor(`abRoundSync.textContent.includes('已同步')`);
   assert.deepEqual(rounds.map(r=>r.event.kind),['start','hand']); assert.deepEqual(rounds[1].stacks,sheet);
@@ -364,6 +365,7 @@ test('顺序账本：分池平局后按人带入、破产不发牌、短盲全�
   assert.deepEqual(await evaluate(`(() => { const s=autoBattle.seats.find(s=>s.isUser); return [s.pos,s.startStack,s.stack,s.allIn,autoBattle.capture.initial.pot,autoBattle.capture.blinds.bb,autoBattle.seats.find(s=>s.player===1).startStack]; })()`),['bb',0.3,0,true,0.8,0.3,7.2]);
   await click('#abStopBtn'); await reload(); await click(tab('arena'));
   assert.deepEqual(await evaluate('[abUserPos.value,abRound.hands,abRound.stacks[0],abRound.stacks[1],autoBattle.nextSequentialPos]'),['sequential',1,0.3,7.2,'sb']);
+  await waitFor(`!abRoundEnd.disabled`);
   await evaluate('window.confirm=()=>true'); await click('#abRoundEnd');
   await waitFor(`abRoundSync.textContent.includes('已同步')`);
   assert.deepEqual(rounds.map(r=>r.event.kind),['start','hand','topup','finish']);

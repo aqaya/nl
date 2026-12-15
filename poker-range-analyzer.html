@@ -108,42 +108,70 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark">
 <title>扑克手牌范围分析工具 - PokerLogic 百分之一教程</title>
 <style>
+  :root {
+    color-scheme: dark;
+    --page: #0c1118;
+    --panel: #192329;
+    --surface: #243139;
+    --input: #101920;
+    --text: #eff4f2;
+    --muted: #b3c3c3;
+    --border: #47575e;
+    --accent: #90dfb5;
+    --positive: #90dfb5;
+    --negative: #ffa5a5;
+    --warn: #f2cd83;
+    --link: #93cafa;
+    accent-color: var(--accent);
+    background: var(--page);
+  }
   * { box-sizing: border-box; margin: 0; padding: 0; }
+  :focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+  a { color: var(--link); }
+  ::placeholder { color: var(--muted); opacity: 1; }
   body {
     font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
-    background: #f5f6fa;
-    color: #2d3436;
+    background: var(--page);
+    color: var(--text);
     padding: 16px;
     font-size: 13px;
   }
   .header {
     text-align: right;
-    color: #888;
+    color: var(--muted);
     margin-bottom: 8px;
     font-size: 12px;
   }
-  .page-tabs { display:flex; gap:4px; padding:4px; margin-top:6px; background:#e4e9ee; border-radius:8px; }
-  .page-tabs button { padding:10px 20px; border:0; border-radius:5px; background:transparent; color:#43535e; font-family:inherit; font-size:14px; font-weight:600; cursor:pointer; }
-  .page-tabs button[aria-selected="true"] { background:#214943; color:white; }
-  .page-tabs button:focus-visible { outline:3px solid #167cc0; outline-offset:1px; }
+  .page-tabs { display:flex; gap:4px; padding:4px; margin-top:6px; background:var(--panel); border-radius:8px; }
+  .page-tabs button { padding:10px 20px; border:0; border-radius:5px; background:transparent; color:var(--muted); font-family:inherit; font-size:14px; font-weight:600; cursor:pointer; }
+  .page-tabs button:hover { background:var(--surface); color:var(--text); }
+  .page-tabs button[aria-selected="true"] { background:var(--accent); color:#10271f; }
+  .page-tabs button:focus-visible { outline:3px solid var(--link); outline-offset:1px; }
   .main {
     display: grid;
     grid-template-columns: 460px 1fr 320px;
     gap: 12px;
-    background: #fff;
+    background: var(--panel);
     padding: 12px;
     border-radius: 6px;
     box-shadow: 0 1px 3px rgba(0,0,0,0.08);
   }
 
   /* ===== Left: 13x13 grid ===== */
+  #analysisPage, #ctxMenu {
+    --range-fold: var(--surface);
+    --range-call: #705323;
+    --range-raise: #275d84;
+    --range-allin: #853d49;
+  }
   .panel-title {
     font-weight: bold;
     text-align: center;
     padding: 6px;
-    background: #f1f3f5;
+    background: var(--surface);
     border-radius: 4px;
     margin-bottom: 8px;
     font-size: 13px;
@@ -154,11 +182,11 @@
     grid-template-columns: repeat(13, 32px);
     grid-template-rows: repeat(13, 32px);
     gap: 1px;
-    background: #fff;
+    background: var(--input);
   }
   .cell {
-    background: #2d3436;
-    color: #b2bec3;
+    background: var(--surface);
+    color: var(--muted);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -169,17 +197,36 @@
     transition: filter 0.1s;
     position: relative;
   }
-  .cell:hover { filter: brightness(1.4); outline: 2px solid #fff; z-index: 2; }
-  .cell.action-fold   { background: #2d3436; color: #636e72; }
-  .cell.action-call   { background: #fdcb6e; color: #2d3436; }
-  .cell.action-raise  { background: #74b9ff; color: #2d3436; }
-  .cell.action-allin  { background: #d63031; color: #fff; }
+  .cell:hover { filter: brightness(1.1); outline: 2px solid var(--text); z-index: 2; }
+  .cell.action-fold, .palette .b-fold, .breakdown td.in-range.action-fold {
+    --action-fill: var(--range-fold);
+    background: var(--action-fill);
+    color: var(--muted);
+  }
+  .cell.action-call, .palette .b-call, .breakdown td.in-range.action-call {
+    --action-fill: var(--range-call);
+    background: var(--action-fill);
+    color: var(--text);
+  }
+  .cell.action-raise, .palette .b-raise, .breakdown td.in-range.action-raise {
+    --action-fill: var(--range-raise);
+    background: var(--action-fill);
+    color: var(--text);
+  }
+  .cell.action-allin, .palette .b-allin, .breakdown td.in-range.action-allin {
+    --action-fill: var(--range-allin);
+    background: var(--action-fill);
+    color: var(--text);
+  }
+  .cell.mixed-action, .breakdown td.in-range.mixed-action {
+    background: linear-gradient(to right, var(--action-fill) var(--played), var(--range-fold) var(--played));
+  }
   .cell .combo {
     position: absolute;
     bottom: 1px;
     right: 2px;
     font-size: 7px;
-    opacity: 0.65;
+    opacity: 0.94;
     font-weight: 400;
   }
   .range-stats {
@@ -187,11 +234,11 @@
     padding: 8px;
     width: 100%;
     text-align: center;
-    background: #f8f9fa;
+    background: var(--panel);
     border-radius: 4px;
-    border: 1px solid #e9ecef;
+    border: 1px solid var(--border);
   }
-  .range-stats .num { font-size: 16px; font-weight: bold; color: #2d3436; }
+  .range-stats .num { font-size: 16px; font-weight: bold; color: var(--text); }
 
   /* Quick-add text input */
   .quick-add {
@@ -200,24 +247,29 @@
     margin-bottom: 8px;
     width: 100%;
   }
+  .quick-add input, .ai-nl-row input, .ai-row select, .ai-api-panel :is(input, select, textarea), .breakdown td.editing input {
+    background: var(--input);
+    color: var(--text);
+  }
+  .board-stage-tabs button, .preset-row button, .ai-api-panel button, .rank-pick button { color: var(--text); }
   .quick-add input {
     flex: 1;
     padding: 6px 8px;
-    border: 1px solid #dfe6e9;
+    border: 1px solid var(--border);
     border-radius: 3px;
     font-size: 12px;
   }
   .quick-add button {
     padding: 6px 10px;
-    border: 1px solid #dfe6e9;
-    background: #74b9ff;
-    color: #fff;
+    border: 1px solid var(--border);
+    background: var(--range-raise);
+    color: var(--text);
     border-radius: 3px;
     cursor: pointer;
     font-size: 12px;
     font-weight: 600;
   }
-  .quick-add button:hover { background: #0984e3; }
+  .quick-add button:hover { background: #35698e; }
 
   /* Action palette */
   .palette {
@@ -233,18 +285,14 @@
     cursor: pointer;
     font-size: 11px;
     font-weight: 600;
-    color: #fff;
+    color: var(--text);
   }
-  .palette button.active { border-color: #2d3436; box-shadow: 0 0 0 2px #fff inset; }
-  .palette .b-fold   { background: #2d3436; }
-  .palette .b-call   { background: #fdcb6e; color: #2d3436; }
-  .palette .b-raise  { background: #74b9ff; color: #2d3436; }
-  .palette .b-allin  { background: #d63031; }
-  .palette .b-clear  { background: #b2bec3; color: #2d3436; }
+  .palette button.active { border-color: var(--text); box-shadow: 0 0 0 1px var(--input) inset; }
+  .palette .b-clear  { background: var(--surface); color: var(--text); }
 
   .palette-hint {
     font-size: 10px;
-    color: #888;
+    color: var(--muted);
     text-align: center;
     margin-bottom: 4px;
     line-height: 1.3;
@@ -259,24 +307,24 @@
     table-layout: fixed;
   }
   .breakdown th, .breakdown td {
-    border: 1px solid #dfe6e9;
+    border: 1px solid var(--border);
     padding: 4px 6px;
     text-align: center;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .breakdown th {
-    background: #f1f3f5;
+    background: var(--surface);
     font-weight: 600;
     font-size: 11px;
   }
-  .breakdown .col-pair { background: #fff5d6; }
-  .breakdown .col-suited { background: #d6ecff; }
-  .breakdown .col-off { background: #ffe0e0; }
+  .breakdown .col-pair { background: #463a26; }
+  .breakdown .col-suited { background: #233e51; }
+  .breakdown .col-off { background: #483238; }
   /* 总组合数列（理论最大，固定值，视觉上更弱） */
   .breakdown td.total-count-cell {
-    background: rgba(255, 255, 255, 0.55);
-    color: #636e72;
+    background: var(--input);
+    color: var(--muted);
     font-weight: 600;
     cursor: default;
   }
@@ -288,19 +336,16 @@
   .breakdown td:hover { filter: brightness(0.92); }
   .breakdown td.in-range {
     font-weight: bold;
-    color: #2d3436;
+    color: var(--text);
   }
-  .breakdown td.in-range.fold { color: #aaa; font-weight: normal; }
-  .breakdown td.in-range.action-raise  { background: #74b9ff !important; }
-  .breakdown td.in-range.action-call   { background: #fdcb6e !important; }
-  .breakdown td.in-range.action-allin  { background: #d63031 !important; color: #fff; }
+  .breakdown td.in-range.fold { color: var(--muted); font-weight: normal; }
   .sync-bar {
     display: flex;
     justify-content: space-between;
     align-items: center;
     padding: 8px 10px;
-    background: linear-gradient(180deg, #fff9e6, #fff5d6);
-    border: 1px solid #fdcb6e;
+    background: var(--surface);
+    border: 1px solid var(--border);
     border-radius: 4px;
     margin-bottom: 8px;
     flex-wrap: wrap;
@@ -308,9 +353,9 @@
   }
   .sync-info {
     font-size: 12px;
-    color: #2d3436;
+    color: var(--text);
   }
-  .sync-info b { color: #0984e3; }
+  .sync-info b { color: var(--link); }
   .sync-info .dot {
     display: inline-block;
     width: 8px; height: 8px;
@@ -318,42 +363,42 @@
     margin-right: 4px;
     vertical-align: middle;
   }
-  .sync-info .dot-grid { background: #74b9ff; }
-  .sync-info .dot-table { background: #00b894; }
+  .sync-info .dot-grid { background: var(--link); }
+  .sync-info .dot-table { background: var(--positive); }
   .sync-buttons { display: flex; gap: 4px; flex-wrap: wrap; }
   .sync-btn {
     padding: 5px 10px;
-    border: 1px solid #dfe6e9;
-    background: #fff;
-    color: #2d3436;
+    border: 1px solid var(--border);
+    background: var(--input);
+    color: var(--text);
     border-radius: 3px;
     cursor: pointer;
     font-size: 11px;
     font-weight: 600;
   }
-  .sync-btn:hover { background: #f1f3f5; }
+  .sync-btn:hover { background: var(--surface); }
   .sync-btn.primary {
-    background: #74b9ff;
-    color: #fff;
-    border-color: #0984e3;
+    background: var(--range-raise);
+    color: var(--text);
+    border-color: var(--link);
   }
-  .sync-btn.primary:hover { background: #0984e3; }
+  .sync-btn.primary:hover { background: #35698e; }
   .sync-btn.danger {
-    background: #fff;
-    color: #d63031;
-    border-color: #fab1a0;
+    background: var(--input);
+    color: var(--negative);
+    border-color: #89505a;
   }
-  .sync-btn.danger:hover { background: #ffeaa7; }
+  .sync-btn.danger:hover { background: #493d26; }
   .sync-btn.ai {
-    background: #6c5ce7;
-    color: #fff;
-    border-color: #5d4ad6;
+    background: #514479;
+    color: var(--text);
+    border-color: #8375a7;
   }
-  .sync-btn.ai:hover { background: #5d4ad6; }
+  .sync-btn.ai:hover { background: #61538d; }
   .sync-btn.ai:disabled {
     opacity: 0.5;
     cursor: not-allowed;
-    background: #a29bfe;
+    background: var(--surface);
   }
   .sync-toggle {
     display: inline-flex;
@@ -361,7 +406,7 @@
     gap: 4px;
     padding: 4px 8px;
     font-size: 11px;
-    color: #2d3436;
+    color: var(--text);
     cursor: pointer;
     user-select: none;
   }
@@ -374,12 +419,12 @@
     animation: syncFlash 0.6s ease-out;
   }
   @keyframes syncFlash {
-    0% { background: #ffeaa7; transform: scale(1.05); }
+    0% { background: #493d26; transform: scale(1.05); }
     100% { transform: scale(1); }
   }
   .breakdown td.editing {
     padding: 0 !important;
-    background: #fff !important;
+    background: var(--input) !important;
   }
   .breakdown td.editing input {
     width: 100%;
@@ -388,15 +433,15 @@
     padding: 4px 2px;
     font-size: 12px;
     font-weight: bold;
-    outline: 2px solid #74b9ff;
-    background: #fff;
+    outline: 2px solid var(--link);
+    background: var(--input);
   }
   .breakdown .hand-name { font-weight: 600; }
-  .breakdown td.count-cell { color: #636e72; font-size: 11px; cursor: pointer; user-select: none; }
-  .breakdown td.count-cell.in-range { color: #2d3436; }
+  .breakdown td.count-cell { color: var(--muted); font-size: 11px; cursor: pointer; user-select: none; }
+  .breakdown td.count-cell.in-range { color: var(--text); }
   .breakdown td.count-cell:active { cursor: grabbing; }
   .breakdown td.count-cell.count-source {
-    outline: 2px solid #fdcb6e;
+    outline: 2px solid var(--warn);
     outline-offset: -2px;
     background: rgba(253, 203, 110, 0.18);
   }
@@ -415,12 +460,8 @@
      而是只做行级过滤（renderBreakdown 里跳过 3 列都是 fold 的行）；
      fold 单元格保留可见但用更弱的样式表示"不在范围" */
   .breakdown .compact td.fold {
-    opacity: 0.35;
-    background: rgba(255, 255, 255, 0.6);
-    color: #636e72;
-  }
-  .breakdown .compact td.fold.in-range {
-    opacity: 0.35;  /* 保留 in-range 类但不再强调 */
+    background: var(--page);
+    color: var(--muted);
   }
   /* 紧凑模式：行高更紧，整体向上收 */
   .breakdown .compact tr td { padding: 2px 4px; font-size: 11px; }
@@ -433,90 +474,94 @@
   /* ===== Right: board & stats ===== */
   .right-col { display: flex; flex-direction: column; gap: 8px; }
   .board-section, .stats-section {
-    border: 1px solid #e9ecef;
+    border: 1px solid var(--border);
     border-radius: 4px;
     overflow: hidden;
   }
   .section-header {
-    background: #f1f3f5;
+    background: var(--surface);
     padding: 6px 10px;
     font-weight: bold;
     font-size: 12px;
-    border-bottom: 1px solid #e9ecef;
+    border-bottom: 1px solid var(--border);
   }
-  .section-header.alt { background: #fab1a0; color: #2d3436; }
+  .section-header.alt { background: #443038; color: var(--text); }
   .board-cards {
     display: flex;
     gap: 6px;
     padding: 10px;
     justify-content: center;
-    background: linear-gradient(180deg, #fff, #f8f9fa);
+    background: var(--input);
   }
   .card-slot {
     width: 48px;
     height: 64px;
-    border: 2px dashed #b2bec3;
+    border: 2px dashed var(--border);
     border-radius: 6px;
     display: flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    background: #fff;
+    background: var(--input);
     font-size: 11px;
-    color: #aaa;
+    color: var(--muted);
     transition: all 0.15s;
     position: relative;
   }
-  .card-slot:hover { border-color: #74b9ff; }
+  .card-slot:hover { border-color: var(--link); }
   .card-slot.selected {
     border-style: solid;
-    border-color: #2d3436;
+    border-color: var(--text);
   }
   .card-slot.flop {
-    background: #ffeaa7;
-    border-color: #fdcb6e;
+    background: #493d26;
+    border-color: var(--warn);
   }
-  .card-slot.turn { background: #a0e7e5; border-color: #00cec9; }
-  .card-slot.river { background: #ffbe76; border-color: #e17055; }
+  .card-slot.turn { background: #203e39; border-color: var(--positive); }
+  .card-slot.river { background: #403135; border-color: var(--negative); }
 
+  .card-slot.inactive { cursor: default; border-color: var(--border); }
+  .card-slot.inactive:not(.selected) { opacity: .5; }
+  .card-slot.selected { background: var(--card-face); }
+  .card-slot.inactive.selected { background: #d8d6cf; }
   .card-render {
     font-size: 22px;
     font-weight: bold;
     line-height: 1.1;
     text-align: center;
   }
-  .card-render.red { color: #d63031; }
-  .card-render.black { color: #2d3436; }
+  .card-render.red { color: var(--card-red); }
+  .card-render.black { color: var(--card-black); }
   .card-render .suit-big { font-size: 18px; display: block; }
 
   .board-selector {
     padding: 8px 10px;
-    background: #fafbfc;
-    border-top: 1px solid #e9ecef;
+    background: var(--panel);
+    border-top: 1px solid var(--border);
   }
   .blocker-bar {
     padding: 8px 10px;
-    background: linear-gradient(180deg, #fff, #fff9f0);
-    border-top: 1px solid #fab1a0;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
   }
   .blocker-btn {
     flex: 1;
     padding: 6px 8px;
-    border: 1px solid #e17055;
-    background: #ff7675;
-    color: #fff;
+    border: 1px solid var(--warn);
+    background: #634431;
+    color: var(--text);
     border-radius: 3px;
     cursor: pointer;
     font-size: 11px;
     font-weight: 600;
   }
-  .blocker-btn:hover { background: #d63031; }
+  .blocker-btn:hover { background: #79404a; }
   .blocker-btn.ghost {
-    background: #fff;
-    color: #636e72;
-    border-color: #dfe6e9;
+    background: var(--input);
+    color: var(--muted);
+    border-color: var(--border);
   }
-  .blocker-btn.ghost:hover { background: #f1f3f5; color: #2d3436; }
+  .blocker-btn.ghost:hover { background: var(--surface); color: var(--text); }
   .blocker-btn.flash { animation: syncFlash 0.6s ease-out; }
   .rank-pick, .suit-pick {
     display: flex;
@@ -526,20 +571,22 @@
   }
   .rank-pick button, .suit-pick button {
     width: 26px; height: 26px;
-    border: 1px solid #dfe6e9;
-    background: #fff;
+    border: 1px solid var(--border);
+    background: var(--input);
     border-radius: 3px;
     cursor: pointer;
     font-size: 12px;
     font-weight: 600;
   }
   .rank-pick button.active, .suit-pick button.active {
-    background: #74b9ff;
-    color: #fff;
-    border-color: #0984e3;
+    background: var(--range-raise);
+    color: var(--text);
+    border-color: var(--link);
   }
-  .suit-pick button.s-red.active { background: #d63031; border-color: #d63031; }
-  .suit-pick button.s-black.active { background: #2d3436; border-color: #2d3436; }
+  .suit-pick button.s-red, .suit-pick button.s-black { background: var(--card-face); }
+  .suit-pick button.s-red { color: var(--card-red); }
+  .suit-pick button.s-black { color: var(--card-black); }
+  .suit-pick button.active { box-shadow: inset 0 0 0 2px #326348; }
   .board-stage-tabs {
     display: flex;
     margin-bottom: 6px;
@@ -547,14 +594,14 @@
   .board-stage-tabs button {
     flex: 1;
     padding: 4px;
-    border: 1px solid #dfe6e9;
-    background: #fff;
+    border: 1px solid var(--border);
+    background: var(--input);
     cursor: pointer;
     font-size: 11px;
   }
   .board-stage-tabs button.active {
-    background: #2d3436;
-    color: #fff;
+    background: var(--accent);
+    color: var(--input);
   }
 
   .stats-table {
@@ -564,21 +611,21 @@
   }
   .stats-table th, .stats-table td {
     padding: 5px 8px;
-    border-bottom: 1px solid #e9ecef;
+    border-bottom: 1px solid var(--border);
     text-align: left;
   }
   .stats-table td:last-child {
     text-align: right;
     font-weight: 600;
   }
-  .stats-table .v-0 { color: #b2bec3; }
-  .stats-table .v-low { color: #00b894; }
-  .stats-table .v-mid { color: #fdcb6e; }
-  .stats-table .v-high { color: #d63031; }
+  .stats-table .v-0 { color: var(--muted); }
+  .stats-table .v-low { color: var(--positive); }
+  .stats-table .v-mid { color: var(--warn); }
+  .stats-table .v-high { color: var(--negative); }
   /* 鼠标悬浮时显示手型光标 + 虚线下划线，提示字段可悬停查看说明 */
-  .stats-table th[title] { cursor: help; border-bottom: 1px dotted #74b9ff; }
+  .stats-table th[title] { cursor: help; border-bottom: 1px dotted var(--link); }
   .stats-section-title {
-    background: #ffeaa7;
+    background: #493d26;
     text-align: center;
     font-weight: bold;
     padding: 6px;
@@ -596,36 +643,36 @@
     min-width: 70px;
     padding: 5px 4px;
     font-size: 10px;
-    border: 1px solid #dfe6e9;
-    background: #fff;
+    border: 1px solid var(--border);
+    background: var(--input);
     border-radius: 3px;
     cursor: pointer;
   }
-  .preset-row button:hover { background: #f1f3f5; }
+  .preset-row button:hover { background: var(--surface); }
   .preset-row .preset-save {
     flex: 0 0 28px;
     min-width: 28px;
     padding: 5px 2px;
     font-size: 12px;
-    background: #f1f3f5;
-    border-color: #b2bec3;
+    background: var(--surface);
+    border-color: var(--muted);
   }
   .preset-row .preset-reset {
     flex: 0 0 auto;
     min-width: 60px;
-    background: #ffeaa7;
-    border-color: #fdcb6e;
-    color: #2d3436;
+    background: #493d26;
+    border-color: var(--warn);
+    color: var(--text);
   }
-  .preset-row .preset-reset:hover { background: #fdcb6e; }
+  .preset-row .preset-reset:hover { background: #614e30; }
 
   /* AI Panel */
   .ai-panel {
     width: 100%;
     margin-bottom: 8px;
     padding: 10px;
-    background: linear-gradient(135deg, #f3e7ff 0%, #ffe7f3 100%);
-    border: 1px solid #d4b3ff;
+    background: linear-gradient(135deg, #282737, var(--panel));
+    border: 1px solid #625776;
     border-radius: 6px;
   }
   .ai-row {
@@ -636,16 +683,16 @@
   }
   .ai-row label {
     font-size: 11px;
-    color: #636e72;
+    color: var(--muted);
     min-width: 60px;
     font-weight: 600;
   }
   .ai-row select {
     flex: 1;
     padding: 5px 8px;
-    border: 1px solid #dfe6e9;
+    border: 1px solid var(--border);
     border-radius: 3px;
-    background: #fff;
+    background: var(--input);
     font-size: 12px;
     cursor: pointer;
   }
@@ -661,19 +708,19 @@
     transition: all 0.15s;
   }
   .ai-btn.primary {
-    background: linear-gradient(90deg, #6c5ce7, #a29bfe);
-    color: #fff;
-    border-color: #6c5ce7;
+    background: linear-gradient(90deg, #50406f, #584a7c);
+    color: var(--text);
+    border-color: #8777aa;
   }
   .ai-btn.primary:hover {
-    background: linear-gradient(90deg, #5d4ad8, #9088e8);
+    background: linear-gradient(90deg, #5d4b80, #655586);
   }
   .ai-btn.ghost {
-    background: #fff;
-    color: #636e72;
-    border-color: #dfe6e9;
+    background: var(--input);
+    color: var(--muted);
+    border-color: var(--border);
   }
-  .ai-btn.ghost:hover { background: #f1f3f5; }
+  .ai-btn.ghost:hover { background: var(--surface); }
   .ai-nl-row {
     display: flex;
     gap: 4px;
@@ -682,49 +729,56 @@
   .ai-nl-row input {
     flex: 1;
     padding: 6px 8px;
-    border: 1px solid #dfe6e9;
+    border: 1px solid var(--border);
     border-radius: 4px;
     font-size: 11px;
-    background: #fff;
+    background: var(--input);
   }
   .ai-feedback {
     font-size: 11px;
-    color: #636e72;
+    color: var(--muted);
     margin-top: 6px;
     padding: 6px 8px;
-    background: rgba(255,255,255,0.6);
+    background: var(--input);
     border-radius: 3px;
     min-height: 18px;
     display: none;
   }
   .ai-feedback.show { display: block; }
-  .ai-feedback.success { background: #d4edda; color: #155724; border-left: 3px solid #00b894; }
-  .ai-feedback.warn { background: #fff3cd; color: #856404; border-left: 3px solid #fdcb6e; }
-  .ai-feedback.error { background: #f8d7da; color: #721c24; border-left: 3px solid #d63031; }
-  .ai-feedback.thinking { background: #cfe2ff; color: #084298; border-left: 3px solid #74b9ff; }
+  .ai-feedback.success { background: #213b30; color: var(--positive); border-left: 3px solid var(--positive); }
+  .ai-feedback.warn { background: #403624; color: var(--warn); border-left: 3px solid var(--warn); }
+  .ai-feedback.error { background: #432e35; color: var(--negative); border-left: 3px solid var(--negative); }
+  .ai-feedback.thinking { background: #233b50; color: var(--link); border-left: 3px solid var(--link); }
   .ai-api-panel {
     width: 100%;
     margin-bottom: 8px;
     padding: 8px;
-    background: #f8f9fa;
-    border: 1px dashed #b2bec3;
+    background: var(--panel);
+    border: 1px dashed var(--muted);
     border-radius: 4px;
   }
 
   .footer-hint {
     text-align: center;
-    color: #aaa;
+    color: var(--muted);
     font-size: 11px;
     margin-top: 8px;
   }
 
   /* ===== Tools & Knowledge Section ===== */
   .tools-section {
+    --tool-overlap: #c5b4fa;
+    --tool-blue-bg: color-mix(in srgb, var(--link) 18%, var(--input));
+    --tool-red-bg: color-mix(in srgb, var(--negative) 18%, var(--input));
+    --tool-gold-bg: color-mix(in srgb, var(--warn) 18%, var(--input));
+    --tool-green-bg: color-mix(in srgb, var(--positive) 18%, var(--input));
+    color: var(--text);
+    border: 1px solid var(--border);
     margin-top: 16px;
-    background: #fff;
+    background: var(--panel);
     padding: 12px;
     border-radius: 6px;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+    box-shadow: 0 1px 3px rgba(0,0,0,0.25);
   }
   .tools-header {
     display: flex;
@@ -735,24 +789,24 @@
   .tools-title {
     font-size: 14px;
     font-weight: bold;
-    color: #2d3436;
+    color: var(--text);
   }
   .tools-subtitle {
     font-size: 11px;
-    color: #888;
+    color: var(--muted);
   }
   .tools-tabs {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
-    border-bottom: 2px solid #f1f3f5;
+    border-bottom: 2px solid var(--border);
     margin-bottom: 14px;
   }
   .tools-tabs button {
     padding: 8px 14px;
     border: none;
     background: transparent;
-    color: #636e72;
+    color: var(--muted);
     cursor: pointer;
     font-size: 12px;
     font-weight: 600;
@@ -761,12 +815,12 @@
     transition: all 0.15s;
   }
   .tools-tabs button:hover {
-    color: #2d3436;
-    background: #f8f9fa;
+    color: var(--text);
+    background: var(--surface);
   }
   .tools-tabs button.active {
-    color: #0984e3;
-    border-bottom-color: #0984e3;
+    color: var(--accent);
+    border-bottom-color: var(--accent);
   }
   .tool-panel {
     display: none;
@@ -780,42 +834,42 @@
     font-size: 12px;
   }
   .ref-table th {
-    background: #f1f3f5;
+    background: var(--surface);
     padding: 6px 8px;
     text-align: left;
-    border-bottom: 2px solid #dfe6e9;
+    border-bottom: 2px solid var(--border);
     position: sticky;
     top: 0;
     cursor: pointer;
     user-select: none;
   }
-  .ref-table th:hover { background: #dfe6e9; }
+  .ref-table th:hover { background: var(--border); }
   .ref-table td {
     padding: 4px 8px;
-    border-bottom: 1px solid #f1f3f5;
+    border-bottom: 1px solid var(--border);
   }
-  .ref-table tr:hover td { background: #f8f9fa; }
-  .ref-table .rank-num { color: #888; font-size: 11px; width: 30px; }
+  .ref-table tr:hover td { background: var(--surface); }
+  .ref-table .rank-num { color: var(--muted); font-size: 11px; width: 30px; }
   .ref-table .hand-cell {
     font-weight: bold;
     font-family: monospace;
     font-size: 13px;
   }
-  .ref-table .hand-cell.suited { color: #0984e3; }
-  .ref-table .hand-cell.offsuit { color: #2d3436; }
-  .ref-table .hand-cell.pair { color: #d63031; }
+  .ref-table .hand-cell.suited { color: var(--link); }
+  .ref-table .hand-cell.offsuit { color: var(--text); }
+  .ref-table .hand-cell.pair { color: var(--negative); }
   .ref-table .num-cell { text-align: right; font-variant-numeric: tabular-nums; }
   .ref-table .bar-cell { width: 30%; }
   .ref-table .bar {
     height: 12px;
-    background: linear-gradient(90deg, #d63031, #fdcb6e, #00b894);
+    background: linear-gradient(90deg, var(--negative), var(--warn), var(--positive));
     border-radius: 2px;
     min-width: 1px;
   }
   .table-scroll {
     max-height: 500px;
     overflow-y: auto;
-    border: 1px solid #e9ecef;
+    border: 1px solid var(--border);
     border-radius: 4px;
   }
 
@@ -826,15 +880,15 @@
     gap: 14px;
   }
   .calc-card {
-    background: #f8f9fa;
+    background: var(--surface);
     padding: 14px;
     border-radius: 6px;
-    border: 1px solid #e9ecef;
+    border: 1px solid var(--border);
   }
   .calc-card h4 {
     font-size: 13px;
     margin-bottom: 10px;
-    color: #2d3436;
+    color: var(--text);
   }
   .calc-input-row {
     display: flex;
@@ -844,14 +898,19 @@
   }
   .calc-input-row label {
     font-size: 12px;
-    color: #636e72;
+    color: var(--muted);
     min-width: 90px;
   }
-  .calc-input-row input {
-    flex: 1;
-    padding: 6px 8px;
-    border: 1px solid #dfe6e9;
+  .tools-section :is(input:not([type="checkbox"]), select) {
+    background: var(--input);
+    color: var(--text);
+    border: 1px solid var(--border);
     border-radius: 3px;
+  }
+  .calc-input-row :is(input, select) {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 8px;
     font-size: 13px;
   }
   .rand-row {
@@ -860,43 +919,59 @@
     align-items: center;
     margin: -4px 0 8px 98px;
   }
+  .calc-btn {
+    width: 100%; margin-top: 8px; padding: 10px;
+    border: 0; border-radius: 4px;
+    background: var(--accent); color: var(--page);
+    cursor: pointer; font: inherit; font-weight: 600;
+  }
+  .calc-btn:hover { filter: brightness(1.08); }
+  .position-toggle button, #mevAddStreet, .mev-del {
+    padding: 5px 10px; border: 1px solid var(--border); border-radius: 4px;
+    background: var(--input); color: var(--text); cursor: pointer; font: inherit;
+  }
+  .position-toggle button.active, .position-toggle button:hover, #mevAddStreet:hover {
+    color: var(--accent); border-color: currentColor; background: var(--tool-green-bg);
+  }
+  .mev-del { color: var(--negative); }
+  .mev-del:hover { border-color: currentColor; background: var(--tool-red-bg); }
   .rand-btn {
     font-size: 11px;
     padding: 3px 8px;
-    border: 1px solid #dfe6e9;
+    border: 1px solid var(--border);
     border-radius: 3px;
-    background: #fff;
-    color: #636e72;
+    background: var(--panel);
+    color: var(--muted);
     cursor: pointer;
     font-family: inherit;
     line-height: 1.4;
   }
-  .rand-btn:hover { background: #74b9ff; border-color: #74b9ff; color: #fff; }
+  .rand-btn:hover { background: var(--tool-blue-bg); border-color: var(--link); color: var(--link); }
   .rand-btn:active { transform: translateY(1px); }
   .rand-btn.flash { animation: syncFlash 0.6s ease-out; }
   .calc-result {
     margin-top: 10px;
     padding: 10px;
-    background: #fff;
+    background: var(--panel);
     border-radius: 4px;
-    border-left: 4px solid #74b9ff;
+    border-left: 4px solid var(--link);
   }
   .calc-result .result-label {
     font-size: 11px;
-    color: #888;
+    color: var(--muted);
     margin-bottom: 2px;
   }
   .calc-result .result-value {
     font-size: 18px;
     font-weight: bold;
-    color: #2d3436;
+    color: var(--text);
   }
-  .calc-result.good { border-left-color: #00b894; }
-  .calc-result.warn { border-left-color: #fdcb6e; }
-  .calc-result.bad { border-left-color: #d63031; }
+  .calc-result.good { border-left-color: var(--positive); }
+  .calc-result.warn { border-left-color: var(--warn); }
+  .calc-result.bad { border-left-color: var(--negative); }
   .calc-formula {
     font-size: 11px;
-    color: #888;
+    color: var(--muted);
     margin-top: 6px;
     font-style: italic;
   }
@@ -909,15 +984,15 @@
   }
   .outs-option {
     padding: 8px;
-    border: 2px solid #dfe6e9;
-    background: #fff;
+    border: 2px solid var(--border);
+    background: var(--panel);
     border-radius: 4px;
     cursor: pointer;
     font-size: 11px;
     text-align: center;
   }
-  .outs-option:hover { border-color: #74b9ff; }
-  .outs-option.selected { border-color: #0984e3; background: #d6ecff; font-weight: bold; }
+  .outs-option:hover { border-color: var(--link); }
+  .outs-option.selected { border-color: var(--link); background: var(--tool-blue-bg); font-weight: bold; }
 
   /* Position clock */
   .position-clock {
@@ -935,9 +1010,9 @@
   .position-table .table-shape {
     position: absolute;
     inset: 30px;
-    background: linear-gradient(135deg, #2d7a2d, #1e5e1e);
+    background: linear-gradient(135deg, #23564a, #16352e);
     border-radius: 80px;
-    border: 6px solid #5d3a1e;
+    border: 6px solid var(--border);
     box-shadow: 0 4px 12px rgba(0,0,0,0.2);
   }
   .position-table .table-shape::after {
@@ -953,8 +1028,8 @@
     position: absolute;
     width: 50px; height: 50px;
     border-radius: 50%;
-    background: #fff;
-    border: 3px solid #2d3436;
+    background: var(--panel);
+    border: 3px solid var(--border);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -967,15 +1042,15 @@
     transition: all 0.15s;
   }
   .position-seat:hover { transform: translate(-50%, -50%) scale(1.1); z-index: 5; }
-  .position-seat.dealer { background: #fdcb6e; border-color: #e17055; }
-  .position-seat.blinds { background: #74b9ff; border-color: #0984e3; color: #fff; }
-  .position-seat.utg { background: #d63031; border-color: #b32425; color: #fff; }
-  .position-seat.late { background: #00b894; border-color: #019875; color: #fff; }
-  .position-seat.active { box-shadow: 0 0 0 4px #ffeaa7, 0 0 0 6px #fdcb6e; }
+  .position-seat.dealer { background: var(--tool-gold-bg); border-color: var(--warn); color: var(--warn); }
+  .position-seat.blinds { background: var(--tool-blue-bg); border-color: var(--link); color: var(--link); }
+  .position-seat.utg { background: var(--tool-red-bg); border-color: var(--negative); color: var(--negative); }
+  .position-seat.late { background: var(--tool-green-bg); border-color: var(--positive); color: var(--positive); }
+  .position-seat.active { box-shadow: 0 0 0 3px var(--input), 0 0 0 5px var(--text); }
   .position-info {
     margin-top: 14px;
     padding: 12px;
-    background: #f8f9fa;
+    background: var(--surface);
     border-radius: 4px;
     font-size: 12px;
     line-height: 1.5;
@@ -996,24 +1071,25 @@
   }
   .pushfold-table th, .pushfold-table td {
     padding: 5px 6px;
-    border: 1px solid #e9ecef;
+    border: 1px solid var(--border);
     text-align: center;
   }
-  .pushfold-table th { background: #2d3436; color: #fff; font-weight: 600; }
-  .pushfold-table td.push { background: #d6ecff; color: #0984e3; font-weight: bold; }
-  .pushfold-table td.fold { background: #f1f3f5; color: #888; }
-  .pushfold-table td.shove { background: #ffcccc; color: #d63031; font-weight: bold; }
-  .pushfold-table td.selected-pf { outline: 3px solid #fdcb6e; }
+  .pushfold-table th { background: var(--surface); color: var(--text); font-weight: 600; }
+  .pushfold-table td.push { background: var(--tool-blue-bg); color: var(--link); font-weight: bold; }
+  .pushfold-table td.fold { background: var(--input); color: var(--muted); }
+  .pushfold-table td.shove { background: var(--tool-red-bg); color: var(--negative); font-weight: bold; }
+  .pushfold-table td.selected-pf { outline: 3px solid var(--warn); }
 
   /* ============================================================
      Tool: Range vs Range Visualizer
      ============================================================ */
   .rangeviz-grid {
     display: grid;
+    width: max-content;
     grid-template-columns: repeat(13, 26px);
     grid-template-rows: repeat(13, 26px);
     gap: 1px;
-    background: #fff;
+    background: var(--panel);
     margin: 0 auto;
   }
   .rangeviz-cell {
@@ -1026,11 +1102,12 @@
     transition: filter 0.1s;
     position: relative;
   }
-  .rangeviz-cell.r-none      { background: #f1f3f5; color: #adb5bd; }
-  .rangeviz-cell.r-hero      { background: #74b9ff; color: #2d3436; }
-  .rangeviz-cell.r-villain   { background: #ff7675; color: #2d3436; }
-  .rangeviz-cell.r-both      { background: #a29bfe; color: #2d3436; }
-  .rangeviz-cell:hover { filter: brightness(1.15); outline: 2px solid #2d3436; z-index: 2; }
+  .rangeviz-cell.r-none, .swatch.r-none { background: var(--input); color: var(--muted); }
+  .rangeviz-cell.r-hero, .swatch.r-hero { background: var(--tool-blue-bg); color: var(--link); }
+  .rangeviz-cell.r-villain, .swatch.r-villain { background: var(--tool-red-bg); color: var(--negative); }
+  .rangeviz-cell.r-both, .swatch.r-both { background: color-mix(in srgb, var(--tool-overlap) 22%, var(--input)); color: var(--tool-overlap); }
+  .rangeviz-cell:hover { filter: brightness(1.15); outline: 2px solid var(--text); z-index: 2; }
+  #rvNotice:not(:empty) { color: var(--warn); margin-block: 8px; }
   .rangeviz-legend {
     display: flex;
     gap: 10px;
@@ -1043,6 +1120,7 @@
   .rangeviz-legend .swatch {
     display: inline-block;
     width: 14px; height: 14px;
+    border: 1px solid currentColor;
     border-radius: 2px;
   }
 
@@ -1066,21 +1144,21 @@
     justify-content: center;
     font-size: 16px;
     font-weight: 700;
-    box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    background: #f4f1e8;
+    color: #14181a;
+    border: 1px solid var(--border);
+    box-shadow: 0 2px 4px rgba(0,0,0,0.25);
   }
-  .board-card.s-s { background: #fff; color: #2d3436; border: 1px solid #dfe6e9; }
-  .board-card.s-h { background: #fff; color: #d63031; border: 1px solid #fab1a0; }
-  .board-card.s-d { background: #fff; color: #0984e3; border: 1px solid #74b9ff; }
-  .board-card.s-c { background: #fff; color: #2d3436; border: 1px solid #b2bec3; }
+  .board-card.s-h, .board-card.s-d { color: #a4152a; }
   .board-empty {
     width: 44px;
     height: 60px;
-    border: 2px dashed #dfe6e9;
+    border: 2px dashed var(--border);
     border-radius: 4px;
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #b2bec3;
+    color: var(--muted);
     font-size: 20px;
   }
   .texture-badge {
@@ -1091,11 +1169,11 @@
     font-weight: 700;
     letter-spacing: 1px;
   }
-  .texture-dry    { background: #d6ecff; color: #0984e3; }
-  .texture-medium { background: #fff3cd; color: #856404; }
-  .texture-wet    { background: #ffcccc; color: #d63031; }
-  .texture-paired { background: #e0e0e0; color: #2d3436; }
-  .texture-mono   { background: #fab1a0; color: #d63031; }
+  .texture-dry    { background: var(--tool-blue-bg); color: var(--link); }
+  .texture-medium { background: var(--tool-gold-bg); color: var(--warn); }
+  .texture-wet    { background: var(--tool-red-bg); color: var(--negative); }
+  .texture-paired { background: var(--surface); color: var(--text); }
+  .texture-mono   { background: var(--tool-red-bg); color: var(--negative); }
 
   /* ============================================================
      Tool: Equity Distribution Histogram
@@ -1110,25 +1188,25 @@
   .eqhist-label {
     width: 50px;
     text-align: right;
-    color: #636e72;
+    color: var(--muted);
     flex-shrink: 0;
   }
   .eqhist-track {
     flex: 1;
     height: 18px;
-    background: #f1f3f5;
+    background: var(--input);
     border-radius: 2px;
     overflow: hidden;
   }
   .eqhist-fill {
     height: 100%;
-    background: linear-gradient(to right, #d63031 0%, #fdcb6e 50%, #00b894 100%);
+    background: linear-gradient(to right, var(--negative) 0%, var(--warn) 50%, var(--positive) 100%);
     border-radius: 2px;
     transition: width 0.3s;
   }
   .eqhist-count {
     width: 80px;
-    color: #2d3436;
+    color: var(--text);
     font-weight: 600;
     flex-shrink: 0;
   }
@@ -1145,30 +1223,30 @@
 
   /* Knowledge card */
   .knowledge-card {
-    background: #f8f9fa;
+    background: var(--surface);
     padding: 14px;
     border-radius: 6px;
-    border-left: 4px solid #74b9ff;
+    border-left: 4px solid var(--link);
     margin-bottom: 12px;
   }
   .knowledge-card h4 {
     font-size: 13px;
     margin-bottom: 6px;
-    color: #2d3436;
+    color: var(--text);
   }
   .knowledge-card ul {
     margin-left: 20px;
     font-size: 12px;
     line-height: 1.7;
-    color: #2d3436;
+    color: var(--text);
   }
   .knowledge-card .formula {
-    background: #fff;
+    background: var(--panel);
     padding: 8px 10px;
     border-radius: 4px;
     font-family: monospace;
     font-size: 12px;
-    color: #0984e3;
+    color: var(--link);
     margin: 6px 0;
   }
   .stat-grid {
@@ -1178,20 +1256,20 @@
     margin-top: 10px;
   }
   .stat-tile {
-    background: #fff;
+    background: var(--panel);
     padding: 10px;
     border-radius: 4px;
-    border: 1px solid #e9ecef;
+    border: 1px solid var(--border);
     text-align: center;
   }
   .stat-tile .stat-num {
     font-size: 20px;
     font-weight: bold;
-    color: #0984e3;
+    color: var(--link);
   }
   .stat-tile .stat-lbl {
     font-size: 10px;
-    color: #888;
+    color: var(--muted);
     margin-top: 2px;
   }
 
@@ -1203,29 +1281,29 @@
   }
   .bet-scenario {
     padding: 10px;
-    background: #fff;
-    border: 1px solid #e9ecef;
+    background: var(--surface);
+    border: 1px solid var(--border);
     border-radius: 4px;
   }
   .bet-scenario .bs-title {
     font-weight: bold;
-    color: #0984e3;
+    color: var(--link);
     font-size: 12px;
     margin-bottom: 4px;
   }
   .bet-scenario .bs-detail {
     font-size: 11px;
-    color: #636e72;
+    color: var(--muted);
     line-height: 1.5;
   }
 
   /* Context menu */
   .ctx-menu {
     position: fixed;
-    background: #fff;
-    border: 1px solid #dfe6e9;
+    background: var(--panel);
+    border: 1px solid var(--border);
     border-radius: 4px;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+    box-shadow: 0 4px 12px rgba(0,0,0,0.48);
     padding: 4px 0;
     z-index: 200;
     min-width: 110px;
@@ -1235,23 +1313,42 @@
     padding: 6px 12px;
     cursor: pointer;
   }
-  .ctx-menu div:hover { background: #f1f3f5; }
-  .ctx-menu .sep { border-top: 1px solid #e9ecef; margin: 4px 0; padding: 0; }
-  .ctx-menu .danger { color: #d63031; }
+  .ctx-menu div:hover { background: var(--surface); }
+  .ctx-menu [data-action]:where(:not(.danger))::before {
+    content: "";
+    display: inline-block;
+    width: 9px; height: 9px;
+    margin-right: 6px;
+    border-radius: 2px;
+    background: var(--range-fold);
+    border: 1px solid var(--border);
+  }
+  .ctx-menu [data-action="raise"]::before { background: var(--range-raise); }
+  .ctx-menu [data-action="call"]::before { background: var(--range-call); }
+  .ctx-menu [data-action="allin"]::before { background: var(--range-allin); }
+  .ctx-menu .sep { border-top: 1px solid var(--border); margin: 4px 0; padding: 0; }
+  .ctx-menu .danger { color: var(--negative); }
 
   /* Modal */
   .modal-bg {
     position: fixed;
     inset: 0;
-    background: rgba(0,0,0,0.4);
+    background: rgba(0,0,0,0.68);
     display: none;
     align-items: center;
     justify-content: center;
     z-index: 100;
   }
   .modal-bg.show { display: flex; }
+  .board-section, #modalBg {
+    --card-face: #f4f1e8;
+    --card-red: #a4152a;
+    --card-black: #14181a;
+  }
   .modal {
-    background: #fff;
+    border: 1px solid var(--border);
+    color: var(--text);
+    background: var(--panel);
     border-radius: 8px;
     padding: 16px;
     min-width: 320px;
@@ -1266,18 +1363,19 @@
   }
   .picker-ranks button {
     width: 36px; height: 36px;
-    border: 2px solid #dfe6e9;
-    background: #fff;
+    border: 2px solid var(--border);
+    background: var(--panel);
     border-radius: 4px;
     cursor: pointer;
     font-weight: bold;
     font-size: 14px;
   }
-  .picker-ranks button:hover { background: #f1f3f5; }
+  .picker-ranks button, .modal-actions button { color: var(--text); }
+  .picker-ranks button:hover { background: var(--surface); }
   .picker-ranks button.selected {
-    background: #74b9ff;
-    color: #fff;
-    border-color: #0984e3;
+    background: #275d84;
+    color: var(--text);
+    border-color: var(--link);
   }
   .picker-suits {
     display: grid;
@@ -1292,8 +1390,8 @@
     justify-content: center;
     width: 100%;
     height: 84px;
-    border: 2px solid #dfe6e9;
-    background: #fff;
+    border: 2px solid var(--border);
+    background: var(--card-face);
     border-radius: 8px;
     cursor: pointer;
     font-weight: bold;
@@ -1315,20 +1413,13 @@
     font-weight: 600;
   }
   .picker-suits button.suit-spade,
-  .picker-suits button.suit-club { color: #2d3436; }
+  .picker-suits button.suit-club { color: var(--card-black); }
   .picker-suits button.suit-heart,
-  .picker-suits button.suit-diamond { color: #d63031; }
-  .picker-suits button.selected.suit-spade,
-  .picker-suits button.selected.suit-club {
-    background: #2d3436;
-    border-color: #2d3436;
-    color: #fff;
-  }
-  .picker-suits button.selected.suit-heart,
-  .picker-suits button.selected.suit-diamond {
-    background: #d63031;
-    border-color: #d63031;
-    color: #fff;
+  .picker-suits button.suit-diamond { color: var(--card-red); }
+  .picker-suits button.selected {
+    background: #d4eadc;
+    border-color: #326348;
+    box-shadow: inset 0 0 0 2px #326348;
   }
   .picker-suits button.suit-spade .suit-bg,
   .picker-suits button.suit-club .suit-bg { background: rgba(45, 52, 54, 0.06); }
@@ -1353,7 +1444,7 @@
     grid-template-columns: 36px repeat(13, 1fr);
     gap: 3px;
     margin-bottom: 12px;
-    background: #f8f9fa;
+    background: var(--panel);
     padding: 8px;
     border-radius: 4px;
   }
@@ -1364,13 +1455,20 @@
     font-size: 18px;
     font-weight: bold;
   }
-  .board-grid-picker .row-label.red { color: #d63031; }
-  .board-grid-picker .row-label.black { color: #2d3436; }
+  .board-grid-picker .row-label.red { color: var(--card-red); }
+  .board-grid-picker .row-label.black { color: var(--card-black); }
+  .board-grid-picker .row-label:is(.red, .black), #boardSelectedDisplay span {
+    background: var(--card-face);
+    border-radius: 3px;
+  }
+  #boardSelectedDisplay span { padding: 1px 4px; }
+  #boardSelectedDisplay .red { color: var(--card-red); }
+  #boardSelectedDisplay .black { color: var(--card-black); }
   .board-card-btn {
     aspect-ratio: 1;
     min-height: 32px;
-    border: 1px solid #dfe6e9;
-    background: #fff;
+    border: 1px solid var(--border);
+    background: var(--card-face);
     border-radius: 4px;
     cursor: pointer;
     font-size: 13px;
@@ -1381,37 +1479,36 @@
     position: relative;
     transition: all 0.1s;
   }
-  .board-card-btn.red { color: #d63031; }
-  .board-card-btn.black { color: #2d3436; }
+  .board-card-btn.red { color: var(--card-red); }
+  .board-card-btn.black { color: var(--card-black); }
   .board-card-btn.available:hover {
     background: #fff3bf;
-    border-color: #fdcb6e;
+    border-color: var(--warn);
     transform: scale(1.08);
   }
   .board-card-btn.assigned {
-    background: #74b9ff;
-    color: #fff;
-    border-color: #0984e3;
+    background: #d4eadc;
+    border-color: #326348;
+    box-shadow: inset 0 0 0 1px #326348;
     cursor: pointer;
   }
   .board-card-btn.assigned:hover {
-    background: #d63031;
-    border-color: #d63031;
+    background: #f3dcd9;
+    border-color: #91404b;
   }
   .board-card-btn.used-other {
-    background: #fab1a0;
-    color: #fff;
-    border-color: #e17055;
+    background: #cdcac4;
+    border-color: var(--border);
     cursor: not-allowed;
-    opacity: 0.5;
+    text-decoration: line-through;
   }
   .board-card-btn .slot-badge {
     position: absolute;
     top: 1px; right: 3px;
     font-size: 9px;
     font-weight: bold;
-    background: #fff;
-    color: #0984e3;
+    background: #264532;
+    color: var(--text);
     width: 12px;
     height: 12px;
     border-radius: 50%;
@@ -1423,7 +1520,7 @@
   .board-selected-display {
     font-size: 13px;
     padding: 8px 10px;
-    background: #f1f3f5;
+    background: var(--surface);
     border-radius: 4px;
     margin-bottom: 8px;
     text-align: center;
@@ -1436,12 +1533,12 @@
   }
   .modal-actions button {
     padding: 5px 12px;
-    border: 1px solid #dfe6e9;
-    background: #fff;
+    border: 1px solid var(--border);
+    background: var(--panel);
     border-radius: 3px;
     cursor: pointer;
   }
-  .modal-actions .ok { background: #74b9ff; color: #fff; border-color: #0984e3; }
+  .modal-actions .ok { background: #275d84; color: var(--text); border-color: var(--link); }
 /* ===== Battle table and controls ===== */
 .battle-stage {
   display: grid;
@@ -1484,36 +1581,36 @@
 .board-display {
   font-family: 'Courier New', monospace;
   font-size: 13px;
-  color: #74b9ff;
+  color: var(--link);
   margin-left: 6px;
 }
 .battle-action-btn {
   flex: 1;
   min-width: 90px;
   padding: 10px 14px;
-  border: 2px solid rgba(255,255,255,0.2);
+  border: 2px solid var(--border);
   border-radius: 5px;
-  background: rgba(255,255,255,0.08);
-  color: #dfe6e9;
+  background: var(--surface);
+  color: var(--text);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.15s;
 }
 .battle-action-btn:hover:not(:disabled) {
-  background: rgba(255,255,255,0.15);
-  border-color: rgba(255,255,255,0.4);
+  background: color-mix(in srgb, var(--surface) 85%, var(--text));
+  border-color: var(--text);
   transform: translateY(-1px);
 }
 .battle-action-btn:disabled {
-  opacity: 0.4;
+  opacity: .6;
   cursor: not-allowed;
 }
-.battle-action-btn.fold { border-color: #636e72; }
-.battle-action-btn.call { border-color: #fdcb6e; }
-.battle-action-btn.raise { border-color: #74b9ff; }
-.battle-action-btn.reraise { border-color: #00b894; }
-.battle-action-btn.allin { border-color: #d63031; background: rgba(214,48,49,0.15); }
+.battle-action-btn.fold { border-color: var(--muted); }
+.battle-action-btn.call { border-color: var(--warn); }
+.battle-action-btn.raise { border-color: var(--link); }
+.battle-action-btn.reraise { border-color: var(--positive); }
+.battle-action-btn.allin { border-color: var(--negative); background: rgba(214,48,49,0.15); }
 .battle-action-btn.allin:hover:not(:disabled) {
   background: rgba(214,48,49,0.3);
 }
@@ -1521,20 +1618,20 @@
   padding: 8px 16px;
   border: none;
   border-radius: 5px;
-  background: #74b9ff;
-  color: #fff;
+  background: var(--accent);
+  color: var(--input);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
 }
-.battle-btn:hover:not(:disabled) { background: #5fa8e8; }
-.battle-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.battle-btn:hover:not(:disabled) { filter: brightness(1.12); }
+.battle-btn:disabled { opacity: .6; cursor: not-allowed; }
 .battle-btn.ghost {
-  background: transparent;
-  border: 1px solid rgba(255,255,255,0.3);
-  color: #dfe6e9;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
 }
-.battle-btn.ghost:hover:not(:disabled) { background: rgba(255,255,255,0.08); }
+.battle-btn.ghost:hover:not(:disabled) { border-color: var(--accent); }
 /* ===== Battle 2D table ===== */
 .battle-table-wrap {
   grid-column: 1 / -1;
@@ -1568,12 +1665,12 @@
   top: 50%; left: 50%;
   transform: translate(-50%, -50%);
   text-align: center;
-  color: #dfe6e9;
+  color: var(--text);
   z-index: 2;
 }
 .battle-table-pot {
   font-size: 12px;
-  color: #ffeaa7;
+  color: var(--warn);
   background: rgba(0,0,0,0.5);
   padding: 3px 10px;
   border-radius: 12px;
@@ -1598,7 +1695,7 @@
 }
 .battle-table-board-empty {
   font-size: 10px;
-  color: #74b9ff;
+  color: var(--link);
   font-style: italic;
 }
 .battle-seat {
@@ -1608,7 +1705,7 @@
   border: 2px solid #5d3a1f;
   border-radius: 8px;
   padding: 5px 8px;
-  color: #dfe6e9;
+  color: var(--text);
   font-size: 10px;
   min-width: 70px;
   max-width: 100px;
@@ -1617,30 +1714,30 @@
   transition: all 0.2s ease;
 }
 .battle-seat.hero {
-  border-color: #74b9ff;
-  background: rgba(116,185,255,0.18);
+  border-color: var(--link);
+  background: color-mix(in srgb, var(--input) 85%, var(--link));
   box-shadow: 0 0 12px rgba(116,185,255,0.6);
 }
 .battle-seat.folded {
   opacity: 0.45;
-  border-color: #636e72;
+  border-color: var(--muted);
   filter: grayscale(0.5);
 }
 .battle-seat .seat-name {
   font-weight: 700;
   font-size: 11px;
-  color: #ffeaa7;
+  color: var(--warn);
   margin-bottom: 2px;
 }
 .battle-seat.hero .seat-name {
-  color: #74b9ff;
+  color: var(--link);
 }
 .battle-seat.hero .seat-name::after {
   content: ' ★';
 }
 .battle-seat .seat-stack {
   font-size: 9px;
-  color: #b2bec3;
+  color: var(--muted);
 }
 .battle-seat .seat-action {
   font-size: 9px;
@@ -1649,14 +1746,14 @@
   border-radius: 3px;
   font-weight: 600;
 }
-.battle-seat .seat-action.fold { background: rgba(99,110,114,0.4); color: #b2bec3; }
-.battle-seat .seat-action.call { background: rgba(253,203,110,0.3); color: #fdcb6e; }
+.battle-seat .seat-action.fold { background: rgba(99,110,114,0.4); color: var(--muted); }
+.battle-seat .seat-action.call { background: rgba(253,203,110,0.3); color: var(--warn); }
 .battle-seat .seat-action.raise,
-.battle-seat .seat-action.bet { background: rgba(116,185,255,0.3); color: #74b9ff; }
+.battle-seat .seat-action.bet { background: rgba(116,185,255,0.3); color: var(--link); }
 .battle-seat .seat-action.reraise,
-.battle-seat .seat-action.threebet { background: rgba(0,184,148,0.3); color: #00b894; }
+.battle-seat .seat-action.threebet { background: rgba(0,184,148,0.3); color: var(--positive); }
 .battle-seat .seat-action.allin,
-.battle-seat .seat-action.all-in { background: rgba(214,48,49,0.4); color: #ff7675; }
+.battle-seat .seat-action.all-in { background: rgba(214,48,49,0.4); color: var(--negative); }
 .battle-seat .seat-cards {
   margin-top: 3px;
   display: flex;
@@ -1671,7 +1768,7 @@
 }
 .battle-seat .seat-empty-cards {
   font-size: 9px;
-  color: #636e72;
+  color: var(--muted);
   margin-top: 3px;
   font-style: italic;
 }
@@ -1681,7 +1778,7 @@
   justify-content: center;
   margin-top: 8px;
   font-size: 10px;
-  color: #b2bec3;
+  color: var(--muted);
   flex-wrap: wrap;
 }
 .battle-table-legend .lg-item {
@@ -1699,77 +1796,85 @@
 /* ===== Auto-battle (AI vs user) ===== */
 .auto-battle-wrap {
   max-width:1440px; margin:0 auto; padding:clamp(12px,2vw,28px);
-  background:#14252a; color:#edf5f3; border-radius:12px; line-height:1.5;
+  background:var(--page); color:var(--text); border-radius:12px; line-height:1.5;
 }
 .arena-header { display:flex; justify-content:space-between; gap:18px; align-items:flex-start; margin-bottom:16px; }
 .arena-header h1 { font-size:clamp(22px,3vw,32px); letter-spacing:.03em; }
-.arena-header p, .arena-deal-hint, .arena-coach-hint { color:#c1d1cf; }
-.arena-connection { max-width:42em; padding-left:12px; border-left:3px solid #67d6b7; overflow-wrap:anywhere; }
-.arena-connection .ab-engine { font-weight:600; color:#9fe8d5; }
+.arena-header p, .arena-deal-hint, .arena-coach-hint { color:var(--muted); }
+.arena-connection { max-width:42em; padding-left:12px; border-left:3px solid var(--accent); overflow-wrap:anywhere; }
+.arena-connection .ab-engine { font-weight:600; color:var(--accent); }
 .arena-connection .ab-history { margin:0; }
-.arena-settings, .arena-play, .arena-review > * { padding:14px; border:1px solid #395057; border-radius:8px; background:#203238; }
+.arena-settings, .arena-play, .arena-review > * { padding:14px; border:1px solid var(--border); border-radius:8px; background:var(--panel); }
 .auto-battle-controls { display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; }
 .arena-field { display:flex; align-items:center; gap:6px; min-width:0; }
-.arena-field label { color:#cedbd9; font-size:12px; white-space:nowrap; }
-.arena-field select { min-height:40px; padding:4px 10px; border:1px solid #67817f; border-radius:5px; background:#18282d; color:#fff; font:inherit; }
+.arena-field label { color:var(--muted); font-size:12px; white-space:nowrap; }
+.arena-field select { min-height:40px; }
 .arena-hand-controls { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
 .arena-hand-controls button { min-height:40px; }
-#abStartBtn { background:#97e9c8; color:#123d33; }
+#abStartBtn { background:var(--accent); color:var(--input); }
 .arena-deal-hint { margin-top:10px; font-size:13px; }
-#abSaveStatus, #abHistoryStatus { color:#c1d1cf; font-size:13px; }
-#abSavedHistory { margin-top:14px; padding:10px 14px; border:1px solid #395057; border-radius:8px; background:#203238; overflow-wrap:anywhere; }
+#abSaveStatus, #abHistoryStatus { color:var(--muted); font-size:13px; }
+#abSavedHistory { margin-top:14px; padding:10px 14px; border:1px solid var(--border); border-radius:8px; background:var(--panel); overflow-wrap:anywhere; }
 #abSavedHistory summary { font-weight:650; }
+#abRoundPanel { padding:12px; background:var(--surface); border:1px solid var(--border); border-radius:8px; }
+#abRoundTitle { margin:8px 0; font-weight:600; }
+#abRoundSheet, #abRoundsList { overflow-x:auto; }
+#abRoundSync { color:var(--warn); }
+#arenaPage :is(select,input:not([type=range])), #abNotebookPractice input { padding:6px 8px; border:1px solid var(--border); border-radius:5px; background:var(--input); color:var(--text); font:inherit; }
+#arenaPage :is(select,input):disabled, #statsPage :is(select,input):disabled { opacity:.65; cursor:not-allowed; }
 .ab-round-table { border-collapse:collapse; width:100%; max-width:600px; font-variant-numeric:tabular-nums; font-size:.9rem; }
-.ab-round-table th,.ab-round-table td { padding:.35rem; border-bottom:1px solid #475569; text-align:right; }
+.ab-round-table th,.ab-round-table td { padding:.35rem; border-bottom:1px solid var(--border); text-align:right; }
 .ab-round-table :is(th,td):first-child { text-align:left; }
 #abRoundPanel[hidden],#abRoundRetry[hidden] { display:none; }
 #abRoundPanel input,#abModelSettings input { max-width:12em; }
-#abModelSettings fieldset { margin:8px 0; min-width:0; border:1px solid #465954; border-radius:6px; }
+#abModelSettings fieldset { margin:8px 0; min-width:0; padding:8px 12px; background:var(--surface); border:1px solid var(--border); border-radius:6px; }
 #abModelSettings legend { padding:0 5px; font-weight:600; }
 #abModelSettings select { max-width:100%; }
 #abRoundSync:empty { display:none; }
 .ab-replay-controls { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:8px 0; }
 .ab-history-window { display:grid; grid-template-columns:minmax(170px,23%) minmax(0,1fr); gap:12px; margin-top:8px; align-items:start; }
-#abHistoryBrowse, #abHistoryReplay, #abReplayPlaceholder { min-width:0; padding:12px; border:1px solid #365052; border-radius:8px; background:#152326; }
+#abHistoryBrowse, #abHistoryReplay, #abReplayPlaceholder { min-width:0; padding:12px; border:1px solid var(--border); border-radius:8px; background:var(--panel); }
 #abHistoryBrowse h3, #abHistoryReplay h3 { margin:0; font-size:15px; }
-#abReplayPlaceholder { margin:0; color:#abc2c0; }
+#abReplayPlaceholder { margin:0; color:var(--muted); }
 #abHistoryList, #abReplaySeats { list-style:none; padding:0; margin:0; }
 #abHistoryList { max-height:32rem; overflow-y:auto; }
-#abHistoryList button { display:block; width:100%; padding:8px; margin:3px 0; text-align:start; font:inherit; font-size:13px; color:inherit; background:#213336; border:1px solid #395254; border-radius:5px; cursor:pointer; }
-#abHistoryList button[aria-current=true], #abReplayStreets button[aria-current=step] { border-color:#70dec0; background:#23473e; }
-#abHistoryList small, #abHistoryReplay header small { color:#9eb9b6; }
+#abHistoryList button { display:block; width:100%; padding:8px; margin:3px 0; text-align:start; font:inherit; font-size:13px; color:inherit; background:var(--surface); border:1px solid var(--border); border-radius:5px; cursor:pointer; }
+#abHistoryList button:hover, #abReplayStreets button:hover { border-color:var(--muted); }
+#abHistoryList button[aria-current=true], #abReplayStreets button[aria-current=step] { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 22%, var(--input)); }
+#abHistoryList small, #abHistoryReplay header small { color:var(--muted); }
 #abHistoryList small { display:block; font-variant-numeric:tabular-nums; }
-#abReplayCallPanel { margin:10px 0; padding:12px; border:1px solid #467169; border-radius:8px; background:#13201f; }
+#abReplayCallPanel { margin:10px 0; padding:12px; border:1px solid var(--border); border-radius:8px; background:var(--input); }
 #abReplayCallPanel p { white-space:pre-line; }
 #abReplayCallRange { box-sizing:border-box; min-width:0; max-width:100%; padding:6px 8px; font:inherit; }
-#abReplayCallPanel small { color:#bad0cb; }
+#abReplayCallPanel small { color:var(--muted); }
 #abHistoryReplay header small { font-size:10px; letter-spacing:.14em; }
 #abSavedHistory .battle-btn { padding:5px 9px; min-height:32px; }
-#abReplayStep { margin:8px 0; color:#cde1d9; }
-.ab-replay-table { position:relative; isolation:isolate; height:235px; padding:0 4px; background:#101b1e; border-radius:8px; }
+#abReplayPlay[aria-pressed=true] { border-color:var(--accent); color:var(--accent); }
+#abReplayStep { margin:8px 0; color:var(--text); }
+.ab-replay-table { position:relative; isolation:isolate; height:235px; padding:0 4px; background:var(--input); border-radius:8px; }
 .ab-replay-table::before { content:''; position:absolute; z-index:-1; inset:13% 4%; border:7px solid #354a46; border-radius:48% / 58%; background:radial-gradient(ellipse,#27634e,#163d32); box-shadow:0 0 0 2px #0d1515,inset 0 0 0 1px #578273; }
-.ab-replay-center { position:absolute; inset:50% 0 auto; transform:translateY(-50%); text-align:center; color:#e1f1e7; font-size:12px; }
+.ab-replay-center { position:absolute; inset:50% 0 auto; transform:translateY(-50%); text-align:center; color:var(--text); font-size:12px; }
 .ab-replay-center p { margin:3px 0; }
 #abReplaySeats { display:grid; position:relative; height:100%; grid-template:1fr 1fr / repeat(3,minmax(0,1fr)); justify-items:center; align-items:start; gap:0 4px; pointer-events:none; }
-#abReplaySeats li { box-sizing:border-box; min-width:0; max-width:100%; min-height:43px; padding:3px 6px; text-align:center; border-radius:6px; border:1px solid #466461; background:#213332; color:#f0f6f1; font-size:12px; }
+#abReplaySeats li { box-sizing:border-box; min-width:0; max-width:100%; min-height:43px; padding:3px 6px; text-align:center; border-radius:6px; border:1px solid var(--border); background:var(--surface); color:var(--text); font-size:12px; }
 #abReplaySeats li:nth-child(1), #abReplaySeats li:nth-child(3) { margin-top:25px; }
 #abReplaySeats li:nth-child(n+4) { align-self:end; }
 #abReplaySeats li:nth-child(4), #abReplaySeats li:nth-child(6) { margin-bottom:25px; }
 #abReplaySeats li:nth-child(4) { grid-area:2/3; } #abReplaySeats li:nth-child(6) { grid-area:2/1; }
-#abReplaySeats li.hero { border-color:#77bee0; } #abReplaySeats li.acting { outline:2px solid #93d9b9; }
-#abReplaySeats li.folded { background:#202a29; color:#b7c6c0; } #abReplaySeats li.winner { border-color:#e8c879; }
+#abReplaySeats li.hero { border-color:var(--link); } #abReplaySeats li.acting { outline:2px solid var(--accent); }
+#abReplaySeats li.folded { background:var(--input); color:var(--muted); } #abReplaySeats li.winner { border-color:var(--warn); }
 #abReplaySeats li small { display:block; }
-.ab-replay-hole { display:block; color:#c2d4ce; }
-.ab-replay-card { display:inline-block; border-radius:3px; background:#edf3ee; color:#192d31; font-weight:750; margin:1px; padding:1px 3px; line-height:1.35; }
+.ab-replay-hole { display:block; color:var(--muted); }
+.ab-replay-card { display:inline-block; border-radius:3px; background:#fff; color:#192d31; font-weight:750; margin:1px; padding:1px 3px; line-height:1.35; }
 .ab-replay-card.red { color:#9e253d; } #abReplayBoard .ab-replay-card { padding:3px 5px; font-size:15px; }
 #abReplayStreets { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:5px; margin:12px 0; }
-#abReplayStreets section { min-width:0; padding:6px; background:#1c2d30; border-radius:5px; }
-#abReplayStreets h4 { margin:0; } #abReplayStreets small { display:block; margin:2px 0 5px; color:#aec6c0; }
-#abReplayStreets button { display:block; width:100%; padding:4px; margin:3px 0; text-align:start; background:#162526; border:1px solid #364c49; border-radius:4px; font:inherit; font-size:12px; color:inherit; cursor:pointer; }
+#abReplayStreets section { min-width:0; padding:6px; background:var(--surface); border-radius:5px; }
+#abReplayStreets h4 { margin:0; } #abReplayStreets small { display:block; margin:2px 0 5px; color:var(--muted); }
+#abReplayStreets button { display:block; width:100%; padding:4px; margin:3px 0; text-align:start; background:var(--input); border:1px solid var(--border); border-radius:4px; font:inherit; font-size:12px; color:inherit; cursor:pointer; }
 .ab-pos-badge { display:inline-block; border-radius:3px; padding:1px 3px; font-size:10px; background:#39505f; color:white; }
 .ab-pos-badge[data-pos=btn] { background:#77562d; } .ab-pos-badge[data-pos=utg] { background:#5d4872; } .ab-pos-badge[data-pos=hj] { background:#764756; } .ab-pos-badge[data-pos=co] { background:#39645b; } .ab-pos-badge[data-pos=sb] { background:#505979; }
-#abReplayFeedback { white-space:pre-line; color:#c8dbd8; }
-#abReplaySummary:not(:empty) { border-left:3px solid #d7ba72; padding:6px 10px; color:#f7dfae; }
+#abReplayFeedback { white-space:pre-line; color:var(--muted); }
+#abReplaySummary:not(:empty) { border-left:3px solid var(--warn); padding:6px 10px; color:var(--warn); }
 @media(max-width:760px) {
   .ab-history-window { grid-template-columns:minmax(0,1fr); }
   #abHistoryList { max-height:10rem; }
@@ -1777,23 +1882,25 @@
   #abHistoryReplay { padding:8px; }
   #abReplaySeats li { font-size:11px; padding:3px; }
 }
-#abStatsPanel { box-sizing:border-box; max-width:1120px; margin:16px auto; padding:clamp(14px,3vw,30px); border:1px solid #414247; border-radius:12px; background:#212226; color:#f5f4f3; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+#abStatsPanel { box-sizing:border-box; max-width:1120px; margin:16px auto; padding:clamp(14px,3vw,30px); border:1px solid var(--border); border-radius:12px; background:var(--panel); color:var(--text); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 #abStatsPanel [hidden], #abNotebookPractice [hidden], #abNotebookSave[hidden] { display:none; }
-#abNotebookPractice { box-sizing:border-box; max-width:720px; margin:16px auto; padding:clamp(14px,3vw,30px); background:#212226; color:#f5f4f3; border-radius:12px; overflow-wrap:anywhere; }
+#abNotebookPractice { box-sizing:border-box; max-width:720px; margin:16px auto; padding:clamp(14px,3vw,30px); background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:12px; overflow-wrap:anywhere; }
 #abNotebookPractice p { white-space:pre-line; }
 #abNotebookPractice input { max-width:100%; box-sizing:border-box; padding:8px; font:inherit; }
 #abNotebookRows { padding:0; list-style:none; }
 #abNotebookRows li, #abNotebookPractice form { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:10px 0; }
 #abStatsPanel h2 { margin:0; font-size:24px; }
 #abStatsPanel h3 { margin:0 0 12px; font-size:18px; }
-#abStatsPanel .ab-stats-title { display:inline-block; padding-bottom:8px; border-bottom:3px solid #ff666b; }
+#abStatsPanel .ab-stats-title { display:inline-block; padding-bottom:8px; border-bottom:3px solid var(--accent); }
 #abStatsPanel .ab-stats-controls { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; margin:10px 0; }
-#abStatsPanel select { min-width:0; max-width:100%; min-height:40px; padding:4px 8px; color:#fff; background:#2c2d32; border:1px solid #68696f; border-radius:5px; font:inherit; }
-#abStatsPanel .ab-stats-note, #abStatsPanel small, #abStatsPanel label, #abStatsZone, #abStatsStatus { color:#cac9cd; font-size:13px; }
-#abStatsPanel section { margin-top:18px; border-top:1px solid #45454b; padding-top:18px; }
-#abStatsPanel .ab-stats-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1px; margin:12px 0; overflow:hidden; border:1px solid #44454b; border-radius:8px; background:#44454b; }
-#abStatsPanel .ab-stats-grid > div { padding:clamp(10px,2vw,22px); background:#292a2f; }
-#abStatsPanel dt { color:#d8d7db; font-size:14px; font-weight:600; }
+#abStatsPanel select { min-width:0; max-width:100%; min-height:40px; padding:4px 8px; color:var(--text); background:var(--input); border:1px solid var(--border); border-radius:5px; font:inherit; }
+#abStatsPanel .ab-stats-note, #abStatsPanel small, #abStatsPanel label, #abStatsZone, #abStatsStatus { color:var(--muted); font-size:13px; }
+#abDrillReview > p, #abNotebookComparison:not(:empty) { margin-block:10px; padding:12px; border-left:3px solid var(--accent); border-radius:5px; background:var(--surface); }
+#abNotebookPractice ol { padding-inline-start:1.6em; }
+#abStatsPanel section { margin-top:18px; border-top:1px solid var(--border); padding-top:18px; }
+#abStatsPanel .ab-stats-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1px; margin:12px 0; overflow:hidden; border:1px solid var(--border); border-radius:8px; background:var(--border); }
+#abStatsPanel .ab-stats-grid > div { padding:clamp(10px,2vw,22px); background:var(--surface); }
+#abStatsPanel dt { color:var(--muted); font-size:14px; font-weight:600; }
 #abStatsPanel dd { margin:4px 0 0; }
 #abStatsPanel .ab-stats-grid strong { display:block; font-size:clamp(22px,3.4vw,42px); line-height:1.2; }
 #abStatsPanel .ab-stats-showdown { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 24px; margin:18px 0; }
@@ -1802,19 +1909,21 @@
 #abStatsPanel [data-stat] button { font:inherit; color:inherit; border:0; background:none; padding:0; }
 #abStatsPanel [data-stat] button:not(:disabled) { cursor:pointer; text-decoration:underline dotted; text-underline-offset:3px; }
 #abStatsPanel [data-stat] button::after { content:''; position:absolute; inset:0; }
-#abStatsPanel [data-stat]:focus-within { outline:2px solid #ffa25e; outline-offset:-3px; }
-#abStatsChances { padding:12px; border:1px solid #55565c; border-radius:8px; }
+#abStatsPanel [data-stat]:focus-within { outline:2px solid var(--link); outline-offset:-3px; }
+#abStatsPanel [data-stat]:has([aria-expanded=true]) { box-shadow:inset 0 0 0 2px var(--accent); }
+#abStatsChances { padding:12px; border:1px solid var(--border); border-radius:8px; }
 #abStatsChanceList { list-style:none; padding:0; max-height:22rem; overflow:auto; }
 #abStatsChanceList button { width:100%; margin:2px 0; text-align:left; white-space:normal; }
-#abStatsPanel .ab-stats-track { height:7px; margin-top:8px; border-radius:4px; overflow:hidden; background:#424349; }
-#abStatsPanel .ab-stats-track i { display:block; height:100%; background:#ffa25e; }
-#abStatsPanel [data-stat="wsd"] .ab-stats-track i { background:#78b7ff; }
-#abStatsPanel figure { margin:16px 0 0; padding:14px; border-radius:8px; background:#191a1e; }
+#abStatsPanel .ab-stats-track { height:7px; margin-top:8px; border-radius:4px; overflow:hidden; background:var(--border); }
+#abStatsPanel .ab-stats-track i { display:block; height:100%; background:var(--accent); }
+#abStatsPanel [data-stat="wsd"] .ab-stats-track i { background:var(--link); }
+#abStatsPanel [data-stat] button:disabled { color:var(--muted); }
+#abStatsPanel figure { margin:16px 0 0; padding:14px; border-radius:8px; background:var(--input); }
 #abStatsPanel figcaption { display:flex; align-items:baseline; justify-content:space-between; gap:6px; flex-wrap:wrap; }
 #abStatsPanel svg { display:block; width:100%; height:130px; }
 #abStatsPanel .ab-stats-scroll { max-width:100%; overflow-x:auto; margin:8px 0; }
 #abStatsPanel table { width:100%; border-collapse:collapse; }
-#abStatsPanel th, #abStatsPanel td { padding:8px 10px; border-bottom:1px solid #45454b; white-space:nowrap; text-align:right; }
+#abStatsPanel th, #abStatsPanel td { padding:8px 10px; border-bottom:1px solid var(--border); white-space:nowrap; text-align:right; }
 #abStatsPanel th:first-child { text-align:left; }
 @media (max-width:640px) {
   #abStatsPanel .ab-stats-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
@@ -1826,11 +1935,11 @@
 .arena-review h2, .arena-review summary { font-size:15px; font-weight:650; }
 .arena-review .auto-battle-stats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); font-size:13px; }
 .arena-review .auto-battle-log { margin-top:8px; font-size:13px; }
-.auto-battle-log:empty::before { content:'发牌后开始记录。'; color:#c1d1cf; }
+.auto-battle-log:empty::before { content:'发牌后开始记录。'; color:var(--muted); }
 #abCoachRows:not(:empty) + .arena-coach-hint { display:none; }
-.arena-empty { min-height:190px; display:grid; place-content:center; gap:6px; text-align:center; border-radius:8px; background:radial-gradient(ellipse at center,#245347,#173b34); color:#c6ded5; }
-.arena-empty strong { font-size:21px; color:#f2fff9; }
-.arena-decision { margin-top:12px; padding:12px; border-left:3px solid #eac878; background:#19292d; }
+.arena-empty { min-height:190px; display:grid; place-content:center; gap:6px; text-align:center; border-radius:8px; background:radial-gradient(ellipse at center,#245347,#173b34); color:var(--muted); }
+.arena-empty strong { font-size:21px; color:var(--text); }
+.arena-decision { margin-top:12px; padding:12px; border-left:3px solid var(--warn); background:var(--input); }
 .arena-decision #abStatus { margin:0; font-style:normal; }
 .arena-decision #abActions:empty { margin:0; }
 .arena-decision .battle-action-btn { min-height:44px; }
@@ -1847,35 +1956,36 @@
   .arena-empty { min-height:132px; }
 }
 .auto-battle-log {
-  background: #1e2724;
-  border: 1px solid #2d3a36;
+  background: var(--input);
+  border: 1px solid var(--border);
   border-radius: 4px;
   padding: 8px 10px;
   font-family: 'Courier New', monospace;
   font-size: 11px;
-  color: #dfe6e9;
+  color: var(--text);
   max-height: 220px;
   overflow-y: auto;
   line-height: 1.5;
 }
 .auto-battle-log .log-line { padding: 1px 0; }
-.auto-battle-log .reason-toggle { margin-inline-start: .6em; border: 0; background: transparent; color: #92e2cd; text-decoration: underline; cursor: pointer; font: inherit; }
-.auto-battle-log .decision-reason { white-space: pre-wrap; overflow-wrap: anywhere; margin: 3px 0 6px; padding-inline-start: .7em; border-inline-start: 2px solid #638e80; }
-.auto-battle-log .log-line.street { color: #ffeaa7; font-weight: 700; margin-top: 6px; }
-.auto-battle-log .log-line.fold { color: #636e72; }
-.auto-battle-log .log-line.call { color: #fdcb6e; }
-.auto-battle-log .log-line.raise,
-.auto-battle-log .log-line.bet { color: #74b9ff; }
-.auto-battle-log .log-line.threebet,
-.auto-battle-log .log-line.reraise { color: #00b894; }
-.auto-battle-log .log-line.allin { color: #ff7675; font-weight: 700; }
-.auto-battle-log .log-line.user { color: #ffeaa7; }
-.auto-battle-log .log-line.info { color: #74b9ff; font-style: italic; }
+.auto-battle-log .reason-toggle { margin-inline-start: .6em; border: 0; background: transparent; color: var(--link); text-decoration: underline; cursor: pointer; font: inherit; }
+.auto-battle-log .decision-reason { white-space: pre-wrap; overflow-wrap: anywhere; margin: 3px 0 6px; padding-inline-start: .7em; border-inline-start: 2px solid var(--border); }
+.auto-battle-log .log-line > .street { color: var(--warn); font-weight: 700; margin-top: 6px; }
+.auto-battle-log .log-line > .fold { color: var(--muted); }
+.auto-battle-log .log-line > .call { color: var(--warn); }
+.auto-battle-log .log-line > .raise,
+.auto-battle-log .log-line > .bet { color: var(--link); }
+.auto-battle-log .log-line > .threebet,
+.auto-battle-log .log-line > .reraise { color: var(--positive); }
+.auto-battle-log .log-line > .allin { color: var(--negative); font-weight: 700; }
+.auto-battle-log .log-line > .user { font-weight:700; }
+.auto-battle-log .log-line > .error { color:var(--negative); }
+.auto-battle-log .log-line > .info { color: var(--link); font-style: italic; }
 .auto-battle-log .log-line .hand-tag {
-  color: #00b894; font-style: normal; font-weight: 700;
+  color: var(--positive); font-style: normal; font-weight: 700;
   background: rgba(0,184,148,0.15); border-radius: 3px; padding: 0 5px;
 }
-.auto-battle-log .log-line.win { color: #ffeaa7; font-weight: 700; font-size: 12px; }
+.auto-battle-log .log-line > .win { color: var(--positive); font-weight: 700; font-size: 12px; }
 .auto-battle-actions {
   display: flex;
   gap: 6px;
@@ -1885,33 +1995,33 @@
 }
 .auto-battle-actions .info {
   font-size: 11px;
-  color: #b2bec3;
+  color: var(--muted);
   margin-right: 4px;
 }
-.auto-battle-actions .info b { color: #ffeaa7; }
+.auto-battle-actions .info b { color: var(--warn); }
 .auto-battle-status {
   font-size: 11px;
-  color: #74b9ff;
+  color: var(--link);
   margin-top: 6px;
   font-style: italic;
 }
 .auto-battle-result {
   background: rgba(116,185,255,0.1);
-  border: 1px solid #74b9ff;
+  border: 1px solid var(--link);
   border-radius: 4px;
   padding: 8px 10px;
   margin-top: 8px;
   font-size: 12px;
-  color: #ffeaa7;
+  color: var(--warn);
 }
 .auto-battle-stats {
   display: flex;
   gap: 12px;
   margin-top: 6px;
   font-size: 11px;
-  color: #b2bec3;
+  color: var(--muted);
 }
-.auto-battle-stats .stat b { color: #ffeaa7; font-size: 13px; }
+.auto-battle-stats .stat b { color: var(--warn); font-size: 13px; }
 @media (max-width: 900px) {
   .main { grid-template-columns: minmax(0, 1fr); }
   .main > *, .tool-panel { min-width: 0; overflow-x: auto; }
@@ -1926,28 +2036,28 @@
 .ab-hand-strip, .ab-size-row { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
 #abStage { display:block; }
 .ab-hand-strip { padding:8px 0; }
-.ab-preflop-summary { margin-top:8px; padding:6px 10px; line-height:1.6; color:#dfe6e9; background:#202735; border-radius:6px; }
-.ab-preflop-summary strong { margin-right:6px; color:#ffeaa7; }
-.ab-hand-strip > span, .ab-history { color:#dfe6e9; }
+.ab-preflop-summary { margin-top:8px; padding:6px 10px; line-height:1.6; color:var(--text); background:var(--panel); border-radius:6px; }
+.ab-preflop-summary strong { margin-right:6px; color:var(--warn); }
+.ab-hand-strip > span, .ab-history { color:var(--text); }
 .ab-history { margin:12px 0; }
 .ab-history summary { cursor:pointer; padding:5px 0; }
-#abStatus { font-size:14px; font-weight:600; color:#ffeaa7; }
+#abStatus { font-size:14px; font-weight:600; color:var(--warn); }
 #abActions .info { flex-basis:100%; }
-#abCoach { margin:8px 0; padding:8px 12px; border-radius:6px; background:#202735; color:#dfe6e9; font-size:14px; line-height:1.5; overflow-wrap:anywhere; }
+#abCoach { margin:8px 0; padding:8px 12px; border-radius:6px; background:var(--panel); color:var(--text); font-size:14px; line-height:1.5; overflow-wrap:anywhere; }
 #abCoach ol { margin:0; padding-inline-start:1.5em; }
 #abCoach li { margin-top:4px; }
-#abCoach li strong { color:#ffeaa7; }
+#abCoach li strong { color:var(--warn); }
 .ab-size-row { flex-basis:100%; gap:6px; }
 .ab-raise-presets, .ab-size-stepper { display:flex; align-items:center; gap:4px; }
 .ab-raise-presets button { min-width:0; padding-inline:8px; }
-.ab-raise-presets [aria-pressed="true"] { background:#284966; }
+.ab-raise-presets [aria-pressed="true"] { box-shadow:inset 0 0 0 1px var(--link); background:color-mix(in srgb, var(--link) 24%, var(--input)); }
 .ab-size-stepper output { min-width:4em; text-align:center; font-variant-numeric:tabular-nums; }
 .ab-size-row select { padding:7px; border-radius:4px; }
 #abActions button:disabled { opacity:0.55; cursor:default; }
-#abStage .battle-seat.acting { outline:3px solid #ffeaa7; }
-#abStage .seat-clock { position:absolute; left:calc(100% + 5px); top:50%; transform:translateY(-50%); display:grid; justify-items:center; padding:2px 3px; border:1px solid #8c7744; border-radius:5px; background:#382e13; color:#ffeaa7; font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; pointer-events:none; }
+#abStage .battle-seat.acting { outline:3px solid var(--warn); }
+#abStage .seat-clock { position:absolute; left:calc(100% + 5px); top:50%; transform:translateY(-50%); display:grid; justify-items:center; padding:2px 3px; border:1px solid #8c7744; border-radius:5px; background:#382e13; color:var(--warn); font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; pointer-events:none; }
 @media (min-width:601px) { #abStage .battle-table { width:auto; margin-right:24px; } }
-#abStage .battle-seat.acting .seat-name::before { content:'行动 · '; color:#ffeaa7; }
+#abStage .battle-seat.acting .seat-name::before { content:'行动 · '; color:var(--warn); }
 @media (max-width:600px) {
   #abStage .battle-table { height:auto; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; }
   #abStage .battle-table-felt, #abStage .battle-table-legend { display:none; }
@@ -1962,68 +2072,70 @@
   .ab-size-row select { width:100%; }
   #abActions button { min-width:0; min-height:44px; }
 }
-#benchmarkPage { max-width:1100px; margin:12px auto; line-height:1.55; color:#223b36; }
-#benchmarkPage .bm-card { padding:clamp(12px, 2vw, 22px); margin-bottom:12px; background:#fff; border:1px solid #d7e1dd; border-radius:8px; }
+#benchmarkPage { max-width:1100px; margin:12px auto; line-height:1.55; color:var(--text); }
+#benchmarkPage .bm-card { padding:clamp(12px, 2vw, 22px); margin-bottom:12px; background:var(--panel); border:1px solid var(--border); border-radius:8px; }
 #benchmarkPage h2, #benchmarkPage h3 { margin-bottom:4px; }
 #benchmarkPage p { margin-block:6px; overflow-wrap:anywhere; }
 #benchmarkPage .bm-controls { display:flex; flex-wrap:wrap; align-items:end; gap:8px 14px; margin-block:12px; }
 #bmSeats { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr)); gap:12px; }
-#benchmarkPage fieldset { min-width:0; padding:8px 12px 12px; border:1px solid #ccdcd6; border-radius:6px; }
+#benchmarkPage fieldset { min-width:0; padding:8px 12px 12px; border:1px solid var(--border); border-radius:6px; background:var(--surface); }
+#benchmarkPage .bm-card > p, #benchmarkPage fieldset label { color:var(--muted); }
 #benchmarkPage legend { padding-inline:5px; font-weight:bold; }
 #benchmarkPage label { display:grid; gap:3px; margin-top:5px; }
-#benchmarkPage input, #benchmarkPage select, #benchmarkPage button { min-width:0; min-height:40px; padding:6px 10px; border:1px solid #98aaa4; border-radius:4px; font:inherit; color:inherit; background:#fff; }
-#benchmarkPage button { font-weight:600; cursor:pointer; }
-#benchmarkPage .bm-primary { color:white; background:#214943; }
+#benchmarkPage input, #benchmarkPage select, #benchmarkPage button { min-width:0; min-height:40px; padding:6px 10px; border:1px solid var(--border); border-radius:4px; font:inherit; color:var(--text); background:var(--input); }
+#benchmarkPage button { background:var(--surface); font-weight:600; cursor:pointer; }
+#benchmarkPage .bm-primary { color:var(--input); background:var(--accent); }
+#benchmarkPage button:hover:not(:disabled) { border-color:var(--accent); filter:brightness(1.1); }
 #benchmarkPage :disabled { opacity:.65; cursor:not-allowed; }
-#benchmarkPage :focus-visible { outline:3px solid #167cc0; outline-offset:1px; }
+#benchmarkPage :focus-visible { outline:3px solid var(--link); outline-offset:1px; }
 #benchmarkPage [hidden] { display:none; }
-#bmError { color:#9e2318; font-weight:600; }
-#bmFailureDialog { margin:auto; padding:18px; width:min(30rem, calc(100% - 32px)); max-height:85vh; overflow:auto; border:1px solid #98aaa4; border-radius:8px; color:inherit; }
-#benchmarkPage #bmArchiveBrowser { background:#101c1f; color:#e2eeea; border-color:#314b48; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+#benchmarkPage #bmError { color:var(--negative); font-weight:600; }
+#bmFailureDialog { margin:auto; padding:18px; width:min(30rem, calc(100% - 32px)); max-height:85vh; overflow:auto; border:1px solid var(--border); border-radius:8px; color:var(--text); background:var(--panel); box-shadow:0 16px 60px #0009; }
+#benchmarkPage #bmArchiveBrowser { background:var(--panel); color:var(--text); border-color:var(--border); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .bm-archive-head { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
-#bmArchiveBrowser .bm-archive-head small { font-size:10px; letter-spacing:.16em; color:#9bb9b2; }
+#bmArchiveBrowser .bm-archive-head small { font-size:10px; letter-spacing:.16em; color:var(--muted); }
 #bmArchiveBrowser h3, #bmArchiveBrowser h4, #bmArchiveBrowser h5 { margin:0; }
 #bmArchiveBrowser h3 { font-size:21px; } #bmArchiveBrowser h4 { font-size:16px; }
-#bmArchiveBrowser small, #bmArchiveBrowser .bm-muted { color:#b0c5c0; }
-#bmArchiveBrowser button { background:#223735; border-color:#48625c; color:inherit; max-width:100%; overflow-wrap:anywhere; }
-#bmArchiveBrowser button:hover:not(:disabled), #bmArchiveBrowser button[aria-current=true], #bmArchiveBrowser button[aria-current=step] { border-color:#84d8be; background:#254b40; }
-#bmArchiveBrowser :focus-visible { outline-color:#a1e0c8; }
+#bmArchiveBrowser small, #bmArchiveBrowser .bm-muted { color:var(--muted); }
+#bmArchiveBrowser button { background:var(--surface); border-color:var(--border); color:inherit; max-width:100%; overflow-wrap:anywhere; }
+#bmArchiveBrowser button[aria-current=true], #bmArchiveBrowser button[aria-current=step] { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 22%, var(--input)); }
+#bmArchiveBrowser :focus-visible { outline-color:var(--accent); }
 #bmHistoryWindow { grid-template-columns:minmax(180px,26%) minmax(0,1fr); }
-#bmArchiveBrowser .bm-pane { min-width:0; padding:12px; border:1px solid #354e4b; border-radius:8px; background:#172629; }
+#bmArchiveBrowser .bm-pane { min-width:0; padding:12px; border:1px solid var(--border); border-radius:8px; background:var(--panel); }
 #bmHistoryDetail { margin-top:12px; }
 .bm-picks { display:grid; gap:5px; list-style:none; padding:0; margin:8px 0; max-height:24rem; overflow-y:auto; }
 .bm-hand-picks { grid-template-columns:repeat(auto-fill,minmax(min(100%,185px),1fr)); max-height:17rem; }
 #bmArchiveBrowser .bm-picks button { display:grid; gap:2px; width:100%; height:100%; text-align:start; font-size:13px; }
-#bmArchiveBrowser table { font-size:13px; margin:8px 0 14px; } #bmArchiveBrowser th, #bmArchiveBrowser td { border-color:#36504c; white-space:nowrap; }
+#bmArchiveBrowser table { font-size:13px; margin:8px 0 14px; } #bmArchiveBrowser th, #bmArchiveBrowser td { border-color:var(--border); white-space:nowrap; }
 #bmArchiveBrowser td small { display:block; } #bmArchiveBrowser .bm-num { text-align:right; }
 .bm-review-grid { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); gap:12px; margin:10px 0; }
 #bmHistoryDetail .ab-replay-table { display:flex; flex-direction:column; justify-content:space-between; height:250px; padding:8px 5px; }
 .bm-seat-row { display:flex; gap:4px; justify-content:space-evenly; min-width:0; }
-.bm-review-seat { box-sizing:border-box; min-width:0; max-width:32%; width:9rem; text-align:center; padding:3px; background:#203532; border:1px solid #4e6860; border-radius:6px; font-size:12px; }
-.bm-review-seat.acting { outline:2px solid #90d9bd; } .bm-review-seat.folded { background:#242d2b; }
+.bm-review-seat { box-sizing:border-box; min-width:0; max-width:32%; width:9rem; text-align:center; padding:3px; background:var(--panel); border:1px solid var(--border); border-radius:6px; font-size:12px; }
+.bm-review-seat.acting { outline:2px solid var(--accent); } .bm-review-seat.folded { background:var(--input); }
 .bm-review-seat strong, .bm-review-seat small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.bm-review-note { min-width:0; padding:12px; border-left:3px solid #89c9b1; background:#1d3332; border-radius:4px; }
-#bmArchiveBrowser .bm-review-note h5 { margin-top:12px; color:#c7ded6; }
+.bm-review-note { min-width:0; padding:12px; border-left:3px solid var(--accent); background:var(--surface); border-radius:4px; }
+#bmArchiveBrowser .bm-review-note h5 { margin-top:12px; color:var(--muted); }
 #bmHistoryDetail .ab-replay-center .ab-replay-card { font-size:15px; padding:2px 4px; }
 #bmHistoryDetail > .bm-controls { align-items:center; }
 .bm-review-note p { white-space:pre-wrap; }
 .bm-street-list { list-style:none; padding:0; display:grid; gap:6px; grid-template-columns:repeat(4,minmax(0,1fr)); }
 #bmHistoryDetail .bm-street-list button small { display:block; overflow-wrap:anywhere; }
 #bmRecentRows { list-style:none; padding:0; max-height:22rem; overflow:auto; }
-#bmRecentRows li { border-bottom:1px solid #d7e1dd; padding:6px; overflow-wrap:anywhere; }
+#bmRecentRows li { border-bottom:1px solid var(--border); padding:6px; overflow-wrap:anywhere; }
 #bmRecentRows p { white-space:pre-wrap; }
-.bm-street-list li { min-width:0; background:#1d3030; padding:7px; border-radius:5px; }
+.bm-street-list li { min-width:0; background:var(--surface); padding:7px; border-radius:5px; }
 #bmHistoryDetail .bm-street-list button { display:block; width:100%; margin-top:4px; min-height:36px; text-align:start; font-size:12px; }
 @media (max-width:760px) {
   #bmHistoryWindow, .bm-review-grid { grid-template-columns:minmax(0,1fr); }
   #bmHistoryRuns .bm-picks { max-height:12rem; }
   .bm-street-list { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
-#bmFailureDialog::backdrop { background:rgba(0,0,0,.45); }
-#bmFailureReason { font-weight:600; }
+#bmFailureDialog::backdrop { background:rgba(4,9,14,.75); }
+#bmFailureReason { color:var(--negative); font-weight:600; }
 #benchmarkPage .bm-scroll { overflow-x:auto; }
 #benchmarkPage table { width:100%; border-collapse:collapse; }
-#benchmarkPage th, #benchmarkPage td { padding:7px 10px; text-align:left; border-bottom:1px solid #d7e1dd; }
+#benchmarkPage th, #benchmarkPage td { padding:7px 10px; text-align:left; border-bottom:1px solid var(--border); }
 #bmLiveRows th, #bmRows th, #bmRows td:last-child { overflow-wrap:anywhere; }
 #bmLive td, #bmLive thead th:not(:first-child) { text-align:right; font-variant-numeric:tabular-nums; }
 @media (max-width:600px) {
@@ -2097,30 +2209,30 @@
 
     <!-- Optional API settings (hidden by default) -->
     <div class="ai-api-panel" id="aiApiPanel" style="display:none;">
-      <div style="font-size:11px; color:#888; margin-bottom:6px;">
+      <div style="font-size:11px; color:var(--muted); margin-bottom:6px;">
         启用 AI 后端（可选）。未配置时使用内置规则引擎。
       </div>
-      <select id="apiProviderSelect" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px; margin-bottom:4px; background:#fff; color:#2d3436;">
+      <select id="apiProviderSelect" style="width:100%; padding:5px; font-size:11px; border:1px solid var(--border); border-radius:3px; margin-bottom:4px; background:var(--input); color:var(--text);">
         <option value="openai">OpenAI（Chat Completions）</option>
         <option value="minimax">MiniMax（Anthropic 兼容）</option>
         <option value="bailian">阿里百炼 Bailian（Anthropic 兼容）</option>
       </select>
-      <input id="apiKeyInput" type="text" autocomplete="off" spellcheck="false" placeholder="OpenAI API Key" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px; margin-bottom:4px;" />
-      <input id="apiModelInput" list="apiModelList" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px;" />
+      <input id="apiKeyInput" type="text" autocomplete="off" spellcheck="false" placeholder="OpenAI API Key" style="width:100%; padding:5px; font-size:11px; border:1px solid var(--border); border-radius:3px; margin-bottom:4px;" />
+      <input id="apiModelInput" list="apiModelList" style="width:100%; padding:5px; font-size:11px; border:1px solid var(--border); border-radius:3px;" />
       <datalist id="apiModelList"></datalist>
-      <input id="apiBaseInput" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px; margin-top:4px;" />
-      <div id="apiProviderHint" style="font-size:10px; color:#888; margin-top:4px; line-height:1.5;"></div>
-      <textarea id="apiSystemPromptInput" placeholder="默认系统提示词（可选）— 控制 AI 输出风格与范围。留空则使用内置默认。" style="width:100%; padding:5px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px; margin-top:4px; min-height:60px; resize:vertical; font-family:inherit;"></textarea>
+      <input id="apiBaseInput" style="width:100%; padding:5px; font-size:11px; border:1px solid var(--border); border-radius:3px; margin-top:4px;" />
+      <div id="apiProviderHint" style="font-size:10px; color:var(--muted); margin-top:4px; line-height:1.5;"></div>
+      <textarea id="apiSystemPromptInput" placeholder="默认系统提示词（可选）— 控制 AI 输出风格与范围。留空则使用内置默认。" style="width:100%; padding:5px; font-size:11px; border:1px solid var(--border); border-radius:3px; margin-top:4px; min-height:60px; resize:vertical; font-family:inherit;"></textarea>
       <div style="display:flex; gap:4px; margin-top:4px;">
-        <button id="apiSystemPromptResetBtn" style="flex:1; padding:4px; font-size:10px; border:1px solid #dfe6e9; background:#fff; border-radius:3px; cursor:pointer;">恢复默认</button>
-        <button id="apiSystemPromptClearBtn" style="flex:1; padding:4px; font-size:10px; border:1px solid #dfe6e9; background:#fff; border-radius:3px; cursor:pointer;">清空</button>
+        <button id="apiSystemPromptResetBtn" style="flex:1; padding:4px; font-size:10px; border:1px solid var(--border); background:var(--surface); border-radius:3px; cursor:pointer;">恢复默认</button>
+        <button id="apiSystemPromptClearBtn" style="flex:1; padding:4px; font-size:10px; border:1px solid var(--border); background:var(--surface); border-radius:3px; cursor:pointer;">清空</button>
       </div>
-      <button id="resetApiKeyBtn" style="width:100%; margin-top:4px; padding:4px; font-size:10px; border:1px solid #dfe6e9; background:#fff; border-radius:3px; cursor:pointer; color:#d63031;">🔑 重新设置 API Key</button>
-      <div style="font-size:10px; color:#888; margin-top:4px;">
+      <button id="resetApiKeyBtn" style="width:100%; margin-top:4px; padding:4px; font-size:10px; border:1px solid var(--border); background:var(--surface); border-radius:3px; cursor:pointer; color:var(--negative);">🔑 重新设置 API Key</button>
+      <div style="font-size:10px; color:var(--muted); margin-top:4px;">
         浏览器直连会触发 CORS。绕过方法：用 Safari 开启"开发 → 停用跨源限制"，<br>
         或在终端启动 Chrome：<code style="font-size:9px;">chrome --disable-web-security --user-data-dir=/tmp/cors</code>
       </div>
-      <div style="font-size:10px; color:#888; margin-top:4px;">
+      <div style="font-size:10px; color:var(--muted); margin-top:4px;">
         设置保存在本机浏览器；调用 AI 时会向配置的 API 地址发送 Key 和本次请求内容。
       </div>
     </div>
@@ -2162,7 +2274,7 @@
 
     <div class="range-stats">
       <div>已选手牌组合: <span class="num" id="totalCombos">0</span> / 1326</div>
-      <div style="margin-top:4px; font-size:11px; color:#636e72;">
+      <div style="margin-top:4px; font-size:11px; color:var(--muted);">
         范围占比: <span id="rangePct">0.0%</span>
       </div>
     </div>
@@ -2170,14 +2282,14 @@
 
   <!-- MIDDLE: breakdown table -->
   <div class="breakdown">
-    <div class="panel-title">组合数与牌型结构分析 <span style="font-size:11px; color:#888; font-weight:normal;">（独立视图 - 不与左侧自动联动）</span></div>
+    <div class="panel-title">组合数与牌型结构分析 <span style="font-size:11px; color:var(--muted); font-weight:normal;">（独立视图 - 不与左侧自动联动）</span></div>
 
     <div class="sync-bar">
       <div class="sync-info">
         <span class="dot dot-grid"></span>左侧矩阵: <b id="gridCount">0</b> 种手牌
-        <span style="margin: 0 8px; color:#ccc;">|</span>
+        <span style="margin: 0 8px; color:var(--muted);">|</span>
         <span class="dot dot-table"></span>本表: <b id="tableCount">0</b> 种手牌
-        <span id="diffHint" style="margin-left:8px; color:#e17055;"></span>
+        <span id="diffHint" style="margin-left:8px; color:var(--warn);"></span>
       </div>
       <div class="sync-buttons">
         <button id="syncFromGridBtn" class="sync-btn primary">⬅ 同步左侧到本表</button>
@@ -2191,7 +2303,7 @@
           <input type="checkbox" id="compactViewToggle" /> 仅显示在范围
         </label>
       </div>
-      <div id="autoSyncHint" style="font-size:11px; color:#00b894; width:100%; margin-top:2px; min-height:14px;"></div>
+      <div id="autoSyncHint" style="font-size:11px; color:var(--positive); width:100%; margin-top:2px; min-height:14px;"></div>
     </div>
 
     <table>
@@ -2213,7 +2325,7 @@
       </thead>
       <tbody id="breakdownBody"></tbody>
     </table>
-    <div style="margin-top:10px; padding:8px; background:#f8f9fa; border-radius:4px; font-size:11px; color:#636e72;">
+    <div style="margin-top:10px; padding:8px; background:var(--panel); border-radius:4px; font-size:11px; color:var(--muted);">
       <strong>说明：</strong>本表为<strong>独立视图</strong>，左侧矩阵的修改<strong>不会</strong>自动反映到此处。<br>
       点击「<strong>同步左侧到本表</strong>」将左侧范围复制到此表；点击「<strong>推送本表到左侧</strong>」把此表内容写入左侧。<br>
       <strong>使用列：</strong>勾选表示该手牌<strong>正在使用中</strong>，计入右侧的"使用占比"。未勾选 = 不使用。<br>
@@ -2236,7 +2348,7 @@
       <div class="board-cards" id="boardCards"></div>
 
       <div class="board-selector">
-        <div style="text-align:center; font-size:11px; color:#636e72; margin-bottom:4px;">
+        <div style="text-align:center; font-size:11px; color:var(--muted); margin-bottom:4px;">
           点击上方的牌位选择公共牌
         </div>
         <div style="display:flex; gap:4px; margin-top:6px;">
@@ -2252,14 +2364,14 @@
       </div>
 
       <div class="blocker-bar">
-        <div style="font-size:11px; color:#636e72; line-height:1.3;">
+        <div style="font-size:11px; color:var(--muted); line-height:1.3;">
           <strong>阻塞例：</strong>AKs 有 4 种花色；牌面 A♠ 7♦ 2♣ 排除 A♠K♠，剩 3 种。本表若设 50%，总数按 4 × 50% − 1 = 1 计算。按钮会重写使用数覆盖值。
         </div>
         <div style="display:flex; gap:4px; margin-top:6px;">
           <button id="applyBlockersBtn" class="blocker-btn">✂ 扣除阻塞组合</button>
           <button id="resetBlockersBtn" class="blocker-btn ghost">↺ 还原</button>
         </div>
-        <div id="blockerHint" style="font-size:11px; color:#e17055; margin-top:4px; min-height:14px;"></div>
+        <div id="blockerHint" style="font-size:11px; color:var(--warn); margin-top:4px; min-height:14px;"></div>
       </div>
     </div>
 
@@ -2279,14 +2391,14 @@
     <div class="stats-section">
       <div class="section-header">使用中组合统计</div>
       <table class="stats-table">
-        <tr><th title="勾选手牌的有效组合数之和（考虑百分比 / 覆盖后的实际计数）。混合策略（如 raise:50）按比例计入。">我修改选中的组合数!</th><td><strong id="usedCount" style="color:#00b894; font-size:14px;">0</strong></td></tr>
+        <tr><th title="勾选手牌的有效组合数之和（考虑百分比 / 覆盖后的实际计数）。混合策略（如 raise:50）按比例计入。">我修改选中的组合数!</th><td><strong id="usedCount" style="color:var(--positive); font-size:14px;">0</strong></td></tr>
         <tr><th title="范围内**所有**手牌（不限是否勾选）的总组合数之和 = Σ (理论 × open频率 - 阻塞扣减, ≥ 0)。">可能组合数!</th><td id="totalCount">0</td></tr>
-        <tr><th title="使用占比 = 我修改选中的组合数 / 可能组合数。反映勾选手牌中理论最大 vs 实际计入的比例。">使用占比!</th><td><strong id="usedPct" style="color:#74b9ff; font-size:14px;">-</strong></td></tr>
+        <tr><th title="使用占比 = 我修改选中的组合数 / 可能组合数。反映勾选手牌中理论最大 vs 实际计入的比例。">使用占比!</th><td><strong id="usedPct" style="color:var(--link); font-size:14px;">-</strong></td></tr>
         <tr><th title="已使用的对子 = 我修改 / 可能 = 勾选对子的 effectiveCount 之和 / 理论 6×对子数 之和。">对子使用 / 可能!</th><td id="usedPairs">-</td></tr>
         <tr><th title="已使用的同花 = 我修改 / 可能 = 勾选同花的 effectiveCount 之和 / 理论 4×同花数 之和。">同花使用 / 可能!</th><td id="usedSuiteds">-</td></tr>
         <tr><th title="已使用的异花 = 我修改 / 可能 = 勾选异花的 effectiveCount 之和 / 理论 12×异花数 之和。">异花使用 / 可能!</th><td id="usedOffs">-</td></tr>
       </table>
-      <div style="font-size:10px; color:#888; margin-top:6px;">
+      <div style="font-size:10px; color:var(--muted); margin-top:6px;">
         勾选中间表格的"使用"列标记正在使用中的手牌。每个对子 = 6 组合，同花 = 4，异花 = 12。
       </div>
     </div>
@@ -2338,9 +2450,9 @@
   <!-- Tool: Hand Rankings -->
   <div class="tool-panel active" id="tool-rankings">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-      <div style="font-size:12px; color:#636e72;">所有 169 种起手牌对随机牌的胜率（点击表头排序）</div>
+      <div style="font-size:12px; color:var(--muted);">所有 169 种起手牌对随机牌的胜率（点击表头排序）</div>
       <div>
-        <label style="font-size:11px; color:#636e72;">
+        <label style="font-size:11px; color:var(--muted);">
           <input type="checkbox" id="showOnlyInRange" /> 仅显示当前范围内手牌
         </label>
       </div>
@@ -2490,7 +2602,7 @@
 
   <!-- Tool: Push/Fold Chart -->
   <div class="tool-panel" id="tool-pushfold">
-    <div style="font-size:12px; color:#636e72; margin-bottom:8px;">
+    <div style="font-size:12px; color:var(--muted); margin-bottom:8px;">
       短码（≤15BB）Push/Fold 决策表。蓝色=跟注，灰色=弃牌，红色=全下。点击手牌可查看详情。
     </div>
     <div class="position-toggle" style="margin-bottom:10px;">
@@ -2515,7 +2627,7 @@
 
   <!-- Tool: Betting -->
   <div class="tool-panel" id="tool-betting">
-    <div style="font-size:12px; color:#636e72; margin-bottom:10px;">
+    <div style="font-size:12px; color:var(--muted); margin-bottom:10px;">
       下注尺度按下注前底池计：底池 12 BB，1/3 池就是下 4 BB。先问哪些更差的牌会跟、哪些更好的牌会弃，再考虑位置和剩余筹码。
     </div>
     <div class="bet-scenarios">
@@ -2566,7 +2678,7 @@
 
   <!-- Tool: Knowledge -->
   <div class="tool-panel" id="tool-knowledge">
-    <div style="font-size:12px; color:#636e72; margin-bottom:10px;">
+    <div style="font-size:12px; color:var(--muted); margin-bottom:10px;">
       建议顺序：先认牌型和位置，再用「范围编辑」数双方组合；到翻牌先数不重复的 Outs，再用「底池赔率」查价格。最后用 SPR 规划剩余街，用 EV 检验判断。
     </div>
     <div style="display:grid; grid-template-columns: 1fr 1fr; gap:14px;">
@@ -2672,7 +2784,7 @@
 
   <!-- Tool: Equity vs Range -->
   <div class="tool-panel" id="tool-equity">
-    <div style="font-size:12px; color:#636e72; margin-bottom:10px;">
+    <div style="font-size:12px; color:var(--muted); margin-bottom:10px;">
       蒙特卡洛模拟你的手牌 vs 对手范围的胜率（500 次采样）。支持手牌、范围、混合百分比。
       <br>留空公共牌 = 模拟到摊牌（5 张随机公共牌）。
     </div>
@@ -2707,7 +2819,7 @@
           <label>采样数:</label>
           <input type="number" id="eqSamples" value="500" min="100" max="5000" />
         </div>
-        <button class="calc-btn" id="eqRun" style="width:100%; margin-top:8px; padding:10px; background:#0984e3; color:#fff; border:none; border-radius:4px; cursor:pointer; font-size:13px; font-weight:600;">🎲 运行模拟</button>
+        <button class="calc-btn" id="eqRun">🎲 运行模拟</button>
       </div>
       <div class="calc-card">
         <h4>📊 结果</h4>
@@ -2717,11 +2829,11 @@
             <div class="result-value" id="eqEquity">—</div>
           </div>
           <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:8px; margin-top:10px;">
-            <div class="calc-result" style="border-left-color:#00b894;">
+            <div class="calc-result good">
               <div class="result-label">胜</div>
               <div class="result-value" id="eqWins" style="font-size:14px;">—</div>
             </div>
-            <div class="calc-result" style="border-left-color:#fdcb6e;">
+            <div class="calc-result warn">
               <div class="result-label">平</div>
               <div class="result-value" id="eqTies" style="font-size:14px;">—</div>
             </div>
@@ -2738,7 +2850,7 @@
 
   <!-- Tool: EV Decision -->
   <div class="tool-panel" id="tool-ev">
-    <div style="font-size:12px; color:#636e72; margin-bottom:10px;">
+    <div style="font-size:12px; color:var(--muted); margin-bottom:10px;">
       两个独立情境，均忽略抽水、无后续下注。跟注：P 已含对手下注，P=30、跟 10、权益 25%，EV = 0.25 × 40 − 10 = 0。主动下注：P 是出手前的池，权益指被跟时的权益；若纯诈唬向 20 下 10，对手弃牌 40%，EV = 0.4 × 20 − 0.6 × 10 = +2 BB。
     </div>
     <div class="calc-grid">
@@ -2760,7 +2872,7 @@
           <label>弃牌感 (Fold Equity %):</label>
           <input type="number" id="evFoldEq" value="0" min="0" max="100" step="0.1" placeholder="0（=纯跟注）" />
         </div>
-        <button class="calc-btn" id="evRun" style="width:100%; margin-top:8px; padding:10px; background:#00b894; color:#fff; border:none; border-radius:4px; cursor:pointer; font-size:13px; font-weight:600;">🧮 计算 EV</button>
+        <button class="calc-btn" id="evRun">🧮 计算 EV</button>
       </div>
       <div class="calc-card">
         <h4>📈 结果</h4>
@@ -2788,7 +2900,7 @@
 
   <!-- Tool: Board Texture Analyzer -->
   <div class="tool-panel" id="tool-board">
-    <div style="font-size:12px; color:#636e72; margin-bottom:10px;">
+    <div style="font-size:12px; color:var(--muted); margin-bottom:10px;">
       输入 3-5 张公共牌，分析牌面湿润度、听牌数量、范围优势方和 c-bet 建议。
     </div>
     <div class="calc-grid">
@@ -2814,7 +2926,7 @@
             <option value="villain">对手（进攻方）</option>
           </select>
         </div>
-        <button class="calc-btn" id="boardRun" style="width:100%; margin-top:8px; padding:10px; background:#0984e3; color:#fff; border:none; border-radius:4px; cursor:pointer; font-size:13px; font-weight:600;">🔍 分析牌面</button>
+        <button class="calc-btn" id="boardRun">🔍 分析牌面</button>
       </div>
       <div class="calc-card">
         <h4>📊 分析结果</h4>
@@ -2846,7 +2958,7 @@
 
   <!-- Tool: Range vs Range Visualizer -->
   <div class="tool-panel" id="tool-rangeviz">
-    <div style="font-size:12px; color:#636e72; margin-bottom:10px;">
+    <div style="font-size:12px; color:var(--muted); margin-bottom:10px;">
       输入两个范围，可视化对比：双方独有的手牌用蓝/红标记，重叠部分用紫色。下方统计重叠率、组合数、典型手牌类型。
     </div>
     <div class="calc-grid">
@@ -2866,7 +2978,7 @@
         <div class="rand-row">
           <button class="rand-btn" data-rand="range" data-target="rvVillain" title="随机生成 1-2 个手牌型（如 AKs, Q7s）">🎲 随机范围</button>
         </div>
-        <button class="calc-btn" id="rvRun" style="width:100%; margin-top:8px; padding:10px; background:#74b9ff; color:#fff; border:none; border-radius:4px; cursor:pointer; font-size:13px; font-weight:600;">🎨 生成对比图</button>
+        <button class="calc-btn" id="rvRun">🎨 生成对比图</button>
       </div>
       <div class="calc-card">
         <h4>🎯 重叠统计</h4>
@@ -2874,9 +2986,9 @@
         <div id="rvNotice" role="status"></div>
         <div id="rvStats">
           <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:8px;">
-            <div class="calc-result" style="border-left-color:#74b9ff;"><div class="result-label">A 范围 %</div><div class="result-value" id="rvHeroPct" style="font-size:14px;">—</div></div>
-            <div class="calc-result" style="border-left-color:#ff7675;"><div class="result-label">B 范围 %</div><div class="result-value" id="rvVillainPct" style="font-size:14px;">—</div></div>
-            <div class="calc-result" style="border-left-color:#a29bfe;"><div class="result-label">重叠 %</div><div class="result-value" id="rvOverlapPct" style="font-size:14px;">—</div></div>
+            <div class="calc-result" style="border-left-color:var(--link);"><div class="result-label">A 范围 %</div><div class="result-value" id="rvHeroPct" style="font-size:14px;">—</div></div>
+            <div class="calc-result" style="border-left-color:var(--negative);"><div class="result-label">B 范围 %</div><div class="result-value" id="rvVillainPct" style="font-size:14px;">—</div></div>
+            <div class="calc-result" style="border-left-color:var(--tool-overlap);"><div class="result-label">重叠 %</div><div class="result-value" id="rvOverlapPct" style="font-size:14px;">—</div></div>
           </div>
           <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:8px; margin-top:8px;">
             <div class="calc-result"><div class="result-label">A 组合数</div><div class="result-value" id="rvHeroCombos" style="font-size:14px;">—</div></div>
@@ -2889,10 +3001,10 @@
     <div class="calc-card" style="margin-top:10px;">
       <h4 style="text-align:center;">🟦 范围 A  🟥 范围 B  🟪 重叠</h4>
       <div class="rangeviz-legend">
-        <span><i class="swatch" style="background:#74b9ff;"></i>仅 A</span>
-        <span><i class="swatch" style="background:#ff7675;"></i>仅 B</span>
-        <span><i class="swatch" style="background:#a29bfe;"></i>双方都有</span>
-        <span><i class="swatch" style="background:#f1f3f5;border:1px solid #ddd;"></i>无</span>
+        <span><i class="swatch r-hero"></i>仅 A</span>
+        <span><i class="swatch r-villain"></i>仅 B</span>
+        <span><i class="swatch r-both"></i>双方都有</span>
+        <span><i class="swatch r-none"></i>无</span>
       </div>
       <div class="rangeviz-grid" id="rvGrid"></div>
     </div>
@@ -2900,7 +3012,7 @@
 
   <!-- Tool: Equity Distribution -->
   <div class="tool-panel" id="tool-eqdist">
-    <div style="font-size:12px; color:#636e72; margin-bottom:10px;">
+    <div style="font-size:12px; color:var(--muted); margin-bottom:10px;">
       不只算平均胜率，还要看分布：每手牌的胜率分桶显示 + 方差/中位数。揭示"哪些手牌稳赚 / 哪些是高方差"。
     </div>
     <div class="calc-grid">
@@ -2933,7 +3045,7 @@
           <label>每手牌采样:</label>
           <input type="number" id="edSamples" value="80" min="20" max="500" />
         </div>
-        <button class="calc-btn" id="edRun" style="width:100%; margin-top:8px; padding:10px; background:#00b894; color:#fff; border:none; border-radius:4px; cursor:pointer; font-size:13px; font-weight:600;">📊 计算分布</button>
+        <button class="calc-btn" id="edRun">📊 计算分布</button>
       </div>
       <div class="calc-card">
         <h4>📈 统计指标</h4>
@@ -2965,7 +3077,7 @@
 
   <!-- Tool: SPR Strategy Assistant -->
   <div class="tool-panel" id="tool-spr">
-    <div style="font-size:12px; color:#636e72; margin-bottom:10px;">
+    <div style="font-size:12px; color:var(--muted); margin-bottom:10px;">
       输入单挑时双方较短的剩余筹码和当前底池。例如 30 BB / 10 BB = 3。下方尺寸只作规划示例；未输入手牌、位置或对手范围，不能由 SPR 单独推断下注或全下。
     </div>
     <div class="calc-grid">
@@ -2987,7 +3099,7 @@
             <option value="river">河牌</option>
           </select>
         </div>
-        <button class="calc-btn" id="sprRun" style="width:100%; margin-top:8px; padding:10px; background:#74b9ff; color:#fff; border:none; border-radius:4px; cursor:pointer; font-size:13px; font-weight:600;">📐 计算 SPR</button>
+        <button class="calc-btn" id="sprRun">📐 计算 SPR</button>
       </div>
       <div class="calc-card">
         <h4>📊 策略建议</h4>
@@ -3015,15 +3127,15 @@
 
   <!-- Tool: Multi-street EV Tree -->
   <div class="tool-panel" id="tool-mev">
-    <div style="font-size:12px; color:#636e72; margin-bottom:10px;">
+    <div style="font-size:12px; color:var(--muted); margin-bottom:10px;">
       单挑固定路线，不是决策树：起始池为 0，不计盲注和抽水。尺寸填双方本街各新增的 BB（加注不是加到多少）；假设下注都被跟，过牌不投入，弃牌即结束。<br>
       每街用当前权益重估整池净值，表中贡献是净值变化。例如两街各投 5 BB，最后权益 60%，路线净值 = 20 × 60% − 10 = +2 BB，不是两次赢取旧底池。
     </div>
     <div class="calc-card">
       <h4>📥 多街动作序列</h4>
       <div id="mevStreets"></div>
-      <button id="mevAddStreet" style="margin-top:8px; padding:6px 12px; background:#74b9ff; color:#fff; border:none; border-radius:4px; cursor:pointer; font-size:12px;">+ 添加下一街</button>
-      <button class="calc-btn" id="mevRun" style="width:100%; margin-top:12px; padding:10px; background:#00b894; color:#fff; border:none; border-radius:4px; cursor:pointer; font-size:13px; font-weight:600;">🌲 计算累计 EV</button>
+      <button id="mevAddStreet" style="margin-top:8px;">+ 添加下一街</button>
+      <button class="calc-btn" id="mevRun" style="margin-top:12px;">🌲 计算累计 EV</button>
     </div>
     <div class="calc-card" style="margin-top:10px;">
       <h4>📊 结果</h4>
@@ -3034,7 +3146,7 @@
         </div>
         <div class="calc-formula" id="mevBreakdown">添加街并运行分析</div>
         <table id="mevTable" style="width:100%; font-size:11px; margin-top:10px; border-collapse:collapse; display:none;">
-          <thead><tr style="background:#f8f9fa;"><th style="padding:4px;">街</th><th style="padding:4px;">动作</th><th style="padding:4px;">尺寸</th><th style="padding:4px;">胜率</th><th style="padding:4px;">EV 贡献</th><th style="padding:4px;">累计</th></tr></thead>
+          <thead><tr style="background:var(--surface);"><th style="padding:4px;">街</th><th style="padding:4px;">动作</th><th style="padding:4px;">尺寸</th><th style="padding:4px;">胜率</th><th style="padding:4px;">EV 贡献</th><th style="padding:4px;">累计</th></tr></thead>
           <tbody id="mevTableBody"></tbody>
         </table>
       </div>
@@ -3043,7 +3155,7 @@
 
   <!-- Tool: Hand History Replayer -->
   <div class="tool-panel" id="tool-replayer">
-    <div style="font-size:12px; color:#636e72; margin-bottom:10px;">
+    <div style="font-size:12px; color:var(--muted); margin-bottom:10px;">
       复盘时先停在行动前：写下位置、对手范围和可能的尺度，再查看估算。排名只在给定范围和弃牌率假设下成立；不模拟对手针对不同尺寸改变跟注范围，也不是求解器推荐。
     </div>
     <div class="calc-grid">
@@ -3092,7 +3204,7 @@
           <label>采样数:</label>
           <input type="number" id="rpSamples" value="300" min="100" max="2000" />
         </div>
-        <button class="calc-btn" id="rpRun" style="width:100%; margin-top:8px; padding:10px; background:#d63031; color:#fff; border:none; border-radius:4px; cursor:pointer; font-size:13px; font-weight:600;">🎲 分析场景</button>
+        <button class="calc-btn" id="rpRun">🎲 分析场景</button>
       </div>
       <div class="calc-card">
         <h4>🎯 决策建议</h4>
@@ -3101,7 +3213,7 @@
             <div class="result-label">我手牌 vs 范围胜率</div>
             <div class="result-value" id="rpEquity">—</div>
           </div>
-          <div style="font-size:11px; color:#636e72; margin:8px 0 4px;">每个候选动作的 EV：</div>
+          <div style="font-size:11px; color:var(--muted); margin:8px 0 4px;">每个候选动作的 EV：</div>
           <div id="rpActions"></div>
           <div class="calc-result good" style="margin-top:10px; display:none;" id="rpRecommendWrap">
             <div class="result-label">⭐ 推荐</div>
@@ -3129,13 +3241,13 @@
 <!-- Card picker modal: shows all 52 cards as grid for multi-card selection -->
 <div class="modal-bg" id="modalBg">
   <div class="modal modal-wide">
-    <h4>选择公共牌 <span id="modalStageLabel" style="color:#888; font-weight:normal;"></span></h4>
-    <div style="font-size:11px; color:#888; margin-bottom:8px;">
+    <h4>选择公共牌 <span id="modalStageLabel" style="color:var(--muted); font-weight:normal;"></span></h4>
+    <div style="font-size:11px; color:var(--muted); margin-bottom:8px;">
       <span id="pickerHint">点击牌面分配到空位（已选的牌会高亮，再点可取消）</span>
     </div>
     <div class="board-grid-picker" id="boardGridPicker"></div>
     <div class="board-selected-display">
-      <span style="color:#888;">当前阶段已选: </span>
+      <span style="color:var(--muted);">当前阶段已选: </span>
       <span id="boardSelectedDisplay" style="font-weight:bold;">（无）</span>
     </div>
     <div class="modal-actions">
@@ -3784,7 +3896,7 @@ function ensureOverlay() {
   overlayEl.id = 'dragOverlay';
   overlayEl.style.cssText = `
     position: absolute;
-    border: 2px solid #2d3436;
+    border: 2px solid var(--link);
     background: rgba(116, 185, 255, 0.2);
     pointer-events: none;
     z-index: 10;
@@ -3819,12 +3931,12 @@ function paintDragOverlay() {
   overlay.style.display = 'block';
   overlay.style.background = state.dragAction === 'call' ? 'rgba(253, 203, 110, 0.25)'
                         : state.dragAction === 'allin' ? 'rgba(214, 48, 49, 0.25)'
-                        : state.dragAction === 'fold'  ? 'rgba(45, 52, 54, 0.25)'
+                        : state.dragAction === 'fold'  ? 'rgba(179, 195, 195, 0.25)'
                         : 'rgba(116, 185, 255, 0.25)';
-  overlay.style.borderColor = state.dragAction === 'call' ? '#fdcb6e'
-                           : state.dragAction === 'allin' ? '#d63031'
-                           : state.dragAction === 'fold'  ? '#636e72'
-                           : '#74b9ff';
+  overlay.style.borderColor = state.dragAction === 'call' ? 'var(--warn)'
+                           : state.dragAction === 'allin' ? 'var(--negative)'
+                           : state.dragAction === 'fold'  ? 'var(--muted)'
+                           : 'var(--link)';
 }
 /**
  * 隐藏 overlay 并清空 state.rectPreview，拖拽结束或中断时调用
@@ -4353,7 +4465,7 @@ function buildBreakdown() {
 /**
  * 把 buildBreakdown 的结果渲染成 breakdown 表的 DOM（tbody + 合计行）
  * - compact 模式下跳过 3 列都是 fold 的行（行级过滤）
- * - 保留的行中：fold 部分用 opacity:0.35 弱化（CSS），但仍占位，不破坏列对齐
+ * - 保留的行中：fold 部分用次级文字弱化（CSS），但仍占位，不破坏列对齐
  * - 每行 12 个 td：手牌 / 组合数 / 总组合数 / 使用勾选 × 三类
  * - 最后追加一行按类汇总的合计行
  */
@@ -4390,7 +4502,7 @@ function renderBreakdown() {
 
   const trow = document.createElement('tr');
   trow.style.fontWeight = 'bold';
-  trow.style.background = '#f1f3f5';
+  trow.style.background = 'var(--surface)';
   // 总组合数小计：(理论 × open频率) - 阻塞扣减，钳制到 ≥ 0
   const boardCards = (state.board || []).filter(c => c).map(c => c.rank + c.suit);
   const sumTotal = arr => arr.reduce((s, x) => s + totalCombosForCell(x, boardCards), 0);
@@ -4553,7 +4665,7 @@ function makeUseTd(item) {
   td.dataset.hand = item.key;
   const inRange = item.action && item.action !== 'fold';
   if (!inRange) {
-    td.style.color = '#ccc';
+    td.style.color = 'var(--muted)';
     td.textContent = '-';
     td.classList.add('fold');
     return td;
@@ -4564,7 +4676,7 @@ function makeUseTd(item) {
     if (state.tableUsed && state.tableUsed[item.key]) {
       delete state.tableUsed[item.key];
     }
-    td.style.color = '#ccc';
+    td.style.color = 'var(--muted)';
     td.textContent = '-';
     td.classList.add('fold');
     return td;
@@ -4753,10 +4865,8 @@ function makeHandTd(item) {
     td.classList.add('in-range', 'action-' + baseAction);
     td.innerHTML = `<span class="hand-name">${item.key}</span>`;
     if (pct !== null && pct < 100) {
-      const colors = { raise: '#74b9ff', call: '#fdcb6e', allin: '#d63031' };
-      const c = colors[baseAction] || '#74b9ff';
-      td.style.setProperty('background',
-        `linear-gradient(to right, ${c} ${pct}%, transparent ${pct}%)`, 'important');
+      td.classList.add('mixed-action');
+      td.style.setProperty('--played', pct + '%');
       td.title = `${item.key} - ${pct}% ${ACTION_LABEL[baseAction] || baseAction} / ${100 - pct}% 弃牌\n点击切换选中｜双击编辑｜右键菜单`;
     } else {
       td.title = `${item.key} - ${ACTION_LABEL[baseAction] || baseAction}\n点击切换选中｜双击编辑｜右键菜单`;
@@ -4970,7 +5080,7 @@ function renderBoard() {
     const slot = document.createElement('div');
     slot.className = 'card-slot';
     if (i < count) slot.classList.add(state.stage);
-    if (i >= count) { slot.style.opacity = '0.3'; slot.style.cursor = 'default'; }
+    if (i >= count) slot.classList.add('inactive');
     const card = state.board[i];
     if (card) {
       const suit = SUITS.find(s => s.name === card.suit);
@@ -5402,14 +5512,10 @@ function refresh() {
     c.className = 'cell action-' + baseAction;
     // Apply mixed-strategy gradient if a percentage is attached
     if (pct !== null && pct < 100 && baseAction !== 'fold') {
-      const col = baseAction === 'raise' ? '#74b9ff'
-                : baseAction === 'call'  ? '#fdcb6e'
-                : baseAction === 'allin' ? '#d63031'
-                : '#74b9ff';
-      const bg = `linear-gradient(to right, ${col} 0%, ${col} ${pct}%, #2d3436 ${pct}%, #2d3436 100%)`;
-      c.style.background = bg;
+      c.classList.add('mixed-action');
+      c.style.setProperty('--played', pct + '%');
     } else {
-      c.style.background = '';
+      c.style.removeProperty('--played');
     }
   });
   renderBoard();
@@ -5534,7 +5640,7 @@ function clearTable() {
   flashButton('clearTableBtn');
   const hint = document.getElementById('autoSyncHint');
   if (hint) {
-    hint.style.color = '#636e72';
+    hint.style.color = 'var(--muted)';
     hint.textContent = '✓ 已恢复全部 169 种手牌到范围内（均未勾选，白底中性状态）';
   }
 }
@@ -5603,7 +5709,7 @@ function filterByUseInTable() {
   flashButton('filterByUseTableBtn');
   const hint = document.getElementById('autoSyncHint');
   if (hint) {
-    hint.style.color = removed ? '#e17055' : '#636e72';
+    hint.style.color = removed ? 'var(--warn)' : 'var(--muted)';
     hint.textContent = removed
       ? `已从范围中移除 ${removed} 个未勾选"使用"的组合（已开启紧凑视图）`
       : '本表范围内没有未勾选"使用"的组合';
@@ -5635,7 +5741,7 @@ async function aiRecommendTopStrength(pct) {
   const btn = document.getElementById('aiRecommendTopBtn');
   if (inRangeHands.length === 0) {
     if (hint) {
-      hint.style.color = '#e17055';
+      hint.style.color = 'var(--warn)';
       hint.textContent = '⚠ 当前表格中没有手牌，请先同步左侧或添加手牌';
     }
     return;
@@ -5653,7 +5759,7 @@ async function aiRecommendTopStrength(pct) {
   const boardStr = state.board.filter(c => c).map(c => c.rank + c.suit).join(' ') || '（无公共牌）';
 
   if (hint) {
-    hint.style.color = '#74b9ff';
+    hint.style.color = 'var(--link)';
     hint.textContent = `🤖 AI 正在分析 ${totalHands} 种手牌（共 ${parseFloat(totalEff.toFixed(2))} 有效组合），目标保留 ${pct}% ≈ ${parseFloat(pickEffCombos.toFixed(2))} 组合...`;
   }
   if (btn) btn.disabled = true;
@@ -5750,7 +5856,7 @@ ${pool}
     flashButton('aiRecommendTopBtn');
     if (hint) {
       if (updated > 0) {
-        hint.style.color = '#00b894';
+        hint.style.color = 'var(--positive)';
         const totalAfter = inRangeHands.reduce((s, h) => {
           if (!(h in state.tableRange)) return s;
           const action = state.tableRange[h];
@@ -5758,13 +5864,13 @@ ${pool}
         }, 0);
         hint.textContent = `🤖 AI 推荐完成：${kept} 种保留 / ${removed} 种移除；保留组合数 ${parseFloat(totalAfter.toFixed(2))} / 总 ${parseFloat(totalEff.toFixed(2))}`;
       } else {
-        hint.style.color = '#e17055';
+        hint.style.color = 'var(--warn)';
         hint.textContent = '⚠ AI 返回结果无有效内容，请重试';
       }
     }
   } catch (err) {
     if (hint) {
-      hint.style.color = '#e17055';
+      hint.style.color = 'var(--warn)';
       hint.textContent = '⚠ AI 推荐失败：' + err.message;
     }
   } finally {
@@ -7173,16 +7279,16 @@ function promptForApiKey() {
   overlay.id = 'apiKeyModal';
   overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.6);z-index:9999;display:flex;align-items:center;justify-content:center;';
   overlay.innerHTML = `
-    <div style="background:#2d3436;color:#fff;padding:24px 28px;border-radius:8px;max-width:480px;width:90%;box-shadow:0 4px 20px rgba(0,0,0,0.5);">
-      <h3 style="margin:0 0 8px;font-size:16px;color:#74b9ff;">🔑 请输入 ${p.label} API Key</h3>
-      <p style="margin:0 0 14px;font-size:12px;color:#b2bec3;line-height:1.5;">
-        Key 保存在<strong style="color:#ffeaa7;">本机浏览器</strong>。调用 AI 时，浏览器会向设置的 API 地址发送 Key 和本次请求内容。只填写你信任的服务地址；点「稍后」可使用本地对战。
+    <div style="background:var(--panel);color:var(--text);border:1px solid var(--border);padding:24px 28px;border-radius:8px;max-width:480px;width:90%;box-shadow:0 4px 20px rgba(0,0,0,0.5);">
+      <h3 style="margin:0 0 8px;font-size:16px;color:var(--link);">🔑 请输入 ${p.label} API Key</h3>
+      <p style="margin:0 0 14px;font-size:12px;color:var(--muted);line-height:1.5;">
+        Key 保存在<strong style="color:var(--warn);">本机浏览器</strong>。调用 AI 时，浏览器会向设置的 API 地址发送 Key 和本次请求内容。只填写你信任的服务地址；点「稍后」可使用本地对战。
       </p>
-      <input id="apiKeyModalInput" type="text" autocomplete="off" spellcheck="false" placeholder="${p.keyPlaceholder}" style="width:100%;padding:8px;font-size:13px;border:1px solid #636e72;border-radius:4px;background:#1e2426;color:#fff;box-sizing:border-box;font-family:monospace;" />
-      <div style="margin-top:6px;font-size:11px;color:#636e72;">Base URL 和 Model 可在 AI 设置面板里修改</div>
+      <input id="apiKeyModalInput" type="text" autocomplete="off" spellcheck="false" placeholder="${p.keyPlaceholder}" style="width:100%;padding:8px;font-size:13px;border:1px solid var(--border);border-radius:4px;background:var(--input);color:var(--text);box-sizing:border-box;font-family:monospace;" />
+      <div style="margin-top:6px;font-size:11px;color:var(--muted);">Base URL 和 Model 可在 AI 设置面板里修改</div>
       <div style="margin-top:16px;display:flex;gap:8px;justify-content:flex-end;">
-        <button id="apiKeyModalCancel" style="background:#636e72;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:12px;">稍后</button>
-        <button id="apiKeyModalSave" style="background:#00b894;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:12px;font-weight:600;">💾 保存到本机</button>
+        <button id="apiKeyModalCancel" style="background:var(--surface);color:var(--text);border:1px solid var(--border);padding:6px 14px;border-radius:4px;cursor:pointer;font-size:12px;">稍后</button>
+        <button id="apiKeyModalSave" style="background:var(--accent);color:var(--input);border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:12px;font-weight:600;">💾 保存到本机</button>
       </div>
     </div>
   `;
@@ -7513,7 +7619,7 @@ function renderRankings() {
       <td class="num-cell"><strong>${d.eq.toFixed(1)}%</strong></td>
       <td class="bar-cell"><div class="bar" style="width: ${barWidth}%"></div></td>
       <td class="num-cell">${d.eq.toFixed(1)}%</td>
-      <td class="num-cell" style="color:${d.mw >= 30 ? '#d63031' : d.mw >= 20 ? '#fdcb6e' : '#888'}">${d.mw.toFixed(1)}%</td>
+      <td class="num-cell" style="color:${d.mw >= 30 ? 'var(--negative)' : d.mw >= 20 ? 'var(--warn)' : 'var(--muted)'}">${d.mw.toFixed(1)}%</td>
     `;
     tbody.appendChild(tr);
   });
@@ -7568,7 +7674,7 @@ function updatePotOdds() {
   else { zone = '🔵 深筹码'; strategy = '完整策略'; }
   document.getElementById('mResult').innerHTML =
     `<div class="result-value">M=${m.toFixed(1)} ${zone}</div>
-     <div style="font-size:11px; color:#636e72; margin-top:4px;">${strategy}</div>`;
+     <div style="font-size:11px; color:var(--muted); margin-top:4px;">${strategy}</div>`;
 }
 
 ['poPot','poCall','ipPot','ipEquity','mStack','mBlind'].forEach(id => {
@@ -7605,8 +7711,8 @@ function renderOutsGrid() {
     div.className = 'outs-option';
     div.dataset.idx = i;
     div.innerHTML = `<div style="font-weight:bold; margin-bottom:2px;">${opt.name}</div>
-                     <div style="font-size:10px; color:#888;">${opt.desc}</div>
-                     ${opt.outs > 0 ? `<div style="font-size:14px; color:#0984e3; font-weight:bold; margin-top:2px;">${opt.outs} outs</div>` : ''}`;
+                     <div style="font-size:10px; color:var(--muted);">${opt.desc}</div>
+                     ${opt.outs > 0 ? `<div style="font-size:14px; color:var(--link); font-weight:bold; margin-top:2px;">${opt.outs} outs</div>` : ''}`;
     if (opt.name === '自定义') {
       const inp = document.createElement('input');
       inp.type = 'number'; inp.min = '0'; inp.max = '47'; inp.value = '8';
@@ -7864,7 +7970,7 @@ function makePFCell(h, isPush) {
   td.className = isPush ? 'push' : 'fold';
   td.style.textAlign = 'left';
   td.innerHTML = `<span class="hand-cell ${getHandClass(h.h)}" style="font-size:13px;">${h.h}</span>
-                  <span style="float:right; font-size:10px; color:#888;">EQ ${h.eq.toFixed(1)}%</span>`;
+                  <span style="float:right; font-size:10px; color:var(--muted);">EQ ${h.eq.toFixed(1)}%</span>`;
   return td;
 }
 
@@ -8387,6 +8493,10 @@ function abSettings(player = 0) {
   const effort = abModelField('abEffort',player).value, budget = abModelField('abMaxTokens',player).value;
   return { ...(model && {model}), ...(effort && {effort}), ...(budget && {maxOutputTokens:Number(budget)}) };
 }
+// 盈亏保留符号和数值；颜色只是额外提示，零值不表示获胜。
+function abNetColor(value) {
+  return value > 0 ? 'var(--positive)' : value < 0 ? 'var(--negative)' : 'var(--text)';
+}
 function abRoundSheet(r, heroPos) {
   const table = document.createElement('table'); table.className = 'ab-round-table';
   const header = table.createTHead().insertRow();
@@ -8395,6 +8505,7 @@ function abRoundSheet(r, heroPos) {
   abNames.forEach((name,i) => {
     const row = body.insertRow(), net = abBB(r.stacks[i]-r.initial-r.added[i]);
     for (const text of [name,heroPos ? AB_POSITIONS_6MAX[(AB_POSITIONS_6MAX.indexOf(heroPos)+i)%6].toUpperCase() : '—', r.initial,r.added[i],r.stacks[i],net > 0 ? '+'+net : net]) row.insertCell().textContent = text;
+    row.lastElementChild.style.color = abNetColor(net);
   });
   return table;
 }
@@ -8753,7 +8864,9 @@ function abUpdateUI() {
   // Stats
   document.getElementById('abHands').textContent = autoBattle.stats.hands;
   document.getElementById('abWins').textContent = autoBattle.stats.wins;
-  document.getElementById('abNet').textContent = autoBattle.stats.net.toFixed(1);
+  const net = document.getElementById('abNet');
+  net.textContent = autoBattle.stats.net.toFixed(1);
+  net.style.color = abNetColor(autoBattle.stats.net);
   const rate = autoBattle.stats.hands ? Math.round(100 * autoBattle.stats.wins / autoBattle.stats.hands) : 0;
   document.getElementById('abWinRate').textContent = autoBattle.stats.hands ? (rate + '%') : '-';
 
@@ -8907,7 +9020,7 @@ async function abRunNext() {
     action = await abAskAI(actor);
   } catch (err) {
     if (!current()) return;
-    abLog(`<span class="fold">[错误] AI 决策失败: ${escapeHtml(err.message)}</span>`);
+    abLog(`<span class="error">[错误] AI 决策失败: ${escapeHtml(err.message)}</span>`);
     action = { action: 'fold', source: '本地错误兜底' };
   } finally {
     if (autoBattle.pendingAI === version) autoBattle.pendingAI = null;
@@ -9975,9 +10088,9 @@ function abAllHandsHtml(winnerPositions) {
     const winner = winnerPositions.includes(s.pos);
     const hand = abBestHandFrom7(s.holeCards, autoBattle.board);
     if (s.folded) {
-      return `<div style="color:#636e72">${who}: ${abCardChipsHtml(s.holeCards)} <i>(弃牌)</i> → ${hand.desc}</div>`;
+      return `<div style="color:var(--muted)">${who}: ${abCardChipsHtml(s.holeCards)} <i>(弃牌)</i> → ${hand.desc}</div>`;
     }
-    return `<div style="color:${winner ? '#ffeaa7' : '#b2bec3'}">${who}: ${abCardChipsHtml(s.holeCards)} → <b>${hand.desc}</b>${winner ? ' 🏆' : ''}</div>`;
+    return `<div style="color:${winner ? 'var(--positive)' : 'var(--muted)'}">${who}: ${abCardChipsHtml(s.holeCards)} → <b>${hand.desc}</b>${winner ? ' 🏆' : ''}</div>`;
   }).join('');
   return hands + (review ? `<details><summary>翻后复盘：AI 行动时看到了什么</summary>${review}</details>` : '');
 }
@@ -10044,13 +10157,13 @@ function abEndHand(reason, scores, pots = _calcBattleSidePots(autoBattle.seats))
     return s.isUser ? '你' : p.toUpperCase();
   }).join('、');
   const netTxt = net >= 0 ? `+${net.toFixed(1)}` : `${net.toFixed(1)}`;
-  abLog(`<span class="win">🏆 赢家: ${winnerNames} | 底池 ${autoBattle.pot.toFixed(1)} BB | 你的盈亏: ${netTxt} BB</span>`);
+  abLog(`<span class="win">🏆 赢家: ${winnerNames} | 底池 ${autoBattle.pot.toFixed(1)} BB | 你的盈亏: <b style="color:${abNetColor(net)}">${netTxt} BB</b></span>`);
 
   // Update result block
   const result = document.getElementById('abResult');
   result.style.display = 'block';
   result.innerHTML = `
-    <div><b>本手结果</b> · 盈亏 <span style="color:${net>=0?'#00b894':'#ff7675'}">${netTxt} BB</span></div>
+    <div><b>本手结果</b> · 盈亏 <span style="color:${abNetColor(net)}">${netTxt} BB</span></div>
     ${reason !== 'showdown' ? `<div>${escapeHtml(reason)}</div>` : ''}
     ${abAllHandsHtml(winnerPositions)}
   `;
@@ -11102,11 +11215,11 @@ function runEVCalc() {
   callRes.className = 'calc-result ' + (result.callPositive ? 'good' : 'bad');
   callRes.querySelector('.result-value').textContent =
     (result.callEV >= 0 ? '+' : '') + result.callEV.toFixed(2) + ' BB';
-  callRes.querySelector('.result-value').style.color = result.callPositive ? '#00b894' : '#d63031';
+  callRes.querySelector('.result-value').style.color = result.callPositive ? 'var(--positive)' : 'var(--negative)';
   bluffRes.className = 'calc-result ' + (result.bluffPositive ? 'good' : 'bad');
   bluffRes.querySelector('.result-value').textContent =
     (result.bluffEV >= 0 ? '+' : '') + result.bluffEV.toFixed(2) + ' BB';
-  bluffRes.querySelector('.result-value').style.color = result.bluffPositive ? '#00b894' : '#d63031';
+  bluffRes.querySelector('.result-value').style.color = result.bluffPositive ? 'var(--positive)' : 'var(--negative)';
   minEqEl.parentElement.className = 'calc-result ' + (equityPct >= result.minEquityPct ? 'good' : 'bad');
   minEqEl.textContent = result.minEquityPct.toFixed(1) + '%';
 }
@@ -11461,7 +11574,7 @@ function runEqDist() {
       const lo = i * 10, hi = (i + 1) * 10;
       const pct = (buckets[i] / equities.length * 100).toFixed(0);
       const widthPct = (buckets[i] / maxBucket * 100).toFixed(0);
-      const colorBar = i >= 6 ? '#00b894' : i >= 3 ? '#fdcb6e' : '#d63031';
+      const colorBar = i >= 6 ? 'var(--positive)' : i >= 3 ? 'var(--warn)' : 'var(--negative)';
       histHtml += `<div class="eqhist-bar">
         <div class="eqhist-label">${lo}-${hi}%</div>
         <div class="eqhist-track"><div class="eqhist-fill" style="width:${widthPct}%; background:${colorBar};"></div></div>
@@ -11473,10 +11586,10 @@ function runEqDist() {
     // 顶部 10 手牌（按胜率排序）
     const top10 = [...results].sort((a, b) => b.equity - a.equity).slice(0, 10);
     let topHtml = '<table style="width:100%; font-size:11px; border-collapse:collapse;">';
-    topHtml += '<tr style="background:#f8f9fa;"><th style="padding:4px;">手牌</th><th style="padding:4px;">胜率</th><th style="padding:4px;">有效采样</th></tr>';
+    topHtml += '<tr style="background:var(--panel);"><th style="padding:4px;">手牌</th><th style="padding:4px;">胜率</th><th style="padding:4px;">有效采样</th></tr>';
     top10.forEach(r => {
       const pct = (r.equity * 100).toFixed(1);
-      const color = r.equity >= 0.6 ? '#00b894' : r.equity >= 0.3 ? '#fdcb6e' : '#d63031';
+      const color = r.equity >= 0.6 ? 'var(--positive)' : r.equity >= 0.3 ? 'var(--warn)' : 'var(--negative)';
       topHtml += `<tr><td style="padding:4px; font-weight:bold;">${r.key}</td><td style="padding:4px; color:${color};">${pct}%</td><td style="padding:4px;">${r.samples.toFixed(0)}</td></tr>`;
     });
     topHtml += '</table>';
@@ -11576,8 +11689,8 @@ document.getElementById('sprStack').addEventListener('keydown', (e) => { if (e.k
  * @returns {string} HTML
  */
 function _mevStreetRowHTML(idx, street) {
-  return `<div class="mev-row" data-idx="${idx}" style="display:grid; grid-template-columns: 1fr 1fr 1fr 1fr 1fr; gap:6px; align-items:center; padding:6px; margin:4px 0; background:#f8f9fa; border-radius:4px;">
-    <div style="font-weight:600; color:#2d3436;">${idx + 1}. ${street}</div>
+  return `<div class="mev-row" data-idx="${idx}" style="display:grid; grid-template-columns: 1fr 1fr 1fr 1fr 1fr; gap:6px; align-items:center; padding:6px; margin:4px 0; background:var(--panel); border-radius:4px;">
+    <div style="font-weight:600; color:var(--text);">${idx + 1}. ${street}</div>
     <select class="mev-action" style="padding:4px; font-size:11px;">
       <option value="check">看牌</option>
       <option value="call">跟注</option>
@@ -11585,9 +11698,9 @@ function _mevStreetRowHTML(idx, street) {
       <option value="raise">加注</option>
       <option value="fold">弃牌</option>
     </select>
-    <input type="number" class="mev-size" placeholder="尺寸(BB)" value="${street === 'Preflop' ? '2.5' : '5'}" min="0" step="0.5" style="padding:4px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px;" />
-    <input type="number" class="mev-eq" placeholder="胜率%" value="50" min="0" max="100" step="1" style="padding:4px; font-size:11px; border:1px solid #dfe6e9; border-radius:3px;" />
-    <button class="mev-del" data-idx="${idx}" style="padding:4px 8px; background:#d63031; color:#fff; border:none; border-radius:3px; cursor:pointer; font-size:11px;">删</button>
+    <input type="number" class="mev-size" placeholder="尺寸(BB)" value="${street === 'Preflop' ? '2.5' : '5'}" min="0" step="0.5" style="padding:4px; font-size:11px;" />
+    <input type="number" class="mev-eq" placeholder="胜率%" value="50" min="0" max="100" step="1" style="padding:4px; font-size:11px;" />
+    <button class="mev-del" data-idx="${idx}">删</button>
   </div>`;
 }
 
@@ -11605,7 +11718,7 @@ function _mevInitStreets() {
 
 function _mevRenderStreets() {
   const container = document.getElementById('mevStreets');
-  let html = '<div style="display:grid; grid-template-columns: 1fr 1fr 1fr 1fr 1fr; gap:6px; font-size:11px; color:#636e72; padding:0 6px;"><div>街</div><div>动作</div><div>尺寸(BB)</div><div>胜率%</div><div></div></div>';
+  let html = '<div style="display:grid; grid-template-columns: 1fr 1fr 1fr 1fr 1fr; gap:6px; font-size:11px; color:var(--muted); padding:0 6px;"><div>街</div><div>动作</div><div>尺寸(BB)</div><div>胜率%</div><div></div></div>';
   _mevStreets.forEach((row, idx) => {
     html += _mevStreetRowHTML(idx, row.street);
   });
@@ -11677,14 +11790,14 @@ function runMultiStreetEV() {
     const actionLabel = { check: '看牌', call: '跟注', bet: '下注', raise: '加注', fold: '弃牌' }[r.action] || r.action;
     const contribStr = (r.contribution >= 0 ? '+' : '') + r.contribution.toFixed(2);
     const cumStr = (r.cumulative >= 0 ? '+' : '') + r.cumulative.toFixed(2);
-    const color = r.contribution >= 0 ? '#00b894' : '#d63031';
-    tbody.innerHTML += `<tr style="border-top:1px solid #e9ecef;">
+    const color = r.contribution >= 0 ? 'var(--positive)' : 'var(--negative)';
+    tbody.innerHTML += `<tr style="border-top:1px solid var(--border);">
       <td style="padding:4px;">${_mevStreets[r.idx].street}</td>
       <td style="padding:4px;">${actionLabel}</td>
       <td style="padding:4px;">${r.size.toFixed(1)}</td>
       <td style="padding:4px;">${r.eq.toFixed(0)}%</td>
       <td style="padding:4px; color:${color};">${contribStr}</td>
-      <td style="padding:4px; font-weight:bold; color:${r.cumulative >= 0 ? '#00b894' : '#d63031'};">${cumStr}</td>
+      <td style="padding:4px; font-weight:bold; color:${r.cumulative >= 0 ? 'var(--positive)' : 'var(--negative)'};">${cumStr}</td>
     </tr>`;
   });
 }
@@ -11775,8 +11888,8 @@ function runReplayer() {
     let best = candidatesWithEV[0];
     candidatesWithEV.forEach(c => {
       const evStr = (c.ev >= 0 ? '+' : '') + c.ev.toFixed(2);
-      const color = c.ev >= 0 ? '#00b894' : '#d63031';
-      html += `<div style="display:flex; justify-content:space-between; padding:4px 8px; margin:2px 0; background:#f8f9fa; border-radius:3px; font-size:12px;">
+      const color = c.ev >= 0 ? 'var(--positive)' : 'var(--negative)';
+      html += `<div style="display:flex; justify-content:space-between; padding:4px 8px; margin:2px 0; background:var(--panel); border-radius:3px; font-size:12px;">
         <span>${c.name} ${c.size > 0 ? '(' + c.size.toFixed(1) + ' BB)' : ''}</span>
         <span style="color:${color}; font-weight:bold;">${evStr} BB</span>
       </div>`;
@@ -11784,8 +11897,8 @@ function runReplayer() {
     });
     // 弃牌 EV 也算上
     const foldStr = '+0.00';
-    html += `<div style="display:flex; justify-content:space-between; padding:4px 8px; margin:2px 0; background:#f8f9fa; border-radius:3px; font-size:12px;">
-      <span>弃牌</span><span style="color:#636e72;">${foldStr} BB</span>
+    html += `<div style="display:flex; justify-content:space-between; padding:4px 8px; margin:2px 0; background:var(--panel); border-radius:3px; font-size:12px;">
+      <span>弃牌</span><span style="color:var(--muted);">${foldStr} BB</span>
     </div>`;
     document.getElementById('rpActions').innerHTML = html;
 
@@ -12122,10 +12235,11 @@ const updateStatsPage = (() => {
       for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
       svg.append(node);
     }
-    draw('line', { x1:0, x2:600, y1:y(0), y2:y(0), stroke:'#a4a7b1', 'stroke-dasharray':'4 4' });
-    draw('polyline', { points:totals.map((n,i) => `${x(i)},${y(n)}`).join(' '), fill:'none', stroke:'#ff777d', 'stroke-width':2, 'vector-effect':'non-scaling-stroke' });
-    draw('circle', { cx:x(totals.length - 1), cy:y(net), r:4, fill:'#ff777d' });
-    el('abStatsTotal').textContent = signed.format(net) + ' BB';
+    draw('line', { x1:0, x2:600, y1:y(0), y2:y(0), stroke:'var(--muted)', 'stroke-dasharray':'4 4' });
+    draw('polyline', { points:totals.map((n,i) => `${x(i)},${y(n)}`).join(' '), fill:'none', stroke:'var(--link)', 'stroke-width':2, 'vector-effect':'non-scaling-stroke' });
+    draw('circle', { cx:x(totals.length - 1), cy:y(net), r:4, fill:abNetColor(net) });
+    const total = el('abStatsTotal');
+    total.textContent = signed.format(net) + ' BB'; total.style.color = abNetColor(net);
     desc.textContent = `${rows.at(-1).period} → ${rows[0].period} · ${rows.length} 个记录点，按周期结算顺序排列。虚线为 0 BB，期末累计 ${signed.format(net)} BB。`;
   }
   let version = 0, hudVersion = 0, groups = [], dailyRequest;
@@ -12193,6 +12307,8 @@ const updateStatsPage = (() => {
           rateText(row.profitRate), rateText(row.vpip), rateText(row.pfr), rateText(row.threeBet)]) {
           const td = document.createElement('td'); td.textContent = value; tr.append(td);
         }
+        tr.cells[2].style.color = abNetColor(row.net);
+        tr.cells[3].style.color = abNetColor(row.bb100);
         fragment.append(tr);
       }
       range.value = previous;
@@ -12376,8 +12492,9 @@ const openOpportunityReplay = (() => {
     event.preventDefault();
     if (!callSpot || callPanel.hidden) return;
     const result = abRiverCallEquity(callSpot, callRange.value.trim());
-    if (!result) { callResult.textContent = '没有可计算的组合，请检查范围格式、权重以及是否与已知牌冲突。'; return; }
+    if (!result) { callResult.style.color = 'var(--warn)'; callResult.textContent = '没有可计算的组合，请检查范围格式、权重以及是否与已知牌冲突。'; return; }
     const { combos, equity, ev } = result;
+    callResult.style.color = abNetColor(ev);
     callResult.textContent = `假设范围：${combos} 个可用组合　权益：${pct(equity)}\n跟注 EV：${ev > 0 ? '+' : ''}${bb(Number(ev.toFixed(3)))}`;
   };
   function drawStreets(played) {
@@ -12781,7 +12898,7 @@ const bmPanel = (() => {
     el('bmLiveRows').replaceChildren(...view.live.map(({hands,net}, i) => {
       const tr = participantRow(view.configs[i]);
       tr.insertCell().textContent = num(hands);
-      tr.insertCell().textContent = num(net,true);
+      const balance = tr.insertCell(); balance.textContent = num(net,true); balance.style.color = abNetColor(net);
       return tr;
     }));
     const rows = view.rows.filter(row => row.hands > 0);
@@ -12790,6 +12907,7 @@ const bmPanel = (() => {
       const tr = participantRow(view.configs[row.participant]);
       const positions = Object.entries(row.positions || {}).map(([pos,v]) => `${pos.toUpperCase()} ${num(v,true)}`).join(' · ');
       [num(row.hands),num(row.net,true),num(row.bb100,true),`${num(row.profitable/row.hands*100)}% (${row.profitable}/${row.hands})`,positions || '—'].forEach(text => { tr.insertCell().textContent = text; });
+      tr.cells[2].style.color = abNetColor(row.net); tr.cells[3].style.color = abNetColor(row.bb100);
       return tr;
     }));
   }
@@ -12861,6 +12979,7 @@ function bmPaint(view) { bmPanel.paint(view); }
       who.append(node('strong',p.name),node('small',`${p.provider} / ${p.model}`));
       if (p.options) who.append(node('small',[`${p.options.max_tokens} token`,p.options.effort && `深度 ${p.options.effort}`,p.options.thinking && `思考 ${p.options.thinking}`].filter(Boolean).join(' · ')));
       for (const v of [s?.hands ?? '—',money(s?.net),money(s?.bb100),money(s?.liveNet)]) { const cell = row.insertCell(); cell.className='bm-num'; cell.textContent=v; }
+      [s?.net,s?.bb100,s?.liveNet].forEach((n,j) => { row.cells[j+2].style.color = abNetColor(n); });
     }
     hands.append(scores.wrap);
     if (!run.scores) hands.append(node('p','暂无成绩快照。','bm-muted'));
