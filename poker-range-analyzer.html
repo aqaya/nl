@@ -10866,7 +10866,49 @@ function abConfirmStop() {
 
 const bmCheckpointKey = 'poker_benchmark_v1';
 const bmDealsKey = id => `${bmCheckpointKey}_deals_${id}`;
-let bmRun = null, bmDeals = null, bmController = null;
+let bmRun = null, bmDeals = null, bmController = null, bmDealStamp = '';
+const bmStamp = run => `${run.id}:${run.dealRevision ?? 0}`;
+function bmStoredDeals(run) {
+  const raw = localStorage.getItem(bmDealsKey(run.id));
+  let deals;
+  try { deals = JSON.parse(raw); } catch { return []; }
+  // A shorter legacy schedule has no block IDs to tell us which slots shifted.
+  return Array.isArray(deals) && deals.length === run.count ? deals : [];
+}
+function bmUsableDeal(d,n) {
+  return Array.isArray(d?.deck) && d.deck.length === 52 && new Set(d.deck).size === 52 &&
+    d.deck.every(c => typeof c === 'string' && /^[2-9TJQKA][cdhs]$/.test(c)) &&
+    Array.isArray(d.order) && d.order.length === n && new Set(d.order).size === n &&
+    d.order.every(i => Number.isInteger(i) && i >= 0 && i < n) &&
+    (d.stacks === undefined || (Array.isArray(d.stacks) && d.stacks.length === n && d.stacks.every(s => Number.isSafeInteger(s*10) && typeof s === 'number' && s > 0)));
+}
+function bmDiscardCurrent(run) {
+  const block = ++run.block;
+  (run.discarded ??= []).push(block);
+  run.partial = []; run.inProgress = {};
+  run.recent = (run.recent ?? []).filter(a => a.block !== block);
+}
+function bmRestoreDeals(run) {
+  const stored = bmStoredDeals(run), memory = bmDealStamp === bmStamp(run) ? bmDeals : null;
+  const n = run.configs.length, deals = Array.from({length:run.count}, (_,i) => stored[i] ?? null);
+  let changed = false;
+  for (let i = run.block; i < run.count; i++) {
+    if (bmUsableDeal(deals[i],n)) continue;
+    deals[i] = bmUsableDeal(memory?.[i],n) ? memory[i] : i === run.block ? null : bmMakeSchedule(n,1)[0];
+    changed = true;
+  }
+  // Persist the empty slot before advancing the cursor; a crash cannot replay old actions on new cards.
+  if (changed) {
+    localStorage.setItem(bmDealsKey(run.id), JSON.stringify(deals));
+    run.dealRevision = (run.dealRevision ?? 0) + 1;
+  }
+  bmDeals = deals; bmDealStamp = bmStamp(run);
+  if (!deals[run.block]) {
+    bmDiscardCurrent(run);
+    if (run.block === run.count) { run.finished = true; bmArchiveSummary('completed'); }
+  }
+  bmCheckpoint();
+}
 let bmPhase = 'idle', bmMessage = '';
 const bmActors = new Map(); // Active model calls, keyed by rotation within this block.
 function bmReadCheckpoint() {
@@ -10892,7 +10934,7 @@ function bmRender() {
   const r = bmRun, live = bmLiveScores(r);
   bmPaint({phase:bmPhase, message:bmMessage, actor:[...bmActors.values()].join('；'), live, configs:r?.configs ?? [], count:r?.count ?? 100,
     recent:r?.recent, archived:r ? !!r.outbox : bmArchiveEnabled, unsaved:r?.outbox?.length ?? 0,
-    block:r?.block ?? 0, settled:r?.partial.filter(Boolean).length ?? 0, requests:r?.requests ?? 0,
+    block:r?.block ?? 0, discarded:r?.discarded ?? [], settled:r?.partial.filter(Boolean).length ?? 0, requests:r?.requests ?? 0,
     rows:(r?.scores ?? []).map((s, participant) => ({...s, participant, bb100:s.hands ? 100*s.net/s.hands : 0})).sort((a,b) => b.bb100-a.bb100)});
 }
 // Append the record and advance the checkpoint together. The MySQL primary key
@@ -10920,15 +10962,16 @@ function bmArchiveSummary(status) {
   if (!bmRun.outbox) return;
   const hands = Object.entries(bmRun.inProgress).map(([key, actions]) => {
     const rotation = Number(key), block = bmRun.block;
-    const deals = bmDeals ?? JSON.parse(localStorage.getItem(bmDealsKey(bmRun.id)));
-    return bmHandDetail(bmRebuildHand(deals[block], rotation, actions), block, rotation, actions);
+    return bmHandDetail(bmRebuildHand(bmDeals[block], rotation, actions), block, rotation, actions);
   });
   const current = hands.length > 1 ? hands : hands[0] ?? null;
   const live = bmLiveScores(bmRun);
   const scores = bmRun.scores.map((s,participant) => ({...s, positions:{...s.positions}, participant,
     bb100:s.hands ? 100*s.net/s.hands : 0, liveHands:live[participant].hands, liveNet:live[participant].net}));
   const paused = status === 'paused';
-  bmArchiveRecord(paused ? 'pause' : 'finish', paused ? bmRun.requests : 0, {status, blocks:bmRun.block, requests:bmRun.requests, scores, current});
+  const discarded = bmRun.discarded ?? [];
+  bmArchiveRecord(paused ? 'pause' : 'finish', paused ? bmRun.requests : 0, {status, blocks:bmRun.block-discarded.length,
+    ...(discarded.length && {discarded:[...discarded]}), requests:bmRun.requests, scores, current});
 }
 class BmArchiveError extends Error {}
 let bmArchiveWriter;
@@ -11090,11 +11133,13 @@ async function bmLaunch(configs, count, concurrency) {
         localStorage.setItem(bmDealsKey(id), JSON.stringify(deals));
         localStorage.setItem(bmCheckpointKey, JSON.stringify(run));
         if (saved) localStorage.removeItem(bmDealsKey(saved.id));
-        bmRun = run; bmDeals = deals;
+        bmRun = run; bmDeals = deals; bmDealStamp = bmStamp(run);
       } else {
         if (!saved || saved.finished || saved.id !== bmRun?.id || JSON.stringify(bmPublicConfigs(saved.configs)) !== JSON.stringify(seats)) throw Error('评测配置或进度已变化，请刷新页面。');
-        bmRun = saved; bmRun.concurrency = concurrency; bmDeals = JSON.parse(localStorage.getItem(bmDealsKey(saved.id)));
-        if (!Array.isArray(bmDeals) || bmDeals.length !== saved.count) throw Error('找不到这次评测的预发牌，不能用新牌代替。');
+        const previous = bmRun;
+        bmRun = saved; bmRun.concurrency = concurrency;
+        try { bmRestoreDeals(bmRun); }
+        catch (err) { bmRun = previous; throw err; }
       }
       bmPhase = 'running'; bmMessage = ''; bmRender();
       let archiveFailed = false;
@@ -11113,7 +11158,7 @@ async function bmLaunch(configs, count, concurrency) {
           try { await bmFlushArchive(); } catch (err) { bmMessage += ` ${err.message}`; }
         }
         bmPhase = bmRun.finished ? 'finished' : 'paused'; bmActors.clear();
-        if (!bmMessage && bmRun.finished) bmMessage = '全部换位已完成。';
+        if (!bmMessage && bmRun.finished) bmMessage = bmRun.discarded?.length ? '评测已结束；缺牌作废的整副不计入成绩。' : '全部换位已完成。';
         bmRender();
       }
     });
@@ -11137,7 +11182,12 @@ async function bmFinish() {
   else await bmLocked(async () => {
     const saved = bmReadCheckpoint();
     if (saved?.id !== bmRun.id) throw Error('已有另一场评测，请刷新页面。');
-    bmRun = saved; finish();
+    bmRun = saved;
+    if (!saved.finished) {
+      if (bmDealStamp !== bmStamp(saved)) { bmDeals = bmStoredDeals(saved); bmDealStamp = bmStamp(saved); }
+      if (!bmUsableDeal(bmDeals[saved.block],saved.configs.length)) bmDiscardCurrent(saved);
+      finish();
+    } else { bmPhase = 'finished'; }
     try { await bmFlushArchive(); } finally { bmRender(); }
   });
 }
@@ -13507,7 +13557,8 @@ const bmPanel = (() => {
     const stateText = {idle:'尚未开始', running:'运行中', paused:'已暂停', finished:'已结束'}[phase];
     const status = [stateText, view.message].filter(Boolean).join(' · ');
     if (el('bmStatus').textContent !== status) el('bmStatus').textContent = status;
-    const n = view.configs.length, progress = [`已完成区块 ${view.block} / ${view.count}`, `模型请求 ${view.requests} 次`];
+    const n = view.configs.length, progress = [`已完成区块 ${view.block-view.discarded.length} / ${view.count}`, `模型请求 ${view.requests} 次`];
+    if (view.discarded.length) progress.push(`缺牌作废：第 ${view.discarded.join('、')} 副（不计分）`);
     if (active() && n && view.block < view.count) progress.push(`区块 ${view.block+1} · 已结算轮换 ${view.settled} / ${n}`);
     if (view.actor) progress.push(`行动者：${view.actor}`);
     el('bmProgress').textContent = phase === 'idle' ? '' : progress.join(' ｜ ');
@@ -13589,6 +13640,7 @@ function bmPaint(view) { bmPanel.paint(view); }
       pager(runs,page,hasMore,showRuns);
     });
   }
+  const discardNote = (run, block) => run.discarded?.includes(block) ? '本副已作废，仅供查阅，不计分' : '';
   function showHands(run, page) {
     const {players,count} = run.config;
     hands.replaceChildren(node('small',`场次概览 · ${count} 副基础牌`),node('h4',date(run.startedAt)),node('small',run.runId));
@@ -13602,6 +13654,7 @@ function bmPaint(view) { bmPanel.paint(view); }
       [s?.net,s?.bb100,s?.liveNet].forEach((n,j) => { row.cells[j+2].style.color = abNetColor(n); });
     }
     hands.append(scores.wrap);
+    if (run.discarded?.length) hands.append(node('p',`作废基础牌：第 ${run.discarded.join('、')} 副。以下属于这些副号的已归档换位手仅供查阅，不计分。`));
     if (!run.scores) hands.append(node('p','暂无成绩快照。','bm-muted'));
     hands.append(node('h4','已结算手牌'));
     return query('hands',{runId:run.runId,page},({rows,hasMore,pending = []}) => {
@@ -13610,6 +13663,8 @@ function bmPaint(view) { bmPanel.paint(view); }
         for (const h of items) {
           const li = node('li'), pick = button('',() => { highlight(hands,pick); showHand(run,h.seq); });
           pick.append(node('strong',`第 ${h.block} 副 · 轮换 ${h.rotation}`),cards(h.board,'无公共牌'),node('small',`#${h.seq} · ${h.actionCount} 次行动`));
+          const note = discardNote(run,h.block);
+          if (note) pick.append(node('small',note));
           li.append(pick); list.append(li);
         }
         return list;
@@ -13631,6 +13686,8 @@ function bmPaint(view) { bmPanel.paint(view); }
       const endLabel = settled ? '最终结算' : '未结算快照';
       const header = node('header','','bm-archive-head'), title = node('div');
       title.append(node('small',`HAND HISTORY / #${seq}`),node('h4',`第 ${h.block} 副 · 轮换 ${h.rotation}`));
+      const discarded = discardNote(run,h.block);
+      if (discarded) title.append(node('small',discarded));
       header.append(title,node('small',`${h.seats.length} 人桌 · 全底牌复盘`));
       const grid = node('div','','bm-review-grid'), felt = node('div','','ab-replay-table'), note = node('section','','bm-review-note');
       const top = node('div','','bm-seat-row'), bottom = node('div','','bm-seat-row'), center = node('div','','ab-replay-center');

@@ -52,6 +52,19 @@ function score(s) {
     uint(s.hands,6000) && uint(s.liveHands,6000) && uint(s.profitable,s.hands) && [s.net,s.liveNet,s.bb100].every(Number.isFinite) &&
     s.positions && typeof s.positions === 'object' && !Array.isArray(s.positions) && Object.entries(s.positions).every(([p,v]) => pos(p) && Number.isFinite(v));
 }
+function summaryShape(d) {
+  const fields = ['status','blocks','requests','scores','current'];
+  if (!uint(d?.blocks,1000)) return false;
+  if (!Object.hasOwn(d,'discarded')) return shape(d,fields);
+  if (!shape(d,[...fields,'discarded']) || !Array.isArray(d.discarded) || !d.discarded.length ||
+      d.blocks + d.discarded.length > 1000) return false;
+  let previous = 0;
+  for (const block of d.discarded) {
+    if (!uint(block,1000) || block <= previous) return false;
+    previous = block;
+  }
+  return true;
+}
 export function validBenchmarkRecord(record) {
   if (!shape(record,['runId','kind','seq','at','detail']) || typeof record.runId !== 'string' ||
       !/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(record.runId) || !uint(record.seq,0xffffffff) ||
@@ -61,9 +74,9 @@ export function validBenchmarkRecord(record) {
     d.players.every(p => (shape(p,['name','provider','model']) || (shape(p,['name','provider','model','options']) && p.provider === 'minimax' && validMiniOptions(p.model,p.options))) &&
       label(p.name) && label(p.model) && provider(p.provider));
   if (record.kind === 'hand') return hand(d) && d.rotation <= d.seats.length && record.seq === (d.block-1)*d.seats.length+d.rotation && d.seats.every(s => Number.isFinite(s.net));
-  return ['pause','finish'].includes(record.kind) && shape(d,['status','blocks','requests','scores','current']) &&
+  return ['pause','finish'].includes(record.kind) && summaryShape(d) &&
     (record.kind === 'pause' ? d.status === 'paused' && record.seq === d.requests : ['completed','stopped'].includes(d.status) && record.seq === 0) &&
-    uint(d.blocks,1000) && uint(d.requests,0xffffffff) && players(d.scores) && d.scores.every(score) &&
+    uint(d.requests,0xffffffff) && players(d.scores) && d.scores.every(score) &&
     (d.current === null || hand(d.current) || (players(d.current) && d.current.length <= d.scores.length && d.current.every(hand)));
 }
 

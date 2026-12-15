@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
+import { validBenchmarkRecord } from './battle-benchmark-archive.mjs';
 import { createHistoryStore } from './battle-history.mjs';
 
 const config = { BATTLE_MYSQL_DATABASE: 'battle_history_test', BATTLE_MYSQL_USER: 'root' };
@@ -40,6 +41,23 @@ test('disabled without explicit database; rejects unsafe addresses and malformed
   await assert.rejects(store.notebookList(0), /page/);
   await store.close(); // An unused store does not need the optional driver.
   await assert.rejects(store.listHands(1), /closed/);
+});
+
+test('评测快照：作废副号可省略，存在时必须非空、严格递增且与完整轮数合计不超过上限', () => {
+  const scores = [0,1].map(participant => ({participant,hands:0,net:0,profitable:0,bb100:0,positions:{},liveHands:0,liveNet:0}));
+  const base = {runId:randomUUID(),at:'2026-12-08T12:00:00.000Z'};
+  for (const [kind,status] of [['pause','paused'],['finish','completed'],['finish','stopped']]) {
+    const valid = extra => validBenchmarkRecord({...base,kind,seq:kind === 'pause' ? 2 : 0,
+      detail:{status,blocks:0,requests:2,current:null,scores,...extra}});
+    assert.ok(valid({}));
+    assert.ok(valid({discarded:[1]}));
+    assert.ok(valid({blocks:998,discarded:[1,1000]}));
+    for (const discarded of [null,undefined,{},'1',[],[0],[-1],[1.5],['1'],[1001],[1,1],[3,2],Array(1)]) {
+      assert.equal(valid({discarded}),false);
+    }
+    assert.equal(valid({blocks:999,discarded:[1,2]}),false);
+    assert.equal(valid({discarded:[1],unknown:true}),false);
+  }
 });
 
 // A test-owned TCP listener accepts but never sends a MySQL handshake. Never use
@@ -155,6 +173,21 @@ test('socket-only disposable MySQL: replay, retries, pagination, orphan cleanup 
     assert.deepEqual(pages.map(p=>[p.rows.length,p.hasMore]),[[20,true],[1,false]]);
     assert.equal(new Set(pages.flatMap(p=>p.rows.map(r=>r.runId))).size,21);
     assert.deepEqual((await store.listBenchmarkHands(paged.runId,2)).rows.map(r=>r.seq),[21]);
+    await t.test('作废副号来自结束快照或最新暂停快照，不删除已归档的换位手', async () => {
+      const start = {...record,runId:randomUUID(),at:'2026-12-09T12:00:00.000Z',detail:{...record.detail,count:4}};
+      const latest = async () => (await store.listBenchmarkRuns(1)).rows.find(r => r.runId === start.runId);
+      await store.saveBenchmarkRecord(start);
+      await store.saveBenchmarkRecord({...start,kind:'hand',seq:1,detail});
+      const summary = (kind,requests,discarded) => store.saveBenchmarkRecord({...start,kind,seq:kind === 'pause' ? requests : 0,
+        detail:{...stopped,status:kind === 'pause' ? 'paused' : 'stopped',requests,discarded}});
+      await summary('pause',2,[1,2]);
+      await summary('pause',1,[1]); // Late delivery must not replace the newer pause.
+      assert.deepEqual((await latest()).discarded,[1,2]);
+      await summary('finish',3,[1,2,3]);
+      assert.deepEqual((await latest()).discarded,[1,2,3]);
+      assert.equal((await latest()).settled,1);
+      assert.deepEqual(await store.getBenchmarkHand(start.runId,1),detail);
+    });
     const feedback = { handId: h.handId, seq: 1, requestId: randomUUID(), kind: 'coach',
       rationale: "一个包含 ' 的理由", comment: '弃牌合理', status: 'ok' };
     await store.saveFeedback(feedback);

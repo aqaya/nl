@@ -307,12 +307,15 @@ export function createHistoryStore(env = process.env) {
       const [rows] = await run(conn => conn.execute(`SELECT s.run_id AS runId, s.recorded_at AS startedAt,
         s.detail AS config, COALESCE(f.detail->>'$.status', p.detail->>'$.status') AS lastStatus,
         COALESCE(f.detail->'$.scores', p.detail->'$.scores') AS scores,
+        COALESCE(f.detail->'$.discarded', p.detail->'$.discarded') AS discarded,
         (SELECT COUNT(*) FROM battle_benchmark_records h WHERE h.run_id=s.run_id AND h.kind='hand') AS settled
         FROM battle_benchmark_records s
         LEFT JOIN battle_benchmark_records f ON f.run_id=s.run_id AND f.kind='finish' AND f.seq=0
         LEFT JOIN battle_benchmark_records p ON f.run_id IS NULL AND p.run_id=s.run_id AND p.kind='pause' AND p.seq=(
           SELECT MAX(x.seq) FROM battle_benchmark_records x WHERE x.run_id=s.run_id AND x.kind='pause')
         WHERE s.kind='start' ORDER BY s.recorded_at DESC, s.run_id DESC LIMIT ${pageSize+1} OFFSET ?`, [String((page-1)*pageSize)]));
+      // Keep the legacy response shape when the selected snapshot has no discards.
+      for (const row of rows) if (row.discarded === null) delete row.discarded;
       return pageResult(rows);
     },
     async listBenchmarkHands(runId, page) {

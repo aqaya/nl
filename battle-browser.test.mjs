@@ -549,7 +549,27 @@ test('数据库复盘：按街揭示公共牌，查看未结算快照不会触�
   assert.equal(await boardSize(),3); assert.match(await evaluate('bmHistoryDetail.querySelector(".bm-review-note").innerText'),/观察对手行动/);
   await click('#bmHistoryDetail .bm-controls button:last-child'); assert.equal(await boardSize(),4);
   assert.match(await evaluate('bmHistoryDetail.querySelector("tbody").innerText'),/未结算/);
+  assert.doesNotMatch(await evaluate('bmHistoryHands.innerText + bmHistoryDetail.innerText'),/作废/);
   assert.equal(await evaluate('bmPhase'), 'idle');
+});
+
+test('数据库复盘：只给作废副号的归档手牌加上不计分提示', options, async t => {
+  const {evaluate,click,tab,waitFor,store,reload} = await arena(t,'offline');
+  const runId = '00000000-0000-4000-8000-000000000001';
+  const players = ['甲','乙'].map(name=>({name,model:'test',provider:'openai'}));
+  const h = {block:1,rotation:1,board:[],actions:[],seats:['sb','bb'].map((pos,participant) =>
+    ({participant,pos,holeCards:participant ? ['Qd','Qc'] : ['9s','8s'],contributed:participant ? 1 : 0.5,net:participant ? 0.5 : -0.5}))};
+  Object.assign(store,{saveBenchmarkRecord:assert.fail,listBenchmarkRuns:async()=>({rows:[{runId,startedAt:'2026-12-12T06:00:00Z',
+    config:{count:3,players},settled:2,lastStatus:'stopped',discarded:[1,2]}]}),
+    listBenchmarkHands:async()=>({rows:[{block:1,seq:1},{block:3,seq:5}].map(row=>({...row,rotation:1,board:[],actionCount:0}))}),
+    getBenchmarkHand:async()=>h});
+  await reload(); await click(tab('benchmark')); await click('#bmHistoryLoad'); await waitFor('bmHistoryRuns.querySelector("li button")');
+  await click('#bmHistoryRuns li button'); await waitFor('bmHistoryHands.querySelector("li button")');
+  assert.match(await evaluate('bmHistoryHands.innerText'),/第 1、2 副/);
+  const labels = await evaluate('[...bmHistoryHands.querySelectorAll("li button")].map(b=>b.innerText)');
+  assert.match(labels[0],/仅供查阅，不计分/); assert.doesNotMatch(labels[1],/作废|不计分/);
+  await click('#bmHistoryHands li button'); await waitFor('!bmHistoryDetail.hidden');
+  assert.match(await evaluate('bmHistoryDetail.querySelector("header").innerText'),/仅供查阅，不计分/);
 });
 
 test('并发评测：乱序归档、暂停恢复、按请求定位失败并从数据库查看逐手依据', options, async t => {
