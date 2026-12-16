@@ -17,8 +17,9 @@ const errors = {
   VERSION: [409,'get','状态已变更，请重新读取专项练习。'],
   CONFLICT: [409,'get','编号已用于不同操作或配置，请重新读取专项练习。'],
   BUSY: [409,'original','另一个操作未确认；请在原设备用原操作编号重试，不要重复提交新操作。'],
-  BANK: [503,'same','暂时无法读取专项题库，请确认题库已配置后重试；本次未调用出题模型。'],
-  PENDING: [503,'same','操作结果尚未确认，请稍后用原操作编号和相同参数重试。'],
+  BANK: [503,'same','暂时无法读取专项题库，请检查云数据库 poker_course_bank 集合后点击重试；本次未调用出题模型。'],
+  STORAGE_SETUP: [503,'same','当前云环境缺少专项练习集合 poker_exercises。请运营者在 poker 云函数所在环境创建该集合，禁止客户端读写，然后在本页点击重试。'],
+  PENDING: [503,'same','操作结果尚未确认。请稍后在本页点击重试，系统会沿用原操作编号和参数。'],
   UNCERTAIN: [424,'restart','模型请求可能已计费但结果无法确认，本步不再调用。请手动开始新题。'],
   OUTPUT: [422,'new','模型回复不符合题目或规则，本次未推进。可用新操作编号有限重试。'],
   OFFLINE: [412,'new','练习模型未就绪，请检查模型配置或套餐授权后用新操作编号重试。'],
@@ -99,6 +100,11 @@ function cloudStore(db) {
         await ref.set({data:{json:encode(write),expiresAt:new Date(write.expiry)}});
       }
       return value;
+    }).catch(e => {
+      if (e instanceof ExerciseError) throw e;
+      if ([e?.errCode,e?.code].some(code => code === 'DATABASE_COLLECTION_NOT_EXIST' || String(code) === '-502005')) fail('STORAGE_SETUP');
+      console.warn('POKER_EXERCISE_STORAGE','poker_exercises',Number.isInteger(e?.errCode) ? e.errCode : 'TRANSACTION_FAILED');
+      fail('PENDING');
     });
   }};
 }

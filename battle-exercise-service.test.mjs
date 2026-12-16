@@ -124,6 +124,28 @@ function database() {
   return db;
 }
 
+test('WeChat exercise: missing journal collection is actionable; an ambiguous transaction keeps its intent', async t => {
+  const db = database(), transaction = db.runTransaction;
+  const run = svc.cloudExercise(db,assert.fail), body = {...start(),config:{stage:1}};
+  const log = t.mock.method(console,'warn',()=>{});
+  for (const cause of [{errCode:-502005},{code:'DATABASE_COLLECTION_NOT_EXIST'},{errCode:-1}]) {
+    db.runTransaction = async () => { throw Object.assign(Error('private database detail'),cause); };
+    await assert.rejects(run('wx_a','start',body),e => {
+      assert.equal(e.retry,'same');
+      assert.equal(e.code,cause.errCode === -1 ? 'PENDING' : 'STORAGE_SETUP');
+      assert.match(e.message,cause.errCode === -1 ? /本页点击重试/ : /poker_exercises/);
+      assert.doesNotMatch(e.message,/private database detail/);
+      return true;
+    });
+  }
+  assert.deepEqual(log.mock.calls.map(c => c.arguments),[['POKER_EXERCISE_STORAGE','poker_exercises',-1]]);
+  assert.equal(db.rows.size,0);
+  db.runTransaction = transaction;
+  const hand = await run('wx_a','start',body);
+  assert.equal(hand.phase,'hero');
+  assert.deepEqual(await run('wx_a','start',body),hand);
+});
+
 test('protected WeChat route, durable quota dedup across ambiguous publication and cross-device retries',async t => {
   const db = database(), owner = 'wx_a', token = 'a'.repeat(48);
   const cred = {token,account:auth.accountTag(owner)};
