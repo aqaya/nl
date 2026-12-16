@@ -7,7 +7,9 @@
       <view class="kicker">决策 {{hand.step}} / {{hand.total}}</view><view class="context" wx:if="{{hand.context}}">{{hand.context}}</view>
       <view class="cards" wx:if="{{hand.heroCards.length}}">手牌　<text wx:for="{{hand.heroCards}}" wx:key="text" class="card {{item.red ? 'ink-red' : 'ink-black'}}">{{item.text}}</text></view><view class="cards" wx:if="{{hand.board.length}}">公共牌　<text wx:for="{{hand.board}}" wx:key="text" class="card {{item.red ? 'ink-red' : 'ink-black'}}">{{item.text}}</text></view>
       <view class="prompt">{{hand.prompt}}</view>
-      <button class="choice" wx:for="{{hand.choices}}" wx:key="index" bindtap="answer" data-index="{{item.index}}" disabled="{{!!(busy || retry)}}"><text>{{item.letter}}</text>　{{item.label}}</button>
+      <view class="choices">
+        <button class="choice" wx:for="{{hand.choices}}" wx:key="index" bindtap="answer" data-index="{{item.index}}" disabled="{{!!(busy || retry)}}"><text>{{item.letter}}</text> {{item.label}}</button>
+      </view>
     </view>
     <view wx:else class="sheet"><view class="kicker">本题完成</view><view class="prompt">AI 预生成参考解析</view><view wx:if="{{hand.selection}}">你的选择：{{hand.selection}}</view><view wx:if="{{hand.feedback}}">{{hand.feedback}}</view>
       <view class="part" wx:for="{{hand.solution}}" wx:key="label"><view class="kicker">{{item.label}}</view><view>{{item.text}}</view></view>
