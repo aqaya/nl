@@ -8,7 +8,7 @@
   "window": { "navigationBarTitleText": "方寸牌谱", "navigationBarBackgroundColor": "#123e38", "navigationBarTextStyle": "white", "backgroundColor": "#f3f6f4" },
   "tabBar": { "color": "#a9b9b3", "selectedColor": "#90dfb5", "backgroundColor": "#192329", "borderStyle": "black", "list": [
     { "pagePath": "pages/analysis/index", "text": "范围分析" },
-    { "pagePath": "pages/arena/index", "text": "AI 对战" },
+    { "pagePath": "pages/arena/index", "text": "牌桌对战" },
     { "pagePath": "pages/exercise/index", "text": "专项练习" },
     { "pagePath": "pages/data/index", "text": "我的数据" }
   ] },

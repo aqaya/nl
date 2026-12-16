@@ -101,7 +101,7 @@ Page({
     if (!this.owner()) return;
     const epoch = this.epoch, tag = this.tag;
     const current = () => epoch === this.epoch && this.owner();
-    const waiting = {get:'正在恢复进度…',start:'AI 正在出题…',act:'正在提交决定…',next:this.state?.phase === 'review' ? 'AI 正在复盘…' : '对手正在行动…'};
+    const waiting = {get:'正在恢复进度…',start:'正在出题…',act:'正在提交决定…',next:this.state?.phase === 'review' ? '正在复盘…' : '对手正在行动…'};
     this.setData({busy:waiting[verb],error:'',retryKind:''});
     try {
       const h = await service.api('exercise-'+verb,body,tag);

@@ -33,7 +33,7 @@
       <view wx:if="{{feedback && (!batch || !batchFeedback)}}" class="feedback" aria-live="polite">{{feedback}}</view>
       <button class="full" bindtap="toggleBatch">{{batch?'收起':'展开'}}批量组合数与勾选</button>
       <block wx:if="{{batch}}"><input class="entry" value="{{batchRange}}" maxlength="-1" data-key="batchRange" bindinput="field" placeholder-class="input-hint" placeholder="输入 JJ+, AKs 等；留空使用已勾选手牌"/><view class="chips"><button bindtap="randomBatch">随机手牌组</button><button data-op="select" bindtap="applyBatch">勾选匹配</button><button data-op="unselect" bindtap="applyBatch">取消勾选匹配</button></view><view class="options"><input class="numeric" type="digit" value="{{batchCount}}" data-key="batchCount" bindinput="field" placeholder-class="input-hint" placeholder="数量"/><button data-op="count" bindtap="applyBatch">批量设基础组合数</button></view><view wx:if="{{batchFeedback}}" class="feedback" aria-live="polite">{{feedback}}</view><view class="help">只修改表内匹配的手牌；每手基础数最多为其理论组合数。</view></block>
-      <button class="full" loading="{{busyAI}}" disabled="{{busyAI}}" bindtap="top70">云端 AI · 按有效组合推荐前 70%</button><view class="help">发送当前牌面及表内组合数。成功后将移除不保留的牌，勾选其余手牌。</view>
+      <button class="full" loading="{{busyAI}}" disabled="{{busyAI}}" bindtap="top70">云端推荐 · 按有效组合选取前 70%</button><view class="help">发送当前牌面及表内组合数。成功后将移除不保留的牌，勾选其余手牌。</view>
     </view>
     <view class="panel"><view class="title">已用 {{used}} / 可能 {{possible}} · {{usePct}}</view><view class="chips"><text wx:for="{{totals}}" wx:key="id" class="tag">{{item.label}} {{item.used}} / {{item.possible}}</text></view>
       <view class="options"><label>只显示范围内</label><switch checked="{{compact}}" bindchange="setCompact" color="#50ad8c"/></view>

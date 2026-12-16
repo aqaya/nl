@@ -5,7 +5,7 @@
     <button class="custom" bindtap="enter" disabled="{{opening}}">自定义练习桌 <text>自选位置与底池 ›</text></button>
   </view>
   <view class="eyebrow">八阶段课程</view>
-  <view class="intro">选一个阶段。答完即看 AI 预生成参考解析，作答和查看都不调用实时模型。</view>
+  <view class="intro">选一个阶段。答完即可查看题库解析，无需实时生成。</view>
   <view class="options">
     <button class="course" wx:for="{{courses}}" wx:key="stage" data-stage="{{item.stage}}" bindtap="enterCourse" disabled="{{opening}}">
       <text class="num">0{{item.stage}}</text><view class="details"><view>{{item.name}}</view><view class="stars" aria-label="{{item.stars}} 星">{{item.rating}}</view></view>

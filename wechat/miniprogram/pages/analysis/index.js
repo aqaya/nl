@@ -34,7 +34,7 @@ Page({
   onHide() {
     this.visible = false; this.epoch++;
     if (this.gesture) this.paintCancel();
-    if (this.data.busyAI) this.tell('已离开页面，未应用待返回的 AI 答复。');
+    if (this.data.busyAI) this.tell('已离开页面，未应用本次云端推荐。');
     this.saved = {}; this.renderPresets(); this.setData({prefReady:false,prefBusy:false,busyAI:false});
   },
   onUnload() { this.visible = false; this.epoch++; this.gesture = null; },
@@ -160,7 +160,7 @@ Page({
   finishAI(epoch,rev) {
     if (!this.valid(epoch)) return;
     const pending = this.data.feedback === '正在按当前牌面分析分解表…';
-    if (this.revision !== rev && pending) this.tell('输入或范围已改变，已忽略旧的 AI 答复。');
+    if (this.revision !== rev && pending) this.tell('输入或范围已改变，已忽略此前的云端推荐。');
     this.setData({busyAI:false});
   },
   renderPresets() {
@@ -294,8 +294,8 @@ Page({
     try {
       const {text} = await api('ai',{kind:'recommend',prompt:`公共牌：${this.w.board.filter(Boolean).join(' ') || '无'}。按牌力、成牌及听牌价值挑选以下范围前 70% 的有效组合，目标 ${W.fmt(total*0.7)} / ${W.fmt(total)}。每项为手牌与最大有效组合数：\n${rows.map(r=>r.key+' '+W.fmt(r.effective)).join('\n')}\n只返回 JSON 对象，包含每种手牌，值为保留组合数（可为小数，0 到该牌上限），如 {"AA":3,"AKs":0}。`});
       if (!this.valid(epoch) || this.revision !== rev) return;
-      const kept = W.recommendation(this.w,text); this.change(`AI 保留并勾选 ${W.fmt(kept)} / ${W.fmt(total)} 个有效组合。`);
-    } catch (e) { if (this.valid(epoch) && this.revision === rev) this.tell(`AI 推荐失败，分解表未改变：${msg(e)}`); }
+      const kept = W.recommendation(this.w,text); this.change(`已保留并勾选 ${W.fmt(kept)} / ${W.fmt(total)} 个有效组合。`);
+    } catch (e) { if (this.valid(epoch) && this.revision === rev) this.tell(`云端推荐失败，分解表未改变：${msg(e)}`); }
     finally { this.finishAI(epoch,rev); }
   },
   openSlot(e) { this.setData({slot:Number(ds(e).i)}); this.render(); },

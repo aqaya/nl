@@ -1,7 +1,7 @@
 <view class="lesson" wx:if="{{course}}">
   <view class="kicker">阶段 0{{course.stage}} / 08 <text class="stars">{{course.rating}}</text></view>
   <view class="title">{{course.name}}</view>
-  <view class="sheet" wx:if="{{!hand}}"><view>{{course.stage === 8 ? '跟着同一手牌，分步做决定。' : '读题，选出你会采取的打法。'}}</view><view class="muted">答完即看 AI 预生成参考解析，作答和查看都不调用实时模型。</view></view>
+  <view class="sheet" wx:if="{{!hand}}"><view>{{course.stage === 8 ? '跟着同一手牌，分步做决定。' : '读题，选出你会采取的打法。'}}</view><view class="muted">答完即可查看题库解析，无需实时生成。</view></view>
   <block wx:if="{{hand}}">
     <view class="sheet" wx:if="{{hand.phase !== 'done'}}">
       <view class="kicker">决策 {{hand.step}} / {{hand.total}}</view><view class="context" wx:if="{{hand.context}}">{{hand.context}}</view>
@@ -11,7 +11,7 @@
         <button class="choice" wx:for="{{hand.choices}}" wx:key="index" bindtap="answer" data-index="{{item.index}}" disabled="{{!!(busy || retry)}}"><text>{{item.letter}}</text> {{item.label}}</button>
       </view>
     </view>
-    <view wx:else class="sheet"><view class="kicker">本题完成</view><view class="prompt">AI 预生成参考解析</view><view wx:if="{{hand.selection}}">你的选择：{{hand.selection}}</view><view wx:if="{{hand.feedback}}">{{hand.feedback}}</view>
+    <view wx:else class="sheet"><view class="kicker">本题完成</view><view class="prompt">本题参考解析</view><view wx:if="{{hand.selection}}">你的选择：{{hand.selection}}</view><view wx:if="{{hand.feedback}}">{{hand.feedback}}</view>
       <view class="part" wx:for="{{hand.solution}}" wx:key="label"><view class="kicker">{{item.label}}</view><view>{{item.text}}</view></view>
     </view>
   </block>
