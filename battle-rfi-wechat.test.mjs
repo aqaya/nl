@@ -26,16 +26,17 @@ test('专项练习按钮打开已注册的离线分包页面', () => {
   assert.deepEqual(calls, ['/' + drill]);
 });
 
-function fixture() {
+function fixture(wx = {getStorageSync:() => undefined, setStorageSync() {}}) {
   const starts = [], answers = [];
-  const api = createRequire(new URL(drill + '.js', root))('../../rfi-drill');
+  const load = createRequire(new URL(drill + '.js', root));
+  const api = load('../../rfi-drill');
   const p = page(drill, name => {
-    assert.equal(name, '../../rfi-drill');
+    if (name !== '../../rfi-drill') return load(name);
     return {...api,
-      startRfiRound(seats, depth) { starts.push([seats, depth]); return api.startRfiRound(seats, depth); },
+      startRfiRound(seats, depth, ...args) { starts.push([seats, depth]); return api.startRfiRound(seats, depth, ...args); },
       answerRfi(round, open) { answers.push(open); api.answerRfi(round, open); }
     };
-  });
+  }, wx);
   p.onLoad();
   return {p, starts, answers};
 }
@@ -55,7 +56,7 @@ test('进页立即开始，只有更换有效桌型或深度才清空本轮', ()
   assert.deepEqual(starts, [[6,100],[6,150],[9,150],[9,200],[6,200]]);
 });
 
-test('仅绑定投影；提交、反馈、末题结算、错题重练和新一轮无需微信 API', () => {
+test('仅绑定投影；提交、反馈、末题结算、错题重练和新一轮无需联网', () => {
   const {p, starts, answers} = fixture();
   const answer = action => p.answer(event({action}));
   p.next(); p.retry(); p.restart(); answer('invalid');
@@ -94,4 +95,48 @@ test('仅绑定投影；提交、反馈、末题结算、错题重练和新一�
   assert.equal(p.data.view.retryOnly, false);
   assert.equal(p.data.view.phase, 'question');
   assert.deepEqual(starts, [[6,100],[6,100]]);
+});
+
+test('五题定点练习可续答、筛错、回看成绩；恢复结算和重练不会重复入榜', () => {
+  let value;
+  const wx = {getStorageSync:() => structuredClone(value), setStorageSync:(_,v) => { value = structuredClone(v); }};
+  let {p} = fixture(wx);
+  p.choose(event({key:'count',value:'5'}));
+  p.choosePosition({detail:{value:String(p.data.positions.indexOf('btn'))}});
+  assert.equal(p.data.view.total, 5);
+  for (let i = 0; i < 5; i++) {
+    assert.equal(p.round.questions[i].seat, 'btn');
+    const expected = p.round.questions[i].open;
+    p.answer(event({action:(i === 1 ? !expected : expected) ? 'open' : 'fold'}));
+    if (i === 2) {
+      const restored = fixture(wx);
+      assert.deepEqual(restored.starts, []);
+      assert.deepEqual(restored.p.data.view, p.data.view);
+      assert.equal(restored.p.data.report.answered, 3);
+      p = restored.p;
+    }
+    p.next();
+  }
+  assert.equal(p.data.report.accuracy, 80);
+  assert.equal(p.data.report.bestStreak, 3);
+  assert.equal(p.data.scores[0].seat, 'btn');
+  p.toggleReview(event({mode:'wrong'})); assert.equal(p.data.review, 'wrong');
+  p.toggleReview(event({mode:'all'})); assert.equal(p.data.review, 'all');
+  p.toggleHistory(); assert.equal(p.data.showHistory, true);
+  p = fixture(wx).p;
+  assert.equal(p.data.scores.length, 1);
+  p.retry(); assert.equal(p.data.view.total, 1);
+  p.answer(event({action:p.round.questions[0].open ? 'open' : 'fold'}));
+  assert.equal(p.data.scores.length, 1); p.restart();
+  assert.equal(p.data.seat, 'btn'); assert.equal(p.data.view.total, 5);
+});
+
+test('切回六人桌自动移除无效位置；存储不可用也可继续答题', () => {
+  const {p} = fixture({getStorageSync(){throw Error();},setStorageSync(){throw Error();}});
+  p.choose(event({key:'seats',value:9}));
+  p.choosePosition({detail:{value:p.data.positions.indexOf('utg1')}});
+  assert.equal(p.data.seat, 'utg1');
+  p.choose(event({key:'seats',value:6}));
+  assert.equal(p.data.seat, ''); assert.equal(p.data.saved, false);
+  p.answer(event({action:'open'})); assert.equal(p.data.report.answered, 1);
 });

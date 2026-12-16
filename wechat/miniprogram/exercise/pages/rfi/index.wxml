@@ -9,10 +9,13 @@
     <view class="row"><text>深度</text><view class="options">
       <button wx:for="{{depthOptions}}" wx:key="*this" class="option {{depth === item ? 'selected' : ''}}" data-key="depth" data-value="{{item}}" bindtap="choose">{{item}} BB</button>
     </view></view>
-    <view class="hint">切换桌型或深度会结束当前轮，立即开始新十题。</view>
+    <view class="row"><text>题量</text><view class="options"><button wx:for="{{countOptions}}" wx:key="*this" class="option {{count === item ? 'selected' : ''}}" data-key="count" data-value="{{item}}" bindtap="choose">{{item}} 题</button></view></view>
+    <view class="row"><text>位置</text><picker class="seat-picker" mode="selector" range="{{positionLabels}}" value="{{positionIndex}}" bindchange="choosePosition"><view>{{positionLabels[positionIndex]}}　›</view></picker></view>
+    <view class="hint">更改条件会立即开始新一轮。{{saved ? '离开后可在本机继续。' : '本机暂时无法保存进度，请在离开前完成本轮。'}}</view>
   </view>
   <view class="panel" wx:if="{{view.phase !== 'done'}}">
     <view class="kicker">{{view.retryOnly ? '错题重练' : '开池判断'}} · 第 {{view.number}} / {{view.total}} 题</view>
+    <view class="summary" wx:if="{{report.answered}}">已答 {{report.answered}} 题 · 正确率 {{report.accuracy}}% · 当前连对 {{report.streak}} 题</view>
     <view class="position">你在 {{view.seatLabel}}</view>
     <view class="hand">{{view.hand}}</view>
     <view class="actions" wx:if="{{view.phase === 'question'}}">
@@ -30,7 +33,16 @@
     <view class="feedback" wx:if="{{view.feedback}}">{{view.feedback}}</view>
     <view class="stats-title">位置统计（答对 / 题数）</view>
     <view class="stat" wx:for="{{view.positions}}" wx:key="seatLabel"><text>{{item.seatLabel}}</text><text>{{item.correct}} / {{item.total}}</text></view>
+    <view class="summary">正确率 {{report.accuracy}}% · 最长连对 {{report.bestStreak}} 题</view>
+    <view class="stats-title">错在什么地方？</view><view class="hint">该弃却开 {{report.wide}} 题 · 该开却弃 {{report.tight}} 题</view>
+    <view class="stats-title">牌型统计（答对 / 题数）</view>
+    <view class="stat" wx:for="{{report.families}}" wx:key="label"><text>{{item.label}}</text><text>{{item.total ? item.correct + ' / ' + item.total : '本轮未考'}}</text></view>
+    <view class="actions"><button data-mode="all" bindtap="toggleReview" class="{{review === 'all' ? 'selected' : ''}}">逐题回看</button><button data-mode="wrong" bindtap="toggleReview" class="{{review === 'wrong' ? 'selected' : ''}}">只看错题</button></view>
+    <block wx:if="{{review}}"><view class="hint" wx:if="{{review === 'wrong' && !view.wrong}}">本轮没有错题。</view><block wx:for="{{report.rows}}" wx:key="number"><view class="review-row" wx:if="{{review === 'all' || !item.correct}}"><view>第 {{item.number}} 题 · {{item.seatLabel}} · {{item.hand}}</view><text class="{{item.correct ? 'hint' : 'miss'}}">{{item.correct ? '答对' : '答错'}} · 你选{{item.choice}} · 参考{{item.expected}}</text></view></block></block>
     <button wx:if="{{view.wrong}}" bindtap="retry">重练本轮错题（{{view.wrong}}）</button>
-    <button class="primary" bindtap="restart">再来十题</button>
+    <button class="primary" bindtap="restart">再来 {{count}} 题</button>
+  </view>
+  <view class="panel" wx:if="{{scores.length}}"><button bindtap="toggleHistory">{{showHistory ? '收起' : '查看'}}最近成绩（{{scores.length}}）</button>
+    <block wx:if="{{showHistory}}"><view class="hint">仅保存本机最近 8 轮，最新在前，错题重练不重复计入。</view><view class="stat" wx:for="{{scores}}" wx:key="slot"><text>{{item.seats}} 人 · {{item.depth}} BB · {{item.label}}</text><text>{{item.correct}} / {{item.total}}</text></view></block>
   </view>
 </view>

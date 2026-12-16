@@ -7986,16 +7986,24 @@ function shuffleRfi(items, random) {
   }
   return items;
 }
-function startRfiRound(seats, depth, random = Math.random) {
+function startRfiRound(seats, depth, random = Math.random, {count = 10, seat = ''} = {}) {
   const positions = Object.keys(OPEN_RANGES[`${seats}max-100bb`]).filter(p => p !== 'bb');
-  const schedule = [...shuffleRfi([...positions],random),...shuffleRfi([...positions],random)];
-  const targets = shuffleRfi(Array.from({length:10},(_,i) => i < 5),random);
-  const types = RANKS.flatMap((_,i) => RANKS.map((_,j) => handKey(i,j))), used = new Set();
-  const questions = targets.map((open,i) => {
-    const seat = schedule[i], range = rfiRange(seats,depth,seat);
-    const pool = types.filter(h => !used.has(h) && range.has(h) === open);
-    const hand = pool[Math.floor(random()*pool.length)]; used.add(hand);
-    return {seat,hand,open};
+  if (![5,10,20].includes(count)) throw new RangeError('RFI 题数须为 5、10 或 20');
+  if (seat !== '' && !positions.includes(seat)) throw new RangeError('请选择当前桌型的非 BB 位置');
+  const eligible = seat ? [seat] : positions, schedule = [];
+  while (schedule.length < count) schedule.push(...shuffleRfi([...eligible],random));
+  const openCount = Math.floor(count/2) + (count % 2 && random() < 0.5 ? 1 : 0);
+  const targets = shuffleRfi(Array.from({length:count},(_,i) => i < openCount),random);
+  const remaining = RANKS.flatMap((_,i) => RANKS.map((_,j) => handKey(i,j)));
+  const ranges = new Map(eligible.map(p => [p,rfiRange(seats,depth,p)]));
+  const questions = targets.map((target,i) => {
+    const seat = schedule[i], range = ranges.get(seat);
+    const matching = remaining.filter(h => range.has(h) === target);
+    // If this seat runs out of the target class, fill from unused hands and score by the chart.
+    const pool = matching.length ? matching : remaining;
+    const hand = pool[Math.floor(random()*pool.length)];
+    remaining.splice(remaining.indexOf(hand),1);
+    return {seat,hand,open:range.has(hand)};
   });
   return {seats,depth,questions,answers:[],index:0,phase:'question',retryOnly:false};
 }

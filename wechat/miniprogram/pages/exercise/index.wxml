@@ -1,7 +1,7 @@
 <view class="entry">
   <view class="title">专项练习</view>
   <view class="options">
-    <button class="custom" bindtap="enterRfi" disabled="{{opening}}">翻前开池盲练 <text>离线十题 ›</text></button>
+    <button class="custom" bindtap="enterRfi" disabled="{{opening}}">翻前开池盲练 <text>离线自选题量 ›</text></button>
     <button class="custom" bindtap="enter" disabled="{{opening}}">自定义练习桌 <text>自选位置与底池 ›</text></button>
   </view>
   <view class="eyebrow">八阶段课程</view>

@@ -29,3 +29,49 @@ for (const seats of [6,9]) for (const depth of [100,150,200]) {
     assert.equal(drill.rfiView(retry).correct,4);assert.strictEqual(drill.retryRfi(retry),retry);assert.deepEqual(drill.rfiView(round),done);
   });
 }
+
+for (const seats of [6,9]) for (const count of [5,10,20]) {
+  test(`${seats} seats, ${count} questions: balanced rounds for one or all positions`, () => {
+    const positions = Object.keys(charts.OPEN_RANGES[`${seats}max-100bb`]).filter(p => p !== 'bb');
+    for (const seat of ['',...positions]) for (const depth of [100,150,200]) {
+      const {questions} = drill.startRfiRound(seats,depth,()=>0.99,{count,seat});
+      assert.equal(questions.length,count);
+      assert.equal(new Set(questions.map(q => q.hand)).size,count);
+      assert.ok(Math.abs(2*questions.filter(q => q.open).length-count) <= 1);
+      for (const q of questions) {
+        assert.ok(positions.includes(q.seat));
+        assert.match(q.hand,/^[AKQJT2-9]{2}[so]?$/);
+        assert.equal(q.open,drill.rfiRange(seats,depth,q.seat).has(q.hand));
+        if (seat) assert.equal(q.seat,seat);
+      }
+      if (!seat) for (let i=0;i<count;i+=positions.length) {
+        const cycle = questions.slice(i,i+positions.length);
+        assert.equal(new Set(cycle.map(q => q.seat)).size,cycle.length);
+      }
+    }
+  });
+}
+
+test('omitted and partial options default to ten questions and all positions', () => {
+  const start = options => drill.startRfiRound(6,100,()=>0.36,options).questions;
+  for (const options of [undefined,{}, {count:10}, {seat:''}]) {
+    assert.deepEqual(start(options),start({count:10,seat:''}));
+  }
+  assert.equal(start({seat:'co'}).length,10);
+  for (const options of [{seat:'bb'},{seat:'lj'},{count:15}]) assert.throws(() => start(options),RangeError);
+});
+
+test('an exhausted single-seat class fills from the other class without repeating or mislabeling hands', t => {
+  const chart = charts.OPEN_RANGES['9max-100bb'], original = chart.utg;
+  t.after(() => { chart.utg = original; });
+  chart.utg = 'AA, KK';
+  const {questions} = drill.startRfiRound(9,100,()=>0,{count:20,seat:'utg'});
+  assert.equal(questions.length,20);
+  assert.equal(new Set(questions.map(q => q.hand)).size,20);
+  assert.equal(questions.filter(q => q.open).length,2);
+  for (const q of questions) {
+    assert.equal(q.seat,'utg');
+    assert.match(q.hand,/^[AKQJT2-9]{2}[so]?$/);
+    assert.equal(q.open,['AA','KK'].includes(q.hand));
+  }
+});
