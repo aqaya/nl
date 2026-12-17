@@ -2,6 +2,8 @@
 
 const { comboCount } = require('../lib/range');
 
+const { abBuildDeck, abBestHandFrom7 } = require('../lib/cards');
+
 const tools = require('../lib/tool-catalog');
 
 const RANKS = ['A','K','Q','J','T','9','8','7','6','5','4','3','2'];
@@ -169,6 +171,27 @@ const layouts = {
       { id:'CO', x:26, y:19 },
     ]
   };
+
+function* exactShowdown(hero, villain, board) {
+  const used = new Set([...hero, ...villain, ...board]);
+  if (used.size !== 4 + board.length) throw Error('双方底牌与公共牌不能重复');
+  const deck = abBuildDeck().filter(c => !used.has(c));
+  const missing = 5 - board.length, n = deck.length;
+  const total = missing === 2 ? n*(n-1)/2 : missing === 1 ? n : 1;
+  let wins = 0, ties = 0, seen = 0;
+  function score(full) {
+    const diff = abBestHandFrom7(hero,full).score - abBestHandFrom7(villain,full).score;
+    if (diff > 0) wins++;
+    if (diff === 0) ties++;
+    return ++seen/total;
+  }
+  if (!missing) yield score(board);
+  else for (let i = 0; i < n; i++) {
+    if (missing === 1) yield score(board.concat(deck[i]));
+    else for (let j = i+1; j < n; j++) yield score(board.concat(deck[i],deck[j]));
+  }
+  return {wins, ties, losses:total-wins-ties, total};
+}
 
 function getHandType(hand) {
   if (hand.length === 2) return '对子';
@@ -524,11 +547,16 @@ const fields = {
     },
     {
       "key": "eqVillain",
-      "label": "对手范围",
+      "label": "对手底牌 / 范围",
       "type": "text",
       "initial": "22+, A2s+, K9s+, QTs+, JTs, ATo+, KQo",
-      "hint": "对手范围字符串",
+      "hint": "如 Kh Kd 或 QQ+",
       "random": [
+        {
+          "label": "随机底牌",
+          "kind": "hand",
+          "count": 0
+        },
         {
           "label": "随机范围",
           "kind": "range",
@@ -840,7 +868,7 @@ const notes = {
   "pushfold": "短码（≤15BB）Push/Fold 决策表。蓝色=跟注，灰色=弃牌，红色=全下。点击手牌可查看详情。",
   "betting": "下注尺度按下注前底池计：底池 12 BB，1/3 池就是下 4 BB。先问哪些更差的牌会跟、哪些更好的牌会弃，再考虑位置和剩余筹码。",
   "knowledge": "建议顺序：先认牌型和位置，再用「范围编辑」数双方组合；到翻牌先数不重复的 Outs，再用「底池赔率」查价格。最后用 SPR 规划剩余街，用 EV 检验判断。",
-  "equity": "蒙特卡洛模拟你的手牌 vs 对手范围的胜率（500 次采样）。支持手牌、范围、混合百分比。 留空公共牌 = 模拟到摊牌（5 张随机公共牌）。",
+  "equity": "已知双方底牌（如 As Ad 对 Kh Kd）和 3–5 张公共牌时，精确计算到河牌的双方胜率和平局率，不使用采样数。输入范围或不足 3 张公共牌时改用模拟估算。",
   "ev": "两个独立情境，均忽略抽水、无后续下注。跟注：P 已含对手下注，P=30、跟 10、权益 25%，EV = 0.25 × 40 − 10 = 0。主动下注：P 是出手前的池，权益指被跟时的权益；若纯诈唬向 20 下 10，对手弃牌 40%，EV = 0.4 × 20 − 0.6 × 10 = +2 BB。",
   "board": "输入 3-5 张公共牌，分析牌面湿润度、听牌数量、范围优势方和 c-bet 建议。",
   "rangeviz": "输入两个范围，可视化对比：双方独有的手牌用蓝/红标记，重叠部分用紫色。下方统计重叠率、组合数、典型手牌类型。",
@@ -971,4 +999,4 @@ const sections = {
   ]
 };
 
-module.exports = {RANKS, SUITS, HAND_DATA, OUTS_OPTIONS, POSITION_INFO, PUSHFOLD_DATA, getHandType, handKey, _handToCombos, _normalizeCard, _calcExplicitHand, _drawCards, _randomHandTypes, _boardRankValue, _analyzeBoard, _calcDecisionEV, _calcRangeOverlapStats, _calcSPRStrategy, _calcMultiStreetEV, layouts, tools, fields, notes, sections};
+module.exports = {RANKS, SUITS, HAND_DATA, OUTS_OPTIONS, POSITION_INFO, PUSHFOLD_DATA, exactShowdown, getHandType, handKey, _handToCombos, _normalizeCard, _calcExplicitHand, _drawCards, _randomHandTypes, _boardRankValue, _analyzeBoard, _calcDecisionEV, _calcRangeOverlapStats, _calcSPRStrategy, _calcMultiStreetEV, layouts, tools, fields, notes, sections};

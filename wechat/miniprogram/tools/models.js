@@ -11,7 +11,6 @@ const actionKeys = ['check','call','bet','raise','fold'], actions = ['过牌','�
 const streets = ['翻前','翻牌','转牌','河牌'];
 const field = (key,label,initial,type='digit',random=[]) => ({key,label,initial,type,random});
 const fields = Object.assign({},ref.fields,{
-  equity:ref.fields.equity.map(f => f.key === 'eqVillain' ? {...f,label:'对手底牌 / 范围',hint:'如 Kh Kd 或 QQ+',random:[{kind:'hand',label:'随机底牌'},...f.random]} : f),
   rankings:[field('rankRange','只显示此范围（留空显示全部）','','text',[{kind:'range',label:'随机范围'}])],
   knowledge:[field('knowledgeSearch','查找知识点（例如 河牌、SPR、葫芦）','','text')],
   betting:[field('betPot','下注前底池 (BB)','12'),field('betPct','下注占底池 (%)','33.33')],
@@ -36,7 +35,6 @@ const notes = Object.assign({},ref.notes,{
   potodds:'跟注情境：当前池已含对手下注。最多可跟仅按直接赔率计算，不含未来下注或抽水。M 按每圈必付的盲注和前注计算。',
   outs:'假设翻牌已知五张牌，补牌固定且不重复。命中不等于赢；只能看到转牌时，不要按两街的价格跟注。',
   pushfold:'红色为全下，灰色为弃牌。点手牌查看详情。来自网页简化参考表，HJ 对应中位表，并非求解器策略。',
-  equity:'已知双方底牌（如 As Ad 对 Kh Kd）和 3–5 张公共牌时，精确计算到河牌的双方胜率和平局率，不使用采样数。输入范围或不足 3 张公共牌时改用模拟估算。',
   board:'3–5 张公共牌。以下为基于牌面纹理的启发式指标，不代表输入双方范围后计算的真实优势。',
   replayer:'单挑场景估算，不是历史记录播放器。底池已含双方本街投入，剩余筹码填我方本次最多可追加量。假设面对单次下注、激进行动使对手弃牌 50%，被跟时用同一对手范围，无后续下注。'
 });
@@ -147,7 +145,7 @@ function* calculationJob(id,v) {
   if (id === 'equity' && board.length >= 3) {
     const hero = ref._calcExplicitHand(v[heroKey]), villain = ref._calcExplicitHand(v[villKey]);
     if (hero && villain) {
-      const {wins,ties,losses,total} = yield* sim.exactShowdown(hero,villain,board);
+      const {wins,ties,losses,total} = yield* ref.exactShowdown(hero,villain,board);
       return {stats:stats(['我方胜率',pct(wins/total)],['对手胜率',pct(losses/total)],['平局率',pct(ties/total)],
         ['权益',pct((wins+ties/2)/total)],['胜 / 平 / 负',`${wins} / ${ties} / ${losses}`]),
         note:`精确枚举 ${total} 种河牌结局 · 权益为我方胜率加一半平局率`};

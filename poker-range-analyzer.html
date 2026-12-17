@@ -2906,8 +2906,7 @@
   <!-- Tool: Equity vs Range -->
   <div class="tool-panel" id="tool-equity">
     <div style="font-size:12px; color:var(--muted); margin-bottom:10px;">
-      蒙特卡洛模拟你的手牌 vs 对手范围的胜率（500 次采样）。支持手牌、范围、混合百分比。
-      <br>留空公共牌 = 模拟到摊牌（5 张随机公共牌）。
+      已知双方底牌（如 As Ad 对 Kh Kd）和 3–5 张公共牌时，精确计算到河牌的双方胜率和平局率，不使用采样数。输入范围或不足 3 张公共牌时改用模拟估算。
     </div>
     <div class="calc-grid">
       <div class="calc-card">
@@ -2917,14 +2916,15 @@
           <input type="text" id="eqHero" value="AA, AKs, AKo" placeholder="如 AA 或 22+, ATs+, KJs+" />
         </div>
         <div class="rand-row">
-          <button class="rand-btn" data-rand="hand" data-target="eqHero" title="随机生成 2 张具体底牌（如 As Kd）">🎲 随机底牌</button>
+          <button class="rand-btn" data-rand="hand" data-target="eqHero" data-exclude="eqBoard,eqVillain" title="随机生成 2 张具体底牌（如 As Kd）">🎲 随机底牌</button>
           <button class="rand-btn" data-rand="range" data-target="eqHero" title="随机生成 1-2 个手牌型（如 AKs, Q7s）">🎲 随机手牌型</button>
         </div>
         <div class="calc-input-row">
-          <label>对手范围:</label>
-          <input type="text" id="eqVillain" value="22+, A2s+, K9s+, QTs+, JTs, ATo+, KQo" placeholder="对手范围字符串" />
+          <label>对手底牌 / 范围:</label>
+          <input type="text" id="eqVillain" value="22+, A2s+, K9s+, QTs+, JTs, ATo+, KQo" placeholder="如 Kh Kd 或 QQ+" />
         </div>
         <div class="rand-row">
+          <button class="rand-btn" data-rand="hand" data-target="eqVillain" data-exclude="eqHero,eqBoard">随机底牌</button>
           <button class="rand-btn" data-rand="range" data-target="eqVillain" title="随机生成 1-2 个手牌型（如 AKs, Q7s）">🎲 随机范围</button>
         </div>
         <div class="calc-input-row">
@@ -2932,26 +2932,26 @@
           <input type="text" id="eqBoard" placeholder="如 Ah Kd 7s（0-5 张，留空=模拟到河牌）" />
         </div>
         <div class="rand-row">
-          <button class="rand-btn" data-rand="board" data-target="eqBoard" data-count="3" data-exclude="eqHero" data-avoid="eqHero,eqVillain" title="随机生成 3 张公共牌（翻牌）">🎲 3张</button>
-          <button class="rand-btn" data-rand="board" data-target="eqBoard" data-count="4" data-exclude="eqHero" data-avoid="eqHero,eqVillain" title="随机生成 4 张公共牌（转牌）">🎲 4张</button>
-          <button class="rand-btn" data-rand="board" data-target="eqBoard" data-count="5" data-exclude="eqHero" data-avoid="eqHero,eqVillain" title="随机生成 5 张公共牌（河牌）">🎲 5张</button>
+          <button class="rand-btn" data-rand="board" data-target="eqBoard" data-count="3" data-exclude="eqHero,eqVillain" data-avoid="eqHero,eqVillain" title="随机生成 3 张公共牌（翻牌）">🎲 3张</button>
+          <button class="rand-btn" data-rand="board" data-target="eqBoard" data-count="4" data-exclude="eqHero,eqVillain" data-avoid="eqHero,eqVillain" title="随机生成 4 张公共牌（转牌）">🎲 4张</button>
+          <button class="rand-btn" data-rand="board" data-target="eqBoard" data-count="5" data-exclude="eqHero,eqVillain" data-avoid="eqHero,eqVillain" title="随机生成 5 张公共牌（河牌）">🎲 5张</button>
         </div>
         <div class="calc-input-row">
           <label>采样数:</label>
           <input type="number" id="eqSamples" value="500" min="100" max="5000" />
         </div>
-        <button class="calc-btn" id="eqRun">🎲 运行模拟</button>
+        <button class="calc-btn" id="eqRun">计算到河牌胜率</button>
       </div>
       <div class="calc-card">
         <h4>📊 结果</h4>
         <div id="eqResult">
           <div class="calc-result good">
-            <div class="result-label">胜率（Equity）</div>
+            <div class="result-label">我方权益（平局计半）</div>
             <div class="result-value" id="eqEquity">—</div>
           </div>
           <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:8px; margin-top:10px;">
             <div class="calc-result good">
-              <div class="result-label">胜</div>
+              <div class="result-label">我方胜率</div>
               <div class="result-value" id="eqWins" style="font-size:14px;">—</div>
             </div>
             <div class="calc-result warn">
@@ -2959,7 +2959,7 @@
               <div class="result-value" id="eqTies" style="font-size:14px;">—</div>
             </div>
             <div class="calc-result bad">
-              <div class="result-label">负</div>
+              <div class="result-label">对手胜率</div>
               <div class="result-value" id="eqLosses" style="font-size:14px;">—</div>
             </div>
           </div>
@@ -11572,22 +11572,11 @@ function _randomCards(n, exclude = []) {
 function _parseCardTokens(str) {
   if (!str) return null;
   const cards = [];
-  for (const raw of String(str).split(/[\s,]+/).filter(Boolean)) {
-    if (raw.includes(':')) return null;
-    if (raw.length >= 4 && raw.length % 2 === 0) {
-      // 紧凑写法："AhKd" / "AhKd7s" → 每 2 个字符一张牌
-      for (let i = 0; i < raw.length; i += 2) {
-        const c = _normalizeCard(raw.slice(i, i + 2));
-        if (!c) return null;
-        cards.push(c);
-      }
-    } else {
-      const c = _normalizeCard(raw);
-      if (!c) return null;
-      cards.push(c);
-    }
+  for (const raw of String(str).replace(/10/g,'T').split(/[\s,]+/).filter(Boolean)) {
+    if (!/^(?:[2-9TJQKA][cdhs])+$/i.test(raw)) return null;
+    cards.push(...raw.match(/../g).map(_normalizeCard));
   }
-  return cards;
+  return cards.length ? cards : null;
 }
 
 /**
@@ -11772,6 +11761,27 @@ function _equityInputs(hero, villain, board, samples) {
   return { hc, vc, board };
 }
 
+function* exactShowdown(hero, villain, board) {
+  const used = new Set([...hero, ...villain, ...board]);
+  if (used.size !== 4 + board.length) throw Error('双方底牌与公共牌不能重复');
+  const deck = abBuildDeck().filter(c => !used.has(c));
+  const missing = 5 - board.length, n = deck.length;
+  const total = missing === 2 ? n*(n-1)/2 : missing === 1 ? n : 1;
+  let wins = 0, ties = 0, seen = 0;
+  function score(full) {
+    const diff = abBestHandFrom7(hero,full).score - abBestHandFrom7(villain,full).score;
+    if (diff > 0) wins++;
+    if (diff === 0) ties++;
+    return ++seen/total;
+  }
+  if (!missing) yield score(board);
+  else for (let i = 0; i < n; i++) {
+    if (missing === 1) yield score(board.concat(deck[i]));
+    else for (let j = i+1; j < n; j++) yield score(board.concat(deck[i],deck[j]));
+  }
+  return {wins, ties, losses:total-wins-ties, total};
+}
+
 function _calcEquityMonteCarlo({ hero, villain, board = [], samples = 500 }) {
   const input = _equityInputs(hero, villain, board, samples);
   const result = !input.error && _simulateLegalPairs(input.hc, input.vc, input.board, samples);
@@ -11818,23 +11828,35 @@ function runEquityCalc() {
   const villStr = (document.getElementById('eqVillain').value || '').trim();
   const boardStr = (document.getElementById('eqBoard').value || '').trim();
   const samples = _calcSampleCount('eqSamples');
-  const boardCards = boardStr ? boardStr.split(/[\s,]+/) : [];
+  const boardCards = boardStr ? _parseCardTokens(boardStr) : [];
+  const hero = _calcExplicitHand(heroStr), villain = _calcExplicitHand(villStr);
   const eqResult = document.getElementById('eqEquity');
   const winsEl = document.getElementById('eqWins');
   const tiesEl = document.getElementById('eqTies');
   const lossEl = document.getElementById('eqLosses');
   const formulaEl = document.getElementById('eqFormula');
   for (const el of [eqResult, winsEl, tiesEl, lossEl]) el.textContent = '—';
-  if (!samples) { formulaEl.textContent = '采样数须为 100–5000 的整数'; return; }
-  formulaEl.textContent = '模拟中…';
-  _eqTimer = setTimeout(() => {
-    const result = _calcEquityMonteCarlo({ hero: heroStr, villain: villStr, board: boardCards, samples });
+  if (!boardCards || boardCards.length > 5) { formulaEl.textContent = '公共牌格式错误，最多 5 张，例如 Ah Kd 7s'; return; }
+  const exact = hero && villain && boardCards.length >= 3;
+  if (!exact && !samples) { formulaEl.textContent = '采样数须为 100–5000 的整数'; return; }
+  formulaEl.textContent = exact ? '枚举中…' : '模拟中…';
+  const job = exact && exactShowdown(hero, villain, boardCards);
+  function calculate() {
+    let result;
+    if (job) {
+      const start = performance.now(); let step;
+      try {
+        do { step = job.next(); } while (!step.done && performance.now() - start < 10);
+      } catch (err) { formulaEl.textContent = err.message; return; }
+      if (!step.done) { _eqTimer = setTimeout(calculate, 0); return; }
+      result = step.value;
+    } else result = _calcEquityMonteCarlo({ hero: heroStr, villain: villStr, board: boardCards, samples });
     if (result.error) {
       eqResult.textContent = '—';
       formulaEl.textContent = '⚠ ' + result.error;
       return;
     }
-    const equityPct = result.equity * 100;
+    const equityPct = (result.wins + result.ties / 2) / result.total * 100;
     eqResult.textContent = equityPct.toFixed(1) + '%';
     const winsPct = (result.wins / result.total * 100).toFixed(1);
     const tiesPct = (result.ties / result.total * 100).toFixed(1);
@@ -11842,8 +11864,11 @@ function runEquityCalc() {
     winsEl.textContent = winsPct + '%';
     tiesEl.textContent = tiesPct + '%';
     lossEl.textContent = lossPct + '%';
-    formulaEl.textContent = `有效采样 ${result.total} 次 · 公共牌 ${boardCards.length} 张${boardCards.length < 5 ? '（自动补足至 5 张）' : ''} · 平局计半个底池`;
-  }, 50);
+    formulaEl.textContent = exact
+      ? `精确枚举 ${result.total} 种河牌结局 · 胜 / 平 / 负：${result.wins} / ${result.ties} / ${result.losses} · 平局计半个底池`
+      : `有效采样 ${result.total} 次 · 公共牌 ${boardCards.length} 张${boardCards.length < 5 ? '（自动补足至 5 张）' : ''} · 平局计半个底池`;
+  }
+  _eqTimer = setTimeout(calculate, 0);
 }
 
 document.getElementById('eqRun').addEventListener('click', runEquityCalc);
