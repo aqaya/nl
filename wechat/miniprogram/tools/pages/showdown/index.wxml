@@ -28,13 +28,18 @@
 <view class="overlay" wx:if="{{active >= 0}}">
   <view class="sheet" aria-role="dialog">
     <view class="section">为「{{names[active]}}」选牌</view>
-    <view class="hint">描边为当前牌，划线牌已被其他牌位占用。</view>
+    <view class="hint">选牌后跳到下一空位；点牌位可改选。</view>
+    <view class="preview">
+      <button wx:for="{{names}}" wx:key="*this" class="preview-slot {{index === 4 ? 'board-start' : ''}} {{active === index ? 'current' : ''}}" data-index="{{index}}" bindtap="openSlot" aria-label="{{active === index ? '当前：' : ''}}{{item}}，{{draftFaces[index].text}}">
+        <text class="preview-name">{{item}}</text><text class="preview-face {{draftFaces[index].tone}}">{{draftFaces[index].text}}</text>
+      </button>
+    </view>
     <scroll-view scroll-y class="deck">
       <view wx:for="{{suits}}" wx:key="name" wx:for-item="suit">
         <view class="suit-title">{{suit.name}}</view>
         <view class="choices"><button wx:for="{{suit.cards}}" wx:key="card" class="face {{item.red?'red':'black'}} {{item.selected?'selected':''}} {{item.disabled?'occupied':''}}" disabled="{{item.disabled}}" data-card="{{item.card}}" bindtap="pickCard">{{item.label}}</button></view>
       </view>
     </scroll-view>
-    <view class="actions"><button bindtap="clearSlot">清空当前位</button><button bindtap="cancelPicker">取消</button></view>
+    <view class="actions picker-footer"><button bindtap="clearSlot">清空当前位</button><button bindtap="cancelPicker">取消</button><button class="confirm" bindtap="confirmPicker">完成</button></view>
   </view>
 </view>

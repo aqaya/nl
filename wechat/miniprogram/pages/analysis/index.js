@@ -42,9 +42,11 @@ Page({
   tell(feedback,batchFeedback = false) { this.setData({feedback,batchFeedback}); },
   field(e) { this.setData({[ds(e).key]:e.detail.value}); },
   goTab(e) { this.setData({tab:ds(e).id,editor:null,slot:-1}); this.render(); },
-  openShowdown() { wx.navigateTo({url:'/tools/pages/showdown/index'}); },
   openLab() { wx.navigateTo({url:'/tools/pages/lab/index'}); },
-  openTool(e) { wx.navigateTo({url:'/tools/pages/index/index?tool='+ds(e).id}); },
+  openTool(e) {
+    const {id} = ds(e);
+    wx.navigateTo({url:id === 'showdown' ? '/tools/pages/showdown/index' : '/tools/pages/index/index?tool='+id});
+  },
   render() {
     const w = this.w, total = weighted(w.grid), tab = this.data.tab;
     const view = {gridCount:Object.keys(w.grid).length,tableCount:Object.keys(w.table).length,gridCombos:W.fmt(total),gridPct:(total/1326*100).toFixed(2)};

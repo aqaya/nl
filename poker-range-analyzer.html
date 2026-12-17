@@ -788,7 +788,7 @@
   }
   #openRfiOverview, .rfi-toolbar button { background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:7px 12px; cursor:pointer }
   .tool-shortcuts, .lab-actions { display:flex; gap:8px; flex-wrap:wrap }
-  #openPokerLab, #pokerLab button, #openExactEquity, .exact-dialog button { border:1px solid var(--border); border-radius:6px; padding:7px 12px; background:var(--surface); color:var(--text); cursor:pointer }
+  #openPokerLab, #pokerLab button, .exact-group button, .exact-dialog button { border:1px solid var(--border); border-radius:6px; padding:7px 12px; background:var(--surface); color:var(--text); cursor:pointer }
   #pokerLab, .exact-dialog { margin:auto; width:min(680px,96vw); max-height:94dvh; padding:18px; border:1px solid var(--border); border-radius:12px; background:var(--panel); color:var(--text); overflow:auto }
   #pokerLab::backdrop, .exact-dialog::backdrop { background:#060c11cc }
   #pokerLab header, .exact-dialog header { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px }
@@ -800,7 +800,10 @@
   .exact-slots button { min-width:45px; min-height:40px; font-weight:650 }
   #exactDeck { display:grid; grid-template-columns:repeat(13,minmax(0,1fr)); gap:4px }
   #exactDeck button { min-width:0; padding:8px 0; font-weight:650 }
-  .exact-dialog button.exact-red { color:var(--negative) }
+  #exactPreview { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; margin-bottom:12px }
+  #exactPreview button { min-width:0; padding:5px 2px; font-size:13px }
+  #exactPreview [aria-pressed="true"] { outline:2px solid var(--accent); outline-offset:-2px; font-weight:700 }
+  .exact-group button.exact-red, .exact-dialog button.exact-red { color:var(--negative) }
   .exact-dialog button:disabled { opacity:.4; cursor:not-allowed }
   #exactDeck [aria-pressed="true"] { border:2px solid var(--accent) }
   #exactResult { margin-top:12px; white-space:pre-line; line-height:1.6; font-variant-numeric:tabular-nums }
@@ -2541,25 +2544,8 @@
       <div class="tools-title">🃏 德州扑克工具箱 & 知识库</div>
       <div class="tools-subtitle">常用计算器、参考表与决策辅助</div>
     </div>
-    <div class="tool-shortcuts"><button type="button" id="openRfiOverview" aria-haspopup="dialog">开池范围总览</button><button type="button" id="openPokerLab" aria-haspopup="dialog">进阶计算室</button><button type="button" id="openExactEquity" aria-haspopup="dialog">双手牌胜率精算</button></div>
+    <div class="tool-shortcuts"><button type="button" id="openRfiOverview" aria-haspopup="dialog">开池范围总览</button><button type="button" id="openPokerLab" aria-haspopup="dialog">进阶计算室</button></div>
   </div>
-  <dialog id="exactEquity" class="exact-dialog" aria-labelledby="exactTitle">
-    <header><h2 id="exactTitle">双手牌胜率精算</h2><form method="dialog"><button>关闭</button></form></header>
-    <p>点选双方各 2 张底牌和 3–5 张公共牌，枚举所有可能的河牌结局。</p>
-    <fieldset class="exact-group"><legend>己方底牌</legend><div class="exact-slots"></div>
-      <div class="exact-actions"><button type="button" data-exact-start="0" data-count="2">随机己方底牌</button></div></fieldset>
-    <fieldset class="exact-group"><legend>对手底牌</legend><div class="exact-slots"></div>
-      <div class="exact-actions"><button type="button" data-exact-start="2" data-count="2">随机对手底牌</button></div></fieldset>
-    <fieldset class="exact-group"><legend>公共牌</legend><div class="exact-slots"></div>
-      <div class="exact-actions"><button type="button" data-exact-start="4" data-count="3">随机 3 张公共牌</button><button type="button" data-exact-start="4" data-count="4">随机 4 张公共牌</button><button type="button" data-exact-start="4" data-count="5">随机 5 张公共牌</button></div></fieldset>
-    <button type="button" id="exactRun" disabled>计算精确胜率</button>
-    <div id="exactResult" role="status"></div>
-  </dialog>
-  <dialog id="exactPicker" class="exact-dialog" aria-labelledby="exactPickerTitle">
-    <header><h2 id="exactPickerTitle">选择牌</h2><form method="dialog"><button>取消</button></form></header>
-    <div id="exactDeck"></div>
-    <div class="exact-actions"><button type="button" id="exactClear">清空该位</button></div>
-  </dialog>
   <dialog id="pokerLab" aria-labelledby="labTitle">
     <header><h2 id="labTitle">进阶计算室</h2><form method="dialog"><button>关闭</button></form></header>
     <label class="lab-tool">选择工具<select id="labTool"></select></label>
@@ -2588,6 +2574,7 @@
     <button data-tool="betting">💵 下注尺寸</button>
     <button data-tool="knowledge">📚 基础知识</button>
     <button data-tool="equity">⚖️ 范围胜率</button>
+    <button data-tool="showdown">双手牌胜率精算</button>
     <button data-tool="ev">💸 EV 决策</button>
     <button data-tool="board">🌊 牌面分析</button>
     <button data-tool="rangeviz">📊 范围对比</button>
@@ -2996,6 +2983,30 @@
         </div>
       </div>
     </div>
+  </div>
+
+  <!-- Tool: Exact Showdown -->
+  <div class="tool-panel" id="tool-showdown">
+    <div style="font-size:12px; color:var(--muted); margin-bottom:10px;">点选双方各 2 张底牌和 3–5 张公共牌，枚举所有可能的河牌结局。</div>
+    <div class="calc-grid">
+      <div class="calc-card">
+        <h4>选择牌局</h4>
+        <fieldset class="exact-group"><legend>己方底牌</legend><div class="exact-slots"></div>
+          <div class="exact-actions"><button type="button" data-exact-start="0" data-count="2">随机己方底牌</button></div></fieldset>
+        <fieldset class="exact-group"><legend>对手底牌</legend><div class="exact-slots"></div>
+          <div class="exact-actions"><button type="button" data-exact-start="2" data-count="2">随机对手底牌</button></div></fieldset>
+        <fieldset class="exact-group"><legend>公共牌</legend><div class="exact-slots"></div>
+          <div class="exact-actions"><button type="button" data-exact-start="4" data-count="3">随机 3 张公共牌</button><button type="button" data-exact-start="4" data-count="4">随机 4 张公共牌</button><button type="button" data-exact-start="4" data-count="5">随机 5 张公共牌</button></div></fieldset>
+        <button type="button" class="calc-btn" id="exactRun" disabled>计算精确胜率</button>
+      </div>
+      <div class="calc-card"><h4>结果</h4><div id="exactResult" role="status"></div></div>
+    </div>
+    <dialog id="exactPicker" class="exact-dialog" aria-labelledby="exactPickerTitle">
+      <header><h2 id="exactPickerTitle">选择牌</h2><form method="dialog"><button>取消</button></form></header>
+      <div id="exactPreview" role="group" aria-label="点选牌位"></div>
+      <div id="exactDeck"></div>
+      <div class="exact-actions"><button type="button" id="exactClear">清空该位</button><button type="button" id="exactDone">完成</button></div>
+    </dialog>
   </div>
 
   <!-- Tool: EV Decision -->
@@ -11798,6 +11809,14 @@ function exactChoices(slots, index) {
   }));
 }
 
+function exactNextSlot(slots, current) {
+  for (let offset = 1; offset <= slots.length; offset++) {
+    const next = (current + offset) % slots.length;
+    if (!slots[next]) return next;
+  }
+  return current;
+}
+
 function randomExactGroup(slots, start, count) {
   const next = slots.slice();
   next.fill('', start, start === 4 ? 9 : start + 2);
@@ -11872,10 +11891,11 @@ function _calcSampleCount(id) {
 }
 
 (function wireExactEquity() {
-  const dialog = document.getElementById('exactEquity'), picker = document.getElementById('exactPicker');
+  const panel = document.getElementById('tool-showdown'), picker = document.getElementById('exactPicker');
   const run = document.getElementById('exactRun'), result = document.getElementById('exactResult');
-  const deck = document.getElementById('exactDeck'), slotsUI = [], names = [];
-  let slots = Array(9).fill(''), editing = 0, timer = null;
+  const deck = document.getElementById('exactDeck'), preview = document.getElementById('exactPreview');
+  const slotsUI = [], names = [], shortNames = [];
+  let slots = Array(9).fill(''), draft, editing = 0, timer = null;
 
   function refresh() {
     clearTimeout(timer);
@@ -11889,17 +11909,21 @@ function _calcSampleCount(id) {
       button.setAttribute('aria-label', `${names[i]}：${label}`);
     });
   }
-  function select(card) {
-    if (slots[editing] !== card) {
-      slots[editing] = card;
-      refresh();
-    }
-    picker.close();
+  function commit(next) {
+    if (next.every((card, i) => card === slots[i])) return;
+    slots = next;
+    refresh();
   }
-  function openPicker(i) {
+  function renderPicker(i) {
     editing = i;
     document.getElementById('exactPickerTitle').textContent = '选择' + names[i];
-    deck.replaceChildren(...exactChoices(slots, i).map(choice => {
+    Array.from(preview.children).forEach((button, index) => {
+      const card = draft[index];
+      button.textContent = `${shortNames[index]}：${card ? abCardLabel(card) : '空'}`;
+      button.setAttribute('aria-pressed', String(index === i));
+      button.classList.toggle('exact-red', /[hd]$/.test(card));
+    });
+    deck.replaceChildren(...exactChoices(draft, i).map(choice => {
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.card = choice.card;
@@ -11907,35 +11931,53 @@ function _calcSampleCount(id) {
       button.disabled = choice.disabled;
       button.classList.toggle('exact-red', choice.red);
       button.setAttribute('aria-pressed', String(choice.selected));
-      button.addEventListener('click', () => select(choice.card));
+      button.addEventListener('click', () => {
+        draft[i] = choice.card;
+        renderPicker(exactNextSlot(draft, i));
+        preview.children[editing].focus({preventScroll:true});
+      });
       return button;
     }));
-    picker.showModal();
   }
-  for (const group of dialog.querySelectorAll('.exact-group')) {
+  function openPicker(i) {
+    draft = slots.slice();
+    renderPicker(i);
+    picker.showModal();
+    preview.children[i].focus();
+  }
+  for (const group of panel.querySelectorAll('.exact-group')) {
     const start = Number(group.querySelector('[data-exact-start]').dataset.exactStart);
     for (let j = 0; j < (start === 4 ? 5 : 2); j++) {
       const i = start + j, button = document.createElement('button');
       button.type = 'button';
       button.setAttribute('aria-haspopup', 'dialog');
       button.addEventListener('click', () => openPicker(i));
-      names[i] = group.querySelector('legend').textContent + '第 ' + (j + 1) + ' 张';
+      const groupName = group.querySelector('legend').textContent;
+      names[i] = groupName + '第 ' + (j + 1) + ' 张';
+      shortNames[i] = groupName.replace('底牌', '') + (j + 1);
       group.querySelector('.exact-slots').append(button);
       slotsUI[i] = button;
+      const mini = document.createElement('button');
+      mini.type = 'button';
+      mini.addEventListener('click', () => renderPicker(i));
+      preview.append(mini);
     }
   }
-  for (const button of dialog.querySelectorAll('[data-exact-start]')) {
+  refresh();
+  for (const button of panel.querySelectorAll('[data-exact-start]')) {
     button.addEventListener('click', () => {
-      slots = randomExactGroup(slots, Number(button.dataset.exactStart), Number(button.dataset.count));
-      refresh();
+      commit(randomExactGroup(slots, Number(button.dataset.exactStart), Number(button.dataset.count)));
     });
   }
-  document.getElementById('openExactEquity').addEventListener('click', () => {
-    refresh();
-    dialog.showModal();
+  document.getElementById('exactClear').addEventListener('click', () => {
+    draft[editing] = '';
+    renderPicker(editing);
   });
-  dialog.addEventListener('close', () => clearTimeout(timer));
-  document.getElementById('exactClear').addEventListener('click', () => select(''));
+  document.getElementById('exactDone').addEventListener('click', () => {
+    commit(draft);
+    picker.close();
+  });
+  picker.addEventListener('close', () => { if (!picker.open) draft = null; });
   run.addEventListener('click', () => {
     const deal = exactDeal(slots);
     if (!deal) return;

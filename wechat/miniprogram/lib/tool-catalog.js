@@ -33,6 +33,10 @@ module.exports = [
     "title": "范围胜率"
   },
   {
+    "id": "showdown",
+    "title": "双手牌胜率精算"
+  },
+  {
     "id": "ev",
     "title": "EV 决策"
   },

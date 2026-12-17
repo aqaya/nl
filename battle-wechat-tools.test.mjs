@@ -17,11 +17,11 @@ const finish=job=>{let s; do {s=job.next();} while(!s.done); return s.value;};
 const job=(id,patch)=>model.calculationJob(id,{...model.defaults(id),...patch});
 const board='2h 3s 7d 8c Th';
 
-test('all 15 source tools and native inputs extracted, reference reproducible, no browser/transport runtime',()=>{
+test('all 16 source tools and native inputs extracted, reference reproducible, no browser/transport runtime',()=>{
   execFileSync(process.execPath,[path('./wechat/build-tools.mjs'),'--check']);
   const html=load('./poker-range-analyzer.html');
   const expected=[...html.matchAll(/data-tool="([a-z]+)"/g)].map(m=>m[1]);
-  assert.deepEqual(ref.tools.map(t=>t.id),expected); assert.equal(expected.length,15);
+  assert.deepEqual(ref.tools.map(t=>t.id),expected); assert.equal(expected.length,16);
   const ui=load(pageRoot+'.wxml'); assert.doesNotMatch(ui,/<(?:web-view|div|select|table|canvas)\b/);
   for(const name of ['reference','models','simulation','pages/index/index','estimates']) {
     assert.doesNotMatch(load(toolRoot+name+'.js'),/\bdocument\.|\bwindow\.|innerHTML|wx\.request|localStorage|process\.env|apiKey|benchmark/i);
@@ -189,7 +189,7 @@ const ev=(ds={},value='')=>({currentTarget:{dataset:ds},detail:{value}});
 test('native controller: all deep links, picker, pagination, random, matrix/seat taps, editable streets, template handlers',t=>{
   const {p}=pageHarness(t);
   for(const binding of load(pageRoot+'.wxml').matchAll(/bind(?:input|change|tap)="(\w+)"/g)) assert.equal(typeof p[binding[1]],'function',binding[1]);
-  for(const {id} of ref.tools) { p.onLoad({tool:id}); assert.equal(p.data.tool,id); assert.equal(p.data.error,''); }
+  for(const {id} of ref.tools.filter(t => t.id !== 'showdown')) { p.onLoad({tool:id}); assert.equal(p.data.tool,id); assert.equal(p.data.error,''); }
   p.onLoad({tool:'typo'}); assert.equal(p.data.tool,'rankings'); assert.equal(p.data.result.table.rows.length,25);
   p.rankPage(ev({delta:1})); assert.equal(p.data.result.table.rows[0].cells[0].value,26);
   p.input(ev({key:'rankRange'},'AA')); assert.equal(p.data.result.table.rows.length,1);
@@ -201,6 +201,18 @@ test('native controller: all deep links, picker, pagination, random, matrix/seat
   globalThis.getCurrentPages=()=>[{route:'pages/analysis/index',w:{grid:{AA:'raise:50',KK:'fold',QQ:'call:0',AKs:'allin'}}},p];
   try { p.importRange(); assert.equal(p.data.values.rankRange,'AA, AKs'); assert.equal(p.data.result.table.rows.length,2); }
   finally { delete globalThis.getCurrentPages; }
+});
+
+test('标准工具切换菜单进入精算页，保留原工具；精算深链直接打开专页',()=>{
+  const routes=[]; let p;
+  const wx={navigateTo:({url})=>routes.push(['push',url]),redirectTo:({url})=>routes.push(['replace',url])};
+  new Function('Page','require','wx',load(pageRoot+'.js'))(config=>{p=config;},createRequire(path(pageRoot+'.js')),wx);
+  p.setData=patch=>Object.assign(p.data,patch);
+  p.onLoad({tool:'equity'});
+  p.changeTool(ev({},String(ref.tools.findIndex(t=>t.id==='showdown'))));
+  assert.equal(p.data.tool,'equity');
+  p.onLoad({tool:'showdown'});
+  assert.deepEqual(routes,[['push','/tools/pages/showdown/index'],['replace','/tools/pages/showdown/index']]);
 });
 
 test('card ink is display-only for boards, mixed knowledge prose and explicit eqdist hands',t=>{

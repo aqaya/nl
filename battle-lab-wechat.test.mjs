@@ -20,14 +20,14 @@ function page(path, require, wx) {
   return p;
 }
 
-test('进阶计算室独立于工具箱原有 15 项，并打开 tools 分包页面', () => {
+test('进阶计算室独立于常规工具目录，并打开 tools 分包页面', () => {
   const pack = JSON.parse(read('app.json')).subpackages.find(p => p.root === 'tools');
   assert.ok(pack.pages.includes('pages/lab/index'));
   const button = read(entry+'.wxml').match(/<button[^>]*bindtap="(\w+)"[^>]*>进阶计算室/);
   assert.ok(button);
   let url;
   const p = page(entry, createRequire(new URL(entry+'.js', root)), {navigateTo:args => { url = args.url; }});
-  assert.equal(p.data.tools.length, 15);
+  assert.ok(!p.data.tools.some(tool => tool.id === 'lab'));
   p[button[1]]();
   assert.equal(url, '/'+lab);
 });

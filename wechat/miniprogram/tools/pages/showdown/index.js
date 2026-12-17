@@ -1,4 +1,4 @@
-const {exactChoices, randomExactGroup, exactDeal, exactShowdown} = require('../../reference');
+const {exactChoices, exactNextSlot, randomExactGroup, exactDeal, exactShowdown} = require('../../reference');
 const {cardFace} = require('../../../lib/suit-text');
 
 const groups = [
@@ -16,15 +16,25 @@ function rates({wins,ties,losses,total}) {
   return {wins,ties,losses,total,heroWin:pct(wins),villainWin:pct(losses),tieRate:pct(ties),equity:pct(wins+ties/2)};
 }
 
+const closedPicker = {active:-1,draft:null,draftFaces:[],suits:[]};
 Page({
-  data:{groups,names,slots:empty,faces:faces(empty),active:-1,suits:[],ready:false,busy:false,progress:0,result:null,error:''},
+  data:{groups,names,slots:empty,faces:faces(empty),...closedPicker,ready:false,busy:false,progress:0,result:null,error:''},
   openSlot(e) {
-    const i = Number(ds(e).index);
-    if (!Number.isInteger(i) || i < 0 || i >= 9) return;
-    const choices = exactChoices(this.data.slots,i);
-    this.setData({active:i,suits:suitNames.map((name,s) => ({name,cards:choices.slice(s*13,s*13+13)}))});
+    // Preview taps move the cursor within the same draft.
+    this.showDraft(this.data.draft || this.data.slots.slice(),Number(ds(e).index));
   },
-  cancelPicker() { this.setData({active:-1,suits:[]}); },
+  showDraft(draft,active) {
+    if (!Number.isInteger(active) || active < 0 || active >= draft.length) return;
+    const choices = exactChoices(draft,active);
+    this.setData({draft,draftFaces:faces(draft),active,suits:suitNames.map((name,s) => ({name,cards:choices.slice(s*13,s*13+13)}))});
+  },
+  cancelPicker() { this.setData(closedPicker); },
+  confirmPicker() {
+    const {slots,draft} = this.data;
+    if (!draft) return;
+    if (draft.some((card,i) => card !== slots[i])) this.updateSlots(draft);
+    else this.cancelPicker();
+  },
   pickCard(e) {
     const card = ds(e).card;
     if (!this.data.suits.some(s => s.cards.some(c => c.card === card && !c.disabled))) return;
@@ -32,10 +42,10 @@ Page({
   },
   clearSlot() { this.replaceCard(''); },
   replaceCard(card) {
-    const {active,slots} = this.data;
-    if (active < 0) return;
-    if (slots[active] === card) return this.cancelPicker();
-    const next = slots.slice(); next[active] = card; this.updateSlots(next);
+    const {active,draft} = this.data;
+    if (!draft) return;
+    const next = draft.slice(); next[active] = card;
+    this.showDraft(next,card ? exactNextSlot(next,active) : active);
   },
   randomGroup(e) {
     const start = Number(ds(e).start), count = Number(ds(e).count);
@@ -43,13 +53,13 @@ Page({
   },
   updateSlots(slots) {
     this.stopRun();
-    this.setData({slots,faces:faces(slots),active:-1,suits:[],ready:!!exactDeal(slots),busy:false,progress:0,result:null,error:''});
+    this.setData({slots,faces:faces(slots),...closedPicker,ready:!!exactDeal(slots),busy:false,progress:0,result:null,error:''});
   },
   stopRun() {
     clearTimeout(this.timer); this.timer = null; this.run = null;
   },
   onHide() {
-    this.stopRun(); this.setData({busy:false,progress:0,active:-1,suits:[]});
+    this.stopRun(); this.setData({busy:false,progress:0,...closedPicker});
   },
   onUnload() { this.stopRun(); },
   calculate() {

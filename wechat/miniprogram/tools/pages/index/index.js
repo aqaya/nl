@@ -29,11 +29,16 @@ Page({
   data:{tools,actions:model.actions,tool:'rankings',toolIndex:0,values:{},form:[],choices:[],mev:[],result:{},busy:false,error:'',detail:'',pageNo:0,pageCount:0},
   onLoad(options) {
     this.forms={}; this.generation=0; this.streets=model.streets.map((_,i)=>newStreet(i));
+    if (options?.tool === 'showdown') return wx.redirectTo({url:'/tools/pages/showdown/index'});
     this.selectTool((options||{}).tool);
   },
   onHide() { if(this.data.busy) this.cancel(); },
   onUnload() { this.stopJob(); },
-  changeTool(e) { this.selectTool(tools[Number(e.detail.value)].id); },
+  changeTool(e) {
+    const id = tools[Number(e.detail.value)].id;
+    if (id === 'showdown') return wx.navigateTo({url:'/tools/pages/showdown/index'});
+    this.selectTool(id);
+  },
   selectTool(id) {
     this.stopJob();
     const toolIndex=Math.max(0,tools.findIndex(t=>t.id===id)), tool=tools[toolIndex].id;

@@ -180,6 +180,14 @@ function exactChoices(slots, index) {
   }));
 }
 
+function exactNextSlot(slots, current) {
+  for (let offset = 1; offset <= slots.length; offset++) {
+    const next = (current + offset) % slots.length;
+    if (!slots[next]) return next;
+  }
+  return current;
+}
+
 function randomExactGroup(slots, start, count) {
   const next = slots.slice();
   next.fill('', start, start === 4 ? 9 : start + 2);
@@ -618,6 +626,7 @@ const fields = {
       "random": []
     }
   ],
+  "showdown": [],
   "ev": [
     {
       "key": "evPot",
@@ -890,6 +899,7 @@ const notes = {
   "betting": "下注尺度按下注前底池计：底池 12 BB，1/3 池就是下 4 BB。先问哪些更差的牌会跟、哪些更好的牌会弃，再考虑位置和剩余筹码。",
   "knowledge": "建议顺序：先认牌型和位置，再用「范围编辑」数双方组合；到翻牌先数不重复的 Outs，再用「底池赔率」查价格。最后用 SPR 规划剩余街，用 EV 检验判断。",
   "equity": "范围胜率使用蒙特卡洛模拟，按采样数估算到河牌的权益。若已知双方底牌和至少 3 张公共牌，可从工具箱打开“双手牌胜率精算”直接选牌。",
+  "showdown": "点选双方各 2 张底牌和 3–5 张公共牌，枚举所有可能的河牌结局。",
   "ev": "两个独立情境，均忽略抽水、无后续下注。跟注：P 已含对手下注，P=30、跟 10、权益 25%，EV = 0.25 × 40 − 10 = 0。主动下注：P 是出手前的池，权益指被跟时的权益；若纯诈唬向 20 下 10，对手弃牌 40%，EV = 0.4 × 20 − 0.6 × 10 = +2 BB。",
   "board": "输入 3-5 张公共牌，分析牌面湿润度、听牌数量、范围优势方和 c-bet 建议。",
   "rangeviz": "输入两个范围，可视化对比：双方独有的手牌用蓝/红标记，重叠部分用紫色。下方统计重叠率、组合数、典型手牌类型。",
@@ -1020,4 +1030,4 @@ const sections = {
   ]
 };
 
-module.exports = {RANKS, SUITS, HAND_DATA, OUTS_OPTIONS, POSITION_INFO, PUSHFOLD_DATA, exactChoices, randomExactGroup, exactDeal, exactShowdown, getHandType, handKey, _handToCombos, _normalizeCard, _calcExplicitHand, _drawCards, _randomHandTypes, _boardRankValue, _analyzeBoard, _calcDecisionEV, _calcRangeOverlapStats, _calcSPRStrategy, _calcMultiStreetEV, layouts, tools, fields, notes, sections};
+module.exports = {RANKS, SUITS, HAND_DATA, OUTS_OPTIONS, POSITION_INFO, PUSHFOLD_DATA, exactChoices, exactNextSlot, randomExactGroup, exactDeal, exactShowdown, getHandType, handKey, _handToCombos, _normalizeCard, _calcExplicitHand, _drawCards, _randomHandTypes, _boardRankValue, _analyzeBoard, _calcDecisionEV, _calcRangeOverlapStats, _calcSPRStrategy, _calcMultiStreetEV, layouts, tools, fields, notes, sections};
