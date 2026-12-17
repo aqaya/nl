@@ -117,6 +117,26 @@ function* simulate({hero, villain, board, samples, byType = false}) {
   }
   return rows;
 }
+function* exactShowdown(hero, villain, board) {
+  const used = new Set([...hero, ...villain, ...board]);
+  if (used.size !== 4 + board.length) throw Error('双方底牌与公共牌不能重复');
+  const deck = abBuildDeck().filter(c => !used.has(c));
+  const missing = 5 - board.length, n = deck.length;
+  const total = missing === 2 ? n*(n-1)/2 : missing === 1 ? n : 1;
+  let wins = 0, ties = 0, seen = 0;
+  function score(full) {
+    const diff = abBestHandFrom7(hero,full).score - abBestHandFrom7(villain,full).score;
+    if (diff > 0) wins++;
+    if (diff === 0) ties++;
+    return ++seen/total;
+  }
+  if (!missing) yield score(board);
+  else for (let i = 0; i < n; i++) {
+    if (missing === 1) yield score(board.concat(deck[i]));
+    else for (let j = i+1; j < n; j++) yield score(board.concat(deck[i],deck[j]));
+  }
+  return {wins, ties, losses:total-wins-ties, total};
+}
 function distribution(rows) {
   const sorted = rows.slice().sort((a,b) => b.equity-a.equity), n = rows.length;
   const mean = rows.reduce((s,r) => s+r.equity,0)/n;
@@ -126,4 +146,4 @@ function distribution(rows) {
     std:Math.sqrt(rows.reduce((s,r) => s+(r.equity-mean)**2,0)/n), min:sorted[n-1].equity,
     buckets, top:sorted.slice(0,10)};
 }
-module.exports = {rangeMap, boardCards, combos, randomValue, simulate, distribution, scenarios};
+module.exports = {rangeMap, boardCards, combos, randomValue, simulate, exactShowdown, distribution, scenarios};

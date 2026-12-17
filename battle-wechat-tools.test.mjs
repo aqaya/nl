@@ -136,6 +136,19 @@ test('equity runs to five cards; known river equities 100%, 0%, and split pot 50
   assert.equal(metrics(r)['胜 / 平 / 负'].split(' / ').map(Number).reduce((s,n)=>s+n,0),100);
 });
 
+test('固定双方底牌按无序公共牌精算；不依赖抽样或采样数', t => {
+  t.mock.method(Math,'random',()=>assert.fail('精算不应抽样'));
+  const run=(eqBoard,eqHero='As Ad',eqVillain='Kh Kd')=>finish(job('equity',{eqHero,eqVillain,eqBoard,eqSamples:''}));
+  const turn=run('2s 3h 7d 9c');
+  assert.match(turn.note,/精确枚举 44 种/);
+  assert.deepEqual(metrics(turn),{'我方胜率':'95.5%','对手胜率':'4.5%','平局率':'0.0%','权益':'95.5%','胜 / 平 / 负':'42 / 0 / 2'});
+  const flop=run('2s 3h 7d'); assert.match(flop.note,/精确枚举 990 种/);
+  const [w,tie,l]=metrics(flop)['胜 / 平 / 负'].split(' / ').map(Number); assert.equal(w+tie+l,990);
+  assert.equal(metrics(run('2s 3h 7d','Kh Kd','As Ad'))['胜 / 平 / 负'],`${l} / ${tie} / ${w}`);
+  assert.equal(metrics(run('Ah Kh Qh Jh Th','2s 3s','4d 5d'))['平局率'],'100.0%');
+  for(const [h,v] of [['As As','Kh Kd'],['As Ad','As Kd'],['2s Ad','Kh Kd']]) assert.throws(()=>run('2s 3h 7d',h,v),/重复/);
+});
+
 test('legal-pair Monte Carlo weights account for both blockers and fractional frequencies',t=>{
   let seed=127; t.mock.method(Math,'random',()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296));
   const [r]=finish(sim.simulate({hero:'AA:50, KK',villain:'AA',board:board.split(' '),samples:2400}));
