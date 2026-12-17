@@ -29,7 +29,7 @@
       </view>
       <button disabled="{{mev.length === 4}}" bindtap="addStreet">添加缺少的一街</button>
     </block>
-    <block wx:if="{{heavy}}"><button wx:if="{{!busy}}" type="primary" bindtap="run">{{tool === 'eqdist' ? '计算胜率分布' : tool === 'replayer' ? '分析场景' : '计算到河牌胜率'}}</button><button wx:else bindtap="cancel">取消计算 · {{progress}}%</button></block>
+    <block wx:if="{{heavy}}"><button wx:if="{{!busy}}" type="primary" bindtap="run">{{tool === 'eqdist' ? '计算胜率分布' : tool === 'replayer' ? '分析场景' : '运行模拟'}}</button><button wx:else bindtap="cancel">取消计算 · {{progress}}%</button></block>
   </view>
   <view wx:if="{{error}}" class="card error">{{error}}</view>
   <view wx:if="{{result.seats}}" class="card"><view class="label">点选座位</view><view class="felt"><view wx:for="{{result.seats}}" wx:key="id" class="seat {{result.selectedSeat === item.id ? 'active' : ''}}" style="left:{{item.x}}%;top:{{item.y}}%" data-id="{{item.id}}" bindtap="seat">{{item.id}}</view></view></view>

@@ -142,15 +142,6 @@ function* calculationJob(id,v) {
   const [heroKey,villKey,boardKey]=sim.scenarios[id];
   const byType=id==='eqdist', replay=id==='replayer';
   const board=sim.boardCards(v[boardKey]), spot=replay?replaySpot(v):null;
-  if (id === 'equity' && board.length >= 3) {
-    const hero = ref._calcExplicitHand(v[heroKey]), villain = ref._calcExplicitHand(v[villKey]);
-    if (hero && villain) {
-      const {wins,ties,losses,total} = yield* ref.exactShowdown(hero,villain,board);
-      return {stats:stats(['我方胜率',pct(wins/total)],['对手胜率',pct(losses/total)],['平局率',pct(ties/total)],
-        ['权益',pct((wins+ties/2)/total)],['胜 / 平 / 负',`${wins} / ${ties} / ${losses}`]),
-        note:`精确枚举 ${total} 种河牌结局 · 权益为我方胜率加一半平局率`};
-    }
-  }
   const samples=number(v[byType?'edSamples':replay?'rpSamples':'eqSamples'],'采样数',byType?20:100,byType?500:replay?2000:5000,true);
   if (replay && !ref._calcExplicitHand(v.rpHand)) throw Error('请输入两张具体底牌，例如 As Kd');
   const rows=yield* sim.simulate({hero:v[heroKey],villain:v[villKey],board,samples,byType});

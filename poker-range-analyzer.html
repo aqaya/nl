@@ -788,11 +788,23 @@
   }
   #openRfiOverview, .rfi-toolbar button { background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:7px 12px; cursor:pointer }
   .tool-shortcuts, .lab-actions { display:flex; gap:8px; flex-wrap:wrap }
-  #openPokerLab, #pokerLab button { border:1px solid var(--border); border-radius:6px; padding:7px 12px; background:var(--surface); color:var(--text); cursor:pointer }
-  #pokerLab { margin:auto; width:min(680px,96vw); max-height:94dvh; padding:18px; border:1px solid var(--border); border-radius:12px; background:var(--panel); color:var(--text); overflow:auto }
-  #pokerLab::backdrop { background:#060c11cc }
-  #pokerLab header { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px }
-  #pokerLab h2 { font-size:19px }
+  #openPokerLab, #pokerLab button, #openExactEquity, .exact-dialog button { border:1px solid var(--border); border-radius:6px; padding:7px 12px; background:var(--surface); color:var(--text); cursor:pointer }
+  #pokerLab, .exact-dialog { margin:auto; width:min(680px,96vw); max-height:94dvh; padding:18px; border:1px solid var(--border); border-radius:12px; background:var(--panel); color:var(--text); overflow:auto }
+  #pokerLab::backdrop, .exact-dialog::backdrop { background:#060c11cc }
+  #pokerLab header, .exact-dialog header { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px }
+  #pokerLab h2, .exact-dialog h2 { font-size:19px }
+  .exact-group { margin:12px 0; padding:10px; border:1px solid var(--border); border-radius:8px }
+  .exact-group legend { padding:0 4px; font-weight:600 }
+  .exact-slots, .exact-actions { display:flex; gap:6px; flex-wrap:wrap }
+  .exact-actions { margin-top:8px }
+  .exact-slots button { min-width:45px; min-height:40px; font-weight:650 }
+  #exactDeck { display:grid; grid-template-columns:repeat(13,minmax(0,1fr)); gap:4px }
+  #exactDeck button { min-width:0; padding:8px 0; font-weight:650 }
+  .exact-dialog button.exact-red { color:var(--negative) }
+  .exact-dialog button:disabled { opacity:.4; cursor:not-allowed }
+  #exactDeck [aria-pressed="true"] { border:2px solid var(--accent) }
+  #exactResult { margin-top:12px; white-space:pre-line; line-height:1.6; font-variant-numeric:tabular-nums }
+  @media (max-width:540px) { #exactDeck { grid-template-columns:repeat(7,minmax(0,1fr)) } }
   #pokerLab label { display:grid; gap:5px; color:var(--text); font-size:13px }
   #pokerLab input, #pokerLab select { min-width:0; width:100%; box-sizing:border-box; font-size:15px; padding:8px }
   #labAssumption { color:var(--muted); margin:12px 0; font-size:13px; line-height:1.5 }
@@ -2529,8 +2541,25 @@
       <div class="tools-title">🃏 德州扑克工具箱 & 知识库</div>
       <div class="tools-subtitle">常用计算器、参考表与决策辅助</div>
     </div>
-    <div class="tool-shortcuts"><button type="button" id="openRfiOverview" aria-haspopup="dialog">开池范围总览</button><button type="button" id="openPokerLab" aria-haspopup="dialog">进阶计算室</button></div>
+    <div class="tool-shortcuts"><button type="button" id="openRfiOverview" aria-haspopup="dialog">开池范围总览</button><button type="button" id="openPokerLab" aria-haspopup="dialog">进阶计算室</button><button type="button" id="openExactEquity" aria-haspopup="dialog">双手牌胜率精算</button></div>
   </div>
+  <dialog id="exactEquity" class="exact-dialog" aria-labelledby="exactTitle">
+    <header><h2 id="exactTitle">双手牌胜率精算</h2><form method="dialog"><button>关闭</button></form></header>
+    <p>点选双方各 2 张底牌和 3–5 张公共牌，枚举所有可能的河牌结局。</p>
+    <fieldset class="exact-group"><legend>己方底牌</legend><div class="exact-slots"></div>
+      <div class="exact-actions"><button type="button" data-exact-start="0" data-count="2">随机己方底牌</button></div></fieldset>
+    <fieldset class="exact-group"><legend>对手底牌</legend><div class="exact-slots"></div>
+      <div class="exact-actions"><button type="button" data-exact-start="2" data-count="2">随机对手底牌</button></div></fieldset>
+    <fieldset class="exact-group"><legend>公共牌</legend><div class="exact-slots"></div>
+      <div class="exact-actions"><button type="button" data-exact-start="4" data-count="3">随机 3 张公共牌</button><button type="button" data-exact-start="4" data-count="4">随机 4 张公共牌</button><button type="button" data-exact-start="4" data-count="5">随机 5 张公共牌</button></div></fieldset>
+    <button type="button" id="exactRun" disabled>计算精确胜率</button>
+    <div id="exactResult" role="status"></div>
+  </dialog>
+  <dialog id="exactPicker" class="exact-dialog" aria-labelledby="exactPickerTitle">
+    <header><h2 id="exactPickerTitle">选择牌</h2><form method="dialog"><button>取消</button></form></header>
+    <div id="exactDeck"></div>
+    <div class="exact-actions"><button type="button" id="exactClear">清空该位</button></div>
+  </dialog>
   <dialog id="pokerLab" aria-labelledby="labTitle">
     <header><h2 id="labTitle">进阶计算室</h2><form method="dialog"><button>关闭</button></form></header>
     <label class="lab-tool">选择工具<select id="labTool"></select></label>
@@ -2906,7 +2935,7 @@
   <!-- Tool: Equity vs Range -->
   <div class="tool-panel" id="tool-equity">
     <div style="font-size:12px; color:var(--muted); margin-bottom:10px;">
-      已知双方底牌（如 As Ad 对 Kh Kd）和 3–5 张公共牌时，精确计算到河牌的双方胜率和平局率，不使用采样数。输入范围或不足 3 张公共牌时改用模拟估算。
+      范围胜率使用蒙特卡洛模拟，按采样数估算到河牌的权益。若已知双方底牌和至少 3 张公共牌，可从工具箱打开“双手牌胜率精算”直接选牌。
     </div>
     <div class="calc-grid">
       <div class="calc-card">
@@ -2940,7 +2969,7 @@
           <label>采样数:</label>
           <input type="number" id="eqSamples" value="500" min="100" max="5000" />
         </div>
-        <button class="calc-btn" id="eqRun">计算到河牌胜率</button>
+        <button class="calc-btn" id="eqRun">运行模拟</button>
       </div>
       <div class="calc-card">
         <h4>📊 结果</h4>
@@ -11761,6 +11790,27 @@ function _equityInputs(hero, villain, board, samples) {
   return { hc, vc, board };
 }
 
+function exactChoices(slots, index) {
+  return SUITS.flatMap(suit => RANKS.map(rank => {
+    const card = rank + suit.name;
+    return {card, label:rank + suit.c, red:suit.color === 'red', selected:slots[index] === card,
+      disabled:slots.some((c,i) => i !== index && c === card)};
+  }));
+}
+
+function randomExactGroup(slots, start, count) {
+  const next = slots.slice();
+  next.fill('', start, start === 4 ? 9 : start + 2);
+  const deck = abBuildDeck().filter(card => !next.includes(card));
+  next.splice(start, count, ..._drawCards(deck, count));
+  return next;
+}
+
+function exactDeal(slots) {
+  const hero = slots.slice(0,2), villain = slots.slice(2,4), board = slots.slice(4).filter(Boolean);
+  return hero.every(Boolean) && villain.every(Boolean) && board.length >= 3 ? {hero,villain,board} : null;
+}
+
 function* exactShowdown(hero, villain, board) {
   const used = new Set([...hero, ...villain, ...board]);
   if (used.size !== 4 + board.length) throw Error('双方底牌与公共牌不能重复');
@@ -11821,6 +11871,97 @@ function _calcSampleCount(id) {
   return Number.isSafeInteger(n) && n >= Number(el.min) && n <= Number(el.max) ? n : null;
 }
 
+(function wireExactEquity() {
+  const dialog = document.getElementById('exactEquity'), picker = document.getElementById('exactPicker');
+  const run = document.getElementById('exactRun'), result = document.getElementById('exactResult');
+  const deck = document.getElementById('exactDeck'), slotsUI = [], names = [];
+  let slots = Array(9).fill(''), editing = 0, timer = null;
+
+  function refresh() {
+    clearTimeout(timer);
+    timer = null;
+    result.textContent = '';
+    run.disabled = !exactDeal(slots);
+    slotsUI.forEach((button, i) => {
+      const label = slots[i] ? abCardLabel(slots[i]) : '空位';
+      button.textContent = slots[i] ? label : '＋';
+      button.classList.toggle('exact-red', /[hd]$/.test(slots[i]));
+      button.setAttribute('aria-label', `${names[i]}：${label}`);
+    });
+  }
+  function select(card) {
+    if (slots[editing] !== card) {
+      slots[editing] = card;
+      refresh();
+    }
+    picker.close();
+  }
+  function openPicker(i) {
+    editing = i;
+    document.getElementById('exactPickerTitle').textContent = '选择' + names[i];
+    deck.replaceChildren(...exactChoices(slots, i).map(choice => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.card = choice.card;
+      button.textContent = choice.label;
+      button.disabled = choice.disabled;
+      button.classList.toggle('exact-red', choice.red);
+      button.setAttribute('aria-pressed', String(choice.selected));
+      button.addEventListener('click', () => select(choice.card));
+      return button;
+    }));
+    picker.showModal();
+  }
+  for (const group of dialog.querySelectorAll('.exact-group')) {
+    const start = Number(group.querySelector('[data-exact-start]').dataset.exactStart);
+    for (let j = 0; j < (start === 4 ? 5 : 2); j++) {
+      const i = start + j, button = document.createElement('button');
+      button.type = 'button';
+      button.setAttribute('aria-haspopup', 'dialog');
+      button.addEventListener('click', () => openPicker(i));
+      names[i] = group.querySelector('legend').textContent + '第 ' + (j + 1) + ' 张';
+      group.querySelector('.exact-slots').append(button);
+      slotsUI[i] = button;
+    }
+  }
+  for (const button of dialog.querySelectorAll('[data-exact-start]')) {
+    button.addEventListener('click', () => {
+      slots = randomExactGroup(slots, Number(button.dataset.exactStart), Number(button.dataset.count));
+      refresh();
+    });
+  }
+  document.getElementById('openExactEquity').addEventListener('click', () => {
+    refresh();
+    dialog.showModal();
+  });
+  dialog.addEventListener('close', () => clearTimeout(timer));
+  document.getElementById('exactClear').addEventListener('click', () => select(''));
+  run.addEventListener('click', () => {
+    const deal = exactDeal(slots);
+    if (!deal) return;
+    const job = exactShowdown(deal.hero, deal.villain, deal.board);
+    run.disabled = true;
+    result.textContent = '枚举中…';
+    function advance() {
+      const until = performance.now() + 10;
+      let step;
+      do { step = job.next(); } while (!step.done && performance.now() < until);
+      if (!step.done) { timer = setTimeout(advance, 0); return; }
+      const {wins, losses, ties, total} = step.value;
+      const pct = n => (100 * n / total).toFixed(1) + '%';
+      result.textContent = [
+        `精确枚举 ${total} 种结局`,
+        `己方胜率 ${pct(wins)}（${wins}/${total}） · 对手胜率 ${pct(losses)}（${losses}/${total}）`,
+        `平局率 ${pct(ties)}（${ties}/${total}）`,
+        `己方权益 ${pct(wins + ties / 2)} · 对手权益 ${pct(losses + ties / 2)}（平局各计半池）`
+      ].join('\n');
+      timer = null;
+      run.disabled = false;
+    }
+    timer = setTimeout(advance, 0);
+  });
+})();
+
 let _eqTimer, _edTimer, _rpTimer;
 function runEquityCalc() {
   clearTimeout(_eqTimer);
@@ -11829,7 +11970,6 @@ function runEquityCalc() {
   const boardStr = (document.getElementById('eqBoard').value || '').trim();
   const samples = _calcSampleCount('eqSamples');
   const boardCards = boardStr ? _parseCardTokens(boardStr) : [];
-  const hero = _calcExplicitHand(heroStr), villain = _calcExplicitHand(villStr);
   const eqResult = document.getElementById('eqEquity');
   const winsEl = document.getElementById('eqWins');
   const tiesEl = document.getElementById('eqTies');
@@ -11837,20 +11977,10 @@ function runEquityCalc() {
   const formulaEl = document.getElementById('eqFormula');
   for (const el of [eqResult, winsEl, tiesEl, lossEl]) el.textContent = '—';
   if (!boardCards || boardCards.length > 5) { formulaEl.textContent = '公共牌格式错误，最多 5 张，例如 Ah Kd 7s'; return; }
-  const exact = hero && villain && boardCards.length >= 3;
-  if (!exact && !samples) { formulaEl.textContent = '采样数须为 100–5000 的整数'; return; }
-  formulaEl.textContent = exact ? '枚举中…' : '模拟中…';
-  const job = exact && exactShowdown(hero, villain, boardCards);
+  if (!samples) { formulaEl.textContent = '采样数须为 100–5000 的整数'; return; }
+  formulaEl.textContent = '模拟中…';
   function calculate() {
-    let result;
-    if (job) {
-      const start = performance.now(); let step;
-      try {
-        do { step = job.next(); } while (!step.done && performance.now() - start < 10);
-      } catch (err) { formulaEl.textContent = err.message; return; }
-      if (!step.done) { _eqTimer = setTimeout(calculate, 0); return; }
-      result = step.value;
-    } else result = _calcEquityMonteCarlo({ hero: heroStr, villain: villStr, board: boardCards, samples });
+    const result = _calcEquityMonteCarlo({ hero: heroStr, villain: villStr, board: boardCards, samples });
     if (result.error) {
       eqResult.textContent = '—';
       formulaEl.textContent = '⚠ ' + result.error;
@@ -11864,9 +11994,7 @@ function runEquityCalc() {
     winsEl.textContent = winsPct + '%';
     tiesEl.textContent = tiesPct + '%';
     lossEl.textContent = lossPct + '%';
-    formulaEl.textContent = exact
-      ? `精确枚举 ${result.total} 种河牌结局 · 胜 / 平 / 负：${result.wins} / ${result.ties} / ${result.losses} · 平局计半个底池`
-      : `有效采样 ${result.total} 次 · 公共牌 ${boardCards.length} 张${boardCards.length < 5 ? '（自动补足至 5 张）' : ''} · 平局计半个底池`;
+    formulaEl.textContent = `有效采样 ${result.total} 次 · 公共牌 ${boardCards.length} 张${boardCards.length < 5 ? '（自动补足至 5 张）' : ''} · 平局计半个底池`;
   }
   _eqTimer = setTimeout(calculate, 0);
 }

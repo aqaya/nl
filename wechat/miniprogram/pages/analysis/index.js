@@ -42,6 +42,7 @@ Page({
   tell(feedback,batchFeedback = false) { this.setData({feedback,batchFeedback}); },
   field(e) { this.setData({[ds(e).key]:e.detail.value}); },
   goTab(e) { this.setData({tab:ds(e).id,editor:null,slot:-1}); this.render(); },
+  openShowdown() { wx.navigateTo({url:'/tools/pages/showdown/index'}); },
   openLab() { wx.navigateTo({url:'/tools/pages/lab/index'}); },
   openTool(e) { wx.navigateTo({url:'/tools/pages/index/index?tool='+ds(e).id}); },
   render() {

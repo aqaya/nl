@@ -10,7 +10,7 @@ for (const pkg of [process.env.PLAYWRIGHT_CORE, 'playwright-core'].filter(Boolea
   try { ({ chromium } = require(pkg)); break; } catch (err) { if (err.code !== 'MODULE_NOT_FOUND') throw err; }
 }
 
-describe('desktop range equity calculator', { skip: !chromium && 'Install playwright-core or set PLAYWRIGHT_CORE' }, () => {
+describe('desktop equity calculators', { skip: !chromium && 'Install playwright-core or set PLAYWRIGHT_CORE' }, () => {
   let server, browser, page;
   const path = '/poker-range-analyzer.html';
   const metrics = ['#eqEquity', '#eqWins', '#eqTies', '#eqLosses'];
@@ -34,11 +34,12 @@ describe('desktop range equity calculator', { skip: !chromium && 'Install playwr
     page.setDefaultTimeout(5000);
     await page.goto(`http://127.0.0.1:${server.address().port}${path}`);
     await page.getByRole('tab', { name: '范围分析' }).click();
-    await page.locator('.tools-section').getByRole('button', { name: /范围胜率/ }).click();
   });
   afterEach(async () => { await page?.close(); });
 
+  const openRange = () => page.locator('.tools-section').getByRole('button', { name: /范围胜率/ }).click();
   async function calculate(board, villain = 'Kh Kd') {
+    await openRange();
     await page.fill('#eqHero', 'As Ad');
     await page.fill('#eqVillain', villain);
     await page.fill('#eqBoard', board);
@@ -54,18 +55,98 @@ describe('desktop range equity calculator', { skip: !chromium && 'Install playwr
   }
   const percentages = () => Promise.all(metrics.map(selector => page.locator(selector).innerText()));
 
-  it('enumerates all 44 rivers, with 42 wins and two losses', async () => {
-    const formula = await calculate(turn);
-    assert.match(formula, /精确枚举\s*44\s*种/);
-    assert.match(formula, /\b42\s*\/\s*0\s*\/\s*2\b/);
-    assert.deepEqual(await percentages(), ['95.5%', '95.5%', '0.0%', '4.5%']);
+  const openExact = () => page.getByRole('button', { name: '双手牌胜率精算' }).click();
+  const slots = () => page.locator('#exactEquity .exact-slots button');
+  const choice = card => page.locator(`#exactDeck button[data-card="${card}"]`);
+  const exactRun = () => page.getByRole('button', { name: '计算精确胜率' });
+  async function pick(i, card) {
+    await slots().nth(i).click();
+    await choice(card).click();
+  }
+  async function pickDeal(board) {
+    await openExact();
+    for (const [i, card] of ('As Ad Kh Kd ' + board).split(' ').entries()) await pick(i, card);
+  }
+  async function exactResult() {
+    await exactRun().click();
+    const result = page.locator('#exactResult').filter({ hasText: '精确枚举' });
+    return result.innerText();
+  }
+
+  it('offers 52 cards for each slot, blocks occupied cards, and cancels without changing the deal', async () => {
+    await page.setViewportSize({ width: 390, height: 780 });
+    await openExact();
+    assert.ok(await page.locator('#exactEquity').evaluate(d => d.scrollWidth <= d.clientWidth));
+    assert.equal(await page.locator('.tools-tabs [data-tool]').count(), 15);
+    assert.equal(await slots().count(), 9);
+    assert.ok(await exactRun().isDisabled());
+    await pick(0, 'As');
+    await slots().nth(8).click();
+    assert.ok(await page.locator('#exactPicker').evaluate(d => d.scrollWidth <= d.clientWidth));
+    assert.deepEqual(await page.locator('#exactDeck button').evaluateAll(nodes => nodes.map(b => b.dataset.card)),
+      [...'shdc'].flatMap(s => [...'AKQJT98765432'].map(r => r + s)));
+    assert.ok(await choice('As').isDisabled());
+    await page.getByRole('button', { name: '取消', exact: true }).click();
+    await slots().nth(0).click();
+    assert.equal(await choice('As').getAttribute('aria-pressed'), 'true');
+    assert.ok(await choice('As').isEnabled());
+    await page.keyboard.press('Escape');
+    assert.ok(await slots().nth(0).evaluate(b => b === document.activeElement));
+    assert.equal(await slots().nth(0).innerText(), 'A♠');
+    await page.keyboard.press('Escape');
+    assert.ok(await page.locator('#exactEquity').isHidden());
   });
-  it('counts 990 unordered turn-river pairs from the flop', async () => {
-    assert.match(await calculate('2s 3h 7d'), /精确枚举\s*990\s*种/);
+  it('enumerates all 44 rivers, reports wins and equity for both players, and clears stale results', async () => {
+    await pickDeal(turn);
+    const result = await exactResult();
+    assert.match(result, /精确枚举 44 种/);
+    assert.match(result, /己方胜率 95\.5%（42\/44） · 对手胜率 4\.5%（2\/44）/);
+    assert.match(result, /平局率 0\.0%（0\/44）/);
+    assert.match(result, /己方权益 95\.5% · 对手权益 4\.5%/);
+    await slots().nth(2).click();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#exactResult').innerText(), result);
+    await slots().nth(2).click();
+    await page.getByRole('button', { name: '清空该位' }).click();
+    assert.ok(await exactRun().isDisabled());
+    assert.equal(await page.locator('#exactResult').innerText(), '');
+    await slots().nth(1).click();
+    assert.ok(await choice('Kh').isEnabled());
   });
-  it('splits the pot when both players play the completed board', async () => {
-    assert.match(await calculate('2s 3s 4s 5s 6s'), /精确枚举\s*1\s*种/);
-    assert.deepEqual(await percentages(), ['50.0%', '0.0%', '100.0%', '0.0%']);
+  it('enumerates 990 unordered turn-river pairs only after three board cards are set', async () => {
+    await pickDeal('2s 3h');
+    assert.ok(await exactRun().isDisabled());
+    await pick(6, '7d');
+    assert.match(await exactResult(), /精确枚举 990 种/);
+  });
+  it('splits equity when both players play the completed board', async () => {
+    await pickDeal('2s 3s 4s 5s 6s');
+    const result = await exactResult();
+    assert.match(result, /精确枚举 1 种/);
+    assert.match(result, /己方胜率 0\.0%（0\/1） · 对手胜率 0\.0%（0\/1）/);
+    assert.match(result, /平局率 100\.0%（1\/1）/);
+    assert.match(result, /己方权益 50\.0% · 对手权益 50\.0%/);
+  });
+  it('randomizes each group without touching the other slots or retaining an old result', async () => {
+    await pickDeal(turn);
+    for (const [name, start, size] of [['随机己方底牌', 0, 2], ['随机对手底牌', 2, 2],
+      ['随机 5 张公共牌', 4, 5], ['随机 3 张公共牌', 4, 3], ['随机 4 张公共牌', 4, 4]]) {
+      const before = await slots().allTextContents();
+      await exactResult();
+      await page.getByRole('button', { name, exact: true }).click();
+      const after = await slots().allTextContents();
+      const used = after.filter(text => text !== '＋');
+      assert.equal(new Set(used).size, used.length);
+      assert.deepEqual(after.slice(0, start), before.slice(0, start));
+      const end = start === 4 ? 9 : start + 2;
+      assert.deepEqual(after.slice(end), before.slice(end));
+      assert.ok(after.slice(start, start + size).every(text => text !== '＋'));
+      assert.ok(after.slice(start + size, end).every(text => text === '＋'));
+      assert.equal(await page.locator('#exactResult').innerText(), '');
+    }
+  });
+  it('simulates rather than enumerating even when both hole hands and the turn are explicit', async () => {
+    assert.match(await calculate(turn), /有效采样 100 次/);
   });
   it('reports a duplicate between a hand and the board without percentages', async () => {
     assert.match(await calculate('As 3h 7d 9c'), /重复|冲突/);
@@ -82,6 +163,7 @@ describe('desktop range equity calculator', { skip: !chromium && 'Install playwr
     for (const value of await percentages()) assert.match(value, /^\d+(?:\.\d+)?%$/);
   });
   it('random hole cards exclude both the opposing hand and the board', async () => {
+    await openRange();
     const draw = async () => {
       // Replay the same random stream so an ignored exclusion cannot pass by luck.
       await page.evaluate(() => {

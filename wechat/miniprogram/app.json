@@ -2,7 +2,7 @@
   "pages": ["pages/analysis/index", "pages/arena/index", "pages/exercise/index", "pages/data/index", "pages/data/account", "pages/settings/index"],
   "subpackages": [
     { "root": "exercise", "pages": ["pages/table/index", "pages/course/index", "pages/rfi/index"] },
-    { "root": "tools", "pages": ["pages/index/index", "pages/lab/index"] },
+    { "root": "tools", "pages": ["pages/index/index", "pages/lab/index", "pages/showdown/index"] },
     { "root": "review", "pages": ["pages/replay/index", "pages/opportunities/index", "pages/training/index"] }
   ],
   "window": { "navigationBarTitleText": "方寸牌谱", "navigationBarBackgroundColor": "#123e38", "navigationBarTextStyle": "white", "backgroundColor": "#f3f6f4" },

@@ -1,0 +1,40 @@
+<page-meta page-style="{{active >= 0 ? 'overflow:hidden' : ''}}" />
+<view class="showdown">
+  <view class="title">双手牌胜率精算</view>
+  <view class="hint">选择双方各 2 张底牌和 3 至 5 张公共牌。程序会枚举所有剩余公共牌组合，不使用随机抽样。</view>
+  <view class="panel" wx:for="{{groups}}" wx:for-item="group" wx:key="start">
+    <view class="section">{{group.name}}</view>
+    <view class="slots">
+      <view class="slot" wx:for="{{group.positions}}" wx:for-item="pos" wx:key="*this">
+        <view class="caption">{{names[pos]}}</view>
+        <button class="face {{faces[pos].tone}}" data-index="{{pos}}" bindtap="openSlot" aria-label="{{names[pos]}}，{{faces[pos].text}}">{{faces[pos].text}}</button>
+      </view>
+    </view>
+    <view class="actions"><button wx:for="{{group.counts}}" wx:key="*this" data-start="{{group.start}}" data-count="{{item}}" bindtap="randomGroup">随机 {{item}} 张</button></view>
+  </view>
+  <button class="calculate" disabled="{{!ready || busy}}" bindtap="calculate">{{busy ? '正在枚举 · '+progress+'%' : '计算胜率'}}</button>
+  <view wx:if="{{!ready}}" class="hint">双方底牌须填满，公共牌至少选 3 张。</view>
+  <view wx:if="{{error}}" class="error">{{error}}</view>
+  <view wx:if="{{result}}" class="panel" aria-live="polite">
+    <view class="section">精算结果</view>
+    <view class="row"><text>我方胜率</text><text>{{result.heroWin}} · {{result.wins}} 次</text></view>
+    <view class="row"><text>对手胜率</text><text>{{result.villainWin}} · {{result.losses}} 次</text></view>
+    <view class="row"><text>平局率</text><text>{{result.tieRate}} · {{result.ties}} 次</text></view>
+    <view class="row"><text>枚举总数</text><text>{{result.total}} 种</text></view>
+    <view class="row equity"><text>我方权益</text><text>{{result.equity}}</text></view>
+    <view class="hint">平局各分半池，权益 = 胜率 + 平局率 ÷ 2。</view>
+  </view>
+</view>
+<view class="overlay" wx:if="{{active >= 0}}">
+  <view class="sheet" aria-role="dialog">
+    <view class="section">为「{{names[active]}}」选牌</view>
+    <view class="hint">描边为当前牌，划线牌已被其他牌位占用。</view>
+    <scroll-view scroll-y class="deck">
+      <view wx:for="{{suits}}" wx:key="name" wx:for-item="suit">
+        <view class="suit-title">{{suit.name}}</view>
+        <view class="choices"><button wx:for="{{suit.cards}}" wx:key="card" class="face {{item.red?'red':'black'}} {{item.selected?'selected':''}} {{item.disabled?'occupied':''}}" disabled="{{item.disabled}}" data-card="{{item.card}}" bindtap="pickCard">{{item.label}}</button></view>
+      </view>
+    </scroll-view>
+    <view class="actions"><button bindtap="clearSlot">清空当前位</button><button bindtap="cancelPicker">取消</button></view>
+  </view>
+</view>

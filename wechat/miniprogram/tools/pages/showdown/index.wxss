@@ -1,0 +1,13 @@
+page{background:#0c1118;color:#edf4f2}
+.showdown,.sheet{box-sizing:border-box;width:100%;max-width:680px;margin:auto;padding:24rpx;font-size:28rpx;line-height:1.5}
+.showdown{padding-bottom:48rpx}.title{font-size:38rpx;font-weight:700}.section{font-size:30rpx;font-weight:650}.hint,.caption{color:#bbccca;font-size:25rpx}.hint{margin-top:8rpx}
+.panel,.sheet{background:#192329;border-radius:16rpx}.panel{padding:20rpx;margin:18rpx 0}
+.slots,.actions,.row{display:flex;gap:10rpx}.slots{margin-top:12rpx}.slot{flex:1;min-width:0;max-width:110rpx;text-align:center}.caption{margin-bottom:6rpx;white-space:nowrap}
+.showdown button,.sheet button{box-sizing:border-box;min-width:0;margin:0;padding:10rpx 8rpx;line-height:1.5;border-radius:10rpx;border:2rpx solid transparent;font-size:27rpx;background:#31424b;color:#f0f5f4}.showdown button::after,.sheet button::after{border:0}
+.showdown .face,.sheet .face{width:100%;font-weight:700;background:#fcf7e9;color:#17191a}.showdown .red,.sheet .red{color:#a72130}.showdown .empty{background:#223039;color:#c8d6d4;border:2rpx dashed #798e91;font-weight:400}
+.actions{margin-top:16rpx;flex-wrap:wrap}.actions button{flex:1}.showdown .calculate{width:100%;background:#91e1bb;color:#112a20;font-weight:700}.showdown .calculate[disabled]{background:#35434a;color:#bdc9c9;opacity:1}
+.row{justify-content:space-between;flex-wrap:wrap;padding:12rpx 0;border-bottom:1px solid #37464b}.equity{color:#a4e7c9;font-weight:700}.error{color:#ffc6bd}
+.overlay{position:fixed;inset:0;top:0;right:0;bottom:0;left:0;background:rgba(0,0,0,.72);z-index:10;display:flex;align-items:flex-end;justify-content:center}
+.sheet{margin:0;padding-bottom:calc(20rpx + env(safe-area-inset-bottom));border-radius:22rpx 22rpx 0 0;max-height:96vh;display:flex;flex-direction:column}.deck{height:52vh;min-height:0;flex-shrink:1;margin-top:12rpx}.suit-title{font-size:25rpx;color:#c7d4d2;margin:12rpx 0 6rpx}
+.choices{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8rpx}.choices .face{padding:10rpx 0}.choices .selected{border-color:#40c89b;box-shadow:inset 0 0 0 2rpx #227652}.choices .occupied[disabled]{opacity:1;color:#a4b1b2;background:#374249;text-decoration:line-through}
+@media (max-width:360px){.showdown,.sheet{padding-left:14rpx;padding-right:14rpx}.panel{padding:16rpx}.choices{grid-template-columns:repeat(6,minmax(0,1fr))}}
