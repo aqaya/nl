@@ -11,7 +11,7 @@ const number = n => +Number(n).toFixed(3);
 const dataset = e => e.currentTarget.dataset;
 const fields = {seats:'桌型', depth:'初始后手', street:'决策街', hero:'英雄位置', kind:'节点 / 底池'};
 const closed = {draftBoard:null, active:-1, suits:[], draftFaces:[]};
-const editor = {expr:'*', mix:[], dirty:false, selectedInfo:''};
+const editor = {expr:'*', mix:[], dirty:false, freshPick:true, selected:[], mixed:false, selectedInfo:''};
 const cards = board => board.map(cardFace);
 function configFields(w) {
   const options = {seats:[6,9], depth:[100,150,200,300], street:streets, hero:w.positions(), kind:w.kinds()};
@@ -26,11 +26,12 @@ function lines(scene) {
   return streets.slice(0, streets.indexOf(scene.config.street)+1).map(street => ({street:name(street), turns:scene.line.filter(l => l.street === street).map(l =>
     `${name(l.pos)} · ${name(l.action)}${l.to > 0 && !['fold','check'].includes(l.action) ? ' 至 '+number(l.to)+' BB' : ''} · 池 ${number(l.pot)} BB`)}));
 }
-function rangeView(w, stage) {
+function rangeView(w, stage, selected) {
+  const chosen = new Set(stage === 'node' ? selected : []);
   return w.rows.map(row => {
     const key = row.key;
     const weight = stage === 'entry' ? row.entry : row.weight;
-    return {key, value:number(weight), available:weight > 0, assigned:stage === 'node' && !!w.allocation[key]?.length};
+    return {key, value:number(weight), available:weight > 0, chosen:chosen.has(key), assigned:stage === 'node' && !!w.allocation[key]?.length};
   });
 }
 function summary(w) {
@@ -44,6 +45,14 @@ function draftLine(actions,index,id,m = {}) {
   return {id,index,action:a.id,label:a.label,sized:a.min != null && a.max != null,min:a.min ?? '',max:a.max ?? '',to:String(m.to ?? a.min ?? ''),pct:String(m.pct ?? 100),potPct:'50'};
 }
 
+function mixSignature(mix) {
+  // Rows may have been entered in a different order for the same strategy.
+  return mix.map(m => `${m.action}:${m.to ?? ''}:${m.pct}`).sort().join('|');
+}
+function handInfo(row) {
+  return `${row.key} · 街初 ${number(row.entry)} / 节点 ${number(row.weight)} 个加权组合 · 扣除阻挡后 ${row.legal} 个合法组合`;
+}
+
 Page({
   data:{fields:[],scene:null,source:'',focus:'',comment:'',stage:'node',matrix:[],busy:'',error:'',...closed,...editor},
   onLoad() {
@@ -55,12 +64,13 @@ Page({
   onUnload() { this.visible = false; ++this.version; },
   invalidate() { ++this.version; if (this.data.busy) this.setData({busy:''}); },
   refresh(extra = {}) {
-    const w = this.w, scene = w.scene, stage = extra.stage || this.data.stage;
+    const w = this.w, scene = w.scene;
+    const selection = scene ? this.selectionView({...this.data,...extra}) : {matrix:[]};
     this.setData({fields:configFields(w),scene,focus:w.focus,comment:w.comment,error:'',
-      matrix:scene ? rangeView(w,stage) : [],stats:scene ? summary(w) : null,
+      stats:scene ? summary(w) : null,
       boardFaces:scene ? cards(scene.board) : [],turns:scene ? lines(scene) : [],
       players:scene ? scene.players.map(p => ({...p, label:name(p.pos), hero:p.pos === scene.config.hero})) : [],
-      actionNames:scene ? scene.actions.map(a => a.label) : [], ...extra});
+      actionNames:scene ? scene.actions.map(a => a.label) : [], ...extra,...selection});
   },
   async canReplace(content) {
     if (!this.w.comment && !this.data.dirty && !Object.values(this.w.allocation || {}).some(m => m.length)) return true;
@@ -111,22 +121,45 @@ Page({
   },
   switchStage(e) {
     const stage = dataset(e).stage;
-    if (['entry','node'].includes(stage)) this.setData({stage,matrix:rangeView(this.w,stage)});
+    if (['entry','node'].includes(stage)) this.setData({stage,matrix:rangeView(this.w,stage,this.data.selected),selectedInfo:''});
   },
   edit(patch) { this.invalidate(); this.setData({error:'',...patch}); },
+  selectionView({expr,stage,dirty}) {
+    const w = this.w, actions = w.scene.actions;
+    let selected = [], error = '';
+    try { selected = w.targets(expr); } catch (err) { error = err.message; }
+    if (expr.trim() && !selected.length && !error) error = '没有匹配的有效手牌，请检查范围表达式。';
+    const common = w.allocation[selected[0]] || [], signature = mixSignature(common);
+    const mixed = selected.some(key => mixSignature(w.allocation[key] || []) !== signature);
+    const view = {selected,mixed,error,matrix:rangeView(w,stage,selected),
+      selectedInfo:selected.length === 1 ? handInfo(w.rows.find(r => r.key === selected[0])) : ''};
+    if (!dirty) {
+      // Blank frequencies offer legal choices without implying an assignment.
+      view.mix = !selected.length ? [] : !mixed && common.length
+        ? common.map(m => draftLine(actions,actions.findIndex(a => a.id === m.action),++this.serial,m))
+        : actions.map((_,i) => draftLine(actions,i,++this.serial,{pct:''}));
+    }
+    return view;
+  },
+  select(expr) {
+    this.edit({expr,freshPick:expr.trim() === '*',...this.selectionView({...this.data,expr})});
+  },
   loadCell(e) {
     const key = dataset(e).key, row = this.w.rows.find(r => r.key === key);
     if (!row) return;
-    const selectedInfo = `${key} · 街初 ${number(row.entry)} / 节点 ${number(row.weight)} 个加权组合 · 扣除阻挡后 ${row.legal} 个合法组合`;
-    if (!(row.weight > 0)) { this.edit({expr:key,mix:[],dirty:false,selectedInfo,error:'这手牌不在节点范围，不能分配。'}); return; }
-    const actions = this.w.scene.actions;
-    this.edit({expr:key,selectedInfo,dirty:false,mix:(this.w.allocation[key] || []).map(m => draftLine(actions,actions.findIndex(a => a.id === m.action),++this.serial,m))});
+    if (this.data.stage !== 'node' || !(row.weight > 0)) {
+      this.edit({selectedInfo:handInfo(row),error:row.weight > 0 ? '' : '这手牌不在节点范围，不能分配。'}); return;
+    }
+    const keys = new Set(this.data.freshPick ? [] : this.data.selected);
+    if (keys.has(key)) keys.delete(key); else keys.add(key);
+    this.select([...keys].join(','));
   },
   randomCell() {
     const available = this.w.rows.filter(r => r.weight > 0);
-    if (available.length) this.loadCell({currentTarget:{dataset:{key:available[Math.floor(Math.random()*available.length)].key}}});
+    if (available.length) this.select(available[Math.floor(Math.random()*available.length)].key);
   },
-  expression(e) { this.edit({expr:e.detail.value,selectedInfo:'',dirty:true}); },
+  expression(e) { this.select(e.detail.value); },
+  fullRange() { this.select('*'); },
   addLine() {
     const actions = this.w.scene.actions, unused = actions.findIndex(a => !this.data.mix.some(m => m.action === a.id));
     const line = draftLine(actions,Math.max(0,unused),++this.serial);
@@ -160,13 +193,14 @@ Page({
   apply(clear) {
     try {
       const expr = this.data.expr.trim();
-      if (!expr) throw Error('请输入手牌范围，或点选矩阵中的有效格。');
-      if (!clear && !this.data.mix.length) throw Error('请添加动作，或使用「清除所选分配」。');
-      const mix = clear ? [] : this.data.mix.map(m => {
+      if (!this.data.selected.length) throw Error('请输入手牌范围，或点选矩阵中的有效格。');
+      const active = this.data.mix.filter(m => m.pct.trim() !== '');
+      if (!clear && !active.length) throw Error('请填写动作频率，或使用「清除所选分配」。');
+      const mix = clear ? [] : active.map(m => {
         if (!(Number(m.pct) > 0) || (m.sized && !(Number(m.to) > 0))) throw Error('请填写动作百分比和合法尺度。');
         return {action:m.action,pct:Number(m.pct),...(m.sized && {to:Number(m.to)})};
       });
-      this.w.apply(expr,mix); this.invalidate(); this.refresh({dirty:false,...(clear && {mix:[]})});
+      this.w.apply(expr,mix); this.invalidate(); this.refresh({dirty:false,freshPick:true});
     } catch (err) { this.setData({error:err.message}); }
   },
   openBoard(e) {

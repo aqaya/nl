@@ -35,14 +35,16 @@
       <view class="heading">3 · 英雄进入范围</view>
       <view class="hint">教学范围，不是求解器解。按桌型、后手、位置和前序行动加权，扣除已亮公共牌的阻挡。格内数字是加权组合数；按节点范围作答。</view>
       <view class="buttons"><button class="{{stage === 'entry' ? 'on' : ''}}" data-stage="entry" bindtap="switchStage">街初范围</button><button class="{{stage === 'node' ? 'on' : ''}}" data-stage="node" bindtap="switchStage">节点范围</button></view>
-      <view class="hint">横向滚动查看完整矩阵。浅绿：有权重；绿边：已分配。点手牌查看组合与现有动作。</view>
-      <scroll-view class="matrix-scroll" scroll-x><view class="matrix"><view wx:for="{{matrix}}" wx:key="key" class="cell {{item.available ? 'available' : ''}} {{item.assigned ? 'assigned' : ''}} {{expr === item.key ? 'chosen' : ''}}" data-key="{{item.key}}" bindtap="loadCell" aria-role="button" aria-label="{{item.key}}，{{item.value}} 加权组合"><text>{{item.key}}</text><text>{{item.value}}</text></view></view></scroll-view>
+      <view class="hint">横向滚动查看矩阵。绿底：有权重；绿边：已分配；金底：本次选中。{{stage === 'node' ? '点有效格可选中，再点取消。' : '街初范围仅供查看。'}}</view>
+      <scroll-view class="matrix-scroll" scroll-x><view class="matrix"><view wx:for="{{matrix}}" wx:key="key" class="cell {{item.available ? 'available' : ''}} {{item.assigned ? 'assigned' : ''}} {{item.chosen ? 'chosen' : ''}}" data-key="{{item.key}}" bindtap="loadCell" aria-role="button" aria-label="{{item.key}}，{{item.value}} 加权组合{{item.chosen ? '，已选中' : ''}}"><text>{{item.key}}</text><text>{{item.value}}</text></view></view></scroll-view>
+      <view wx:if="{{selectedInfo}}" class="hint">{{selectedInfo}}</view>
     </view>
     <view class="panel">
       <view class="heading">4 · 编辑动作分配</view>
-      <view class="hint">点单格载入该手牌的现有比例，或输入表达式批量覆盖有效格。* 表示全部。</view>
-      <label>手牌或范围表达式<input class="input" value="{{expr}}" placeholder="例：22+,AKs" bindinput="expression" /></label><button bindtap="randomCell">随机有效手牌</button>
-      <view wx:if="{{selectedInfo}}" class="hint">{{selectedInfo}}</view>
+      <view class="hint">点选节点格，或输入范围表达式（* 表示全部）。应用后再点格，开始下一组。频率留空的动作不参与分配。</view>
+      <label>手牌或范围表达式<input class="input" maxlength="-1" value="{{expr}}" placeholder="例：22+,AKs" bindinput="expression" /></label><view class="buttons"><button bindtap="fullRange">全部有效手牌</button><button bindtap="randomCell">随机一手</button></view>
+      <view class="selection-count">已选 {{selected.length}} 个有效格</view>
+      <view wx:if="{{mixed}}" class="hint">所选手牌的现有分配不同，未载入共同策略。应用会覆盖所选手牌。</view>
       <view wx:if="{{scene.responseBet > 0}}" class="notice">过牌分支：英雄过牌后，假设对手下注 {{scene.responseBet}} BB。若对手过牌，无须应对。</view>
       <view class="mix" wx:for="{{mix}}" wx:for-item="line" wx:for-index="i" wx:key="id">
         <picker range="{{actionNames}}" value="{{line.index}}" data-i="{{i}}" data-field="action" bindchange="changeLine"><view class="choice">{{line.label}} ▾</view></picker>
@@ -53,8 +55,8 @@
         </block>
         <view class="buttons"><button data-i="{{i}}" bindtap="onlyLine">只用此动作 100%</button><button data-i="{{i}}" bindtap="removeLine">移除</button></view>
       </view>
-      <view class="buttons"><button bindtap="addLine">添加动作 / 尺度</button><button bindtap="clearMix">清除所选分配</button></view>
-      <button class="primary apply" bindtap="applyMix">应用到所选手牌</button><view wx:if="{{dirty}}" class="hint">编辑尚未应用，统计仍以已应用分配为准。</view>
+      <view class="buttons"><button bindtap="addLine">添加动作 / 尺度</button><button bindtap="clearMix" disabled="{{!selected.length}}">清除所选分配</button></view>
+      <button class="primary apply" bindtap="applyMix" disabled="{{!selected.length}}">应用到所选手牌</button><view wx:if="{{dirty}}" class="hint">编辑尚未应用，统计仍以已应用分配为准。</view>
     </view>
     <view class="panel"><view class="heading">5 · 分布与点评</view>
       <view>节点分母 {{stats.total}} 个加权组合</view><view class="pot">已分配 {{stats.assigned}} · 未分配 {{stats.remaining}}（不算弃牌）</view>

@@ -28,7 +28,7 @@ function harness() {
   const choose = (key,value) => { assert.ok(ids(key).includes(value)); return p.configure(event({key},String(ids(key).indexOf(value)))); };
   const change = (i,field,value) => p.changeLine(event({i,field},String(value)));
   const action = (i,id) => { const index = p.w.scene.actions.findIndex(a => a.id === id); assert.notEqual(index,-1); change(i,'action',index); };
-  const complete = () => { p.addLine(); p.applyMix(); assert.equal(p.data.stats.complete,true); };
+  const complete = () => { p.onlyLine(event({i:0})); p.applyMix(); assert.equal(p.data.stats.complete,true); };
   return Object.assign(h,{p,ids,choose,change,action,complete,auth});
 }
 
@@ -39,6 +39,8 @@ test('原生模板绑定与控制器一致，矩阵、整桌、行动线及连�
   for (const handler of ['configure','modelQuestion','localQuestion','openBoard','pickCard','cancelBoard','randomBoard','confirmBoard','switchStage','loadCell','expression','randomCell','addLine','changeLine','onlyLine','convertPot','removeLine','applyMix','clearMix','review']) assert.match(xml,new RegExp(`bind(?:tap|change|input)="${handler}"`));
   for (const binding of ['players','turns','matrix','mix','stats.byAction','stats.conditional','suit.cards']) assert.ok(xml.includes(`wx:for="{{${binding}}}"`));
   assert.match(xml,/disabled="{{!stats\.complete[^}]*dirty}}"/); assert.match(xml,/class="seat [^"]*item.hero/);
+  assert.match(xml,/bindtap="applyMix" disabled="{{!selected.length}}"/);
+  assert.match(xml,/item\.chosen/); assert.match(xml,/{{selected.length}}/); assert.match(xml,/wx:if="{{mixed}}"/); assert.match(xml,/bindtap="fullRange"/);
   assert.match(xml,/{{stats.remaining}}/); assert.match(xml,/{{stats.checkWeight}}/); assert.match(xml,/{{comment}}/);
 });
 
@@ -63,7 +65,7 @@ test('级联选择过滤 BB 首开；本地 9 人 300BB 河牌展示所有玩家
 
 test('范围表达式和单格多尺度混频，错误尺度不覆盖，清除不算弃牌', async () => {
   const h=harness(), {p,change,action} = h; await p.localQuestion();
-  p.expression(event({},'22+,AKs')); p.addLine(); action(0,'raise'); change(0,'to',3); change(0,'pct',25);
+  p.expression(event({},'22+,AKs')); p.onlyLine(event({i:0})); action(0,'raise'); change(0,'to',3); change(0,'pct',25);
   p.addLine(); action(1,'raise'); change(1,'to',6); change(1,'pct',30);
   p.addLine(); action(2,'fold'); change(2,'pct',45); p.applyMix();
   const expected=[{action:'raise',pct:25,to:3},{action:'raise',pct:30,to:6},{action:'fold',pct:45}];
@@ -77,13 +79,60 @@ test('范围表达式和单格多尺度混频，错误尺度不覆盖，清除�
   p.randomCell(); assert.ok(p.w.rows.some(r => r.key === p.data.expr && r.weight > 0));
 });
 
+test('逐组点选：两手共用策略，下一手混频，跨组不继承、不误覆盖', async () => {
+  const {p,change} = harness(); await p.localQuestion();
+  const click = key => p.loadCell(event({key}));
+  const chosen = () => p.data.matrix.filter(c => c.chosen).map(c => c.key);
+  const row = id => p.data.mix.findIndex(m => m.action === id);
+  const pure = [{action:'fold',pct:100}];
+  assert.equal(p.data.expr,'*'); assert.deepEqual(chosen(),p.w.rows.filter(r => r.weight > 0).map(r => r.key));
+  assert.deepEqual(p.data.mix.map(m => m.action),p.w.scene.actions.map(a => a.id));
+  click('AA'); click('KK'); assert.deepEqual(chosen(),['AA','KK']);
+  p.onlyLine(event({i:row('fold')})); p.applyMix();
+  assert.deepEqual(p.w.allocation,{AA:pure,KK:pure}); assert.deepEqual(chosen(),['AA','KK']);
+  click('QQ'); assert.deepEqual(chosen(),['QQ']); assert.ok(p.data.mix.every(m => m.pct === ''));
+  change(row('fold'),'pct',35); change(row('raise'),'pct',65); change(row('raise'),'to',3); p.applyMix();
+  const split = p.w.allocation.QQ; assert.equal(split.length,2); assert.ok(split.some(m => m.action === 'raise' && m.to === 3 && m.pct === 65));
+  click('AA'); click('KK'); assert.equal(p.data.mixed,false); assert.deepEqual(p.data.mix.map(m => [m.action,m.pct]),[['fold','100']]);
+  click('QQ'); assert.equal(p.data.mixed,true); assert.ok(p.data.mix.every(m => m.pct === '')); p.applyMix(); assert.ok(p.data.error);
+  click('AA'); click('KK'); assert.deepEqual(chosen(),['QQ']); assert.equal(p.data.mixed,false); assert.deepEqual(p.data.mix.map(m => [m.action,+m.pct]),split.map(m => [m.action,m.pct]));
+  click('QQ'); assert.equal(p.data.expr,''); assert.deepEqual(chosen(),[]); p.clearMix(); assert.ok(p.data.error);
+  assert.deepEqual(p.w.allocation,{AA:pure,KK:pure,QQ:split});
+});
+
+test('动作草稿跨表达式、增减手牌、随机单选及空选区保留，应用只影响最终选区', async () => {
+  const {p,change} = harness(); await p.localQuestion();
+  const click = key => p.loadCell(event({key}));
+  click('KK'); p.onlyLine(event({i:p.data.mix.findIndex(m => m.action === 'raise')})); change(0,'to',4);
+  const draft = structuredClone(p.data.mix);
+  p.expression(event({},'QQ+')); assert.deepEqual(p.data.selected,['AA','KK','QQ']);
+  click('KK'); assert.deepEqual(p.data.selected,['AA','QQ']);
+  p.expression(event({},'invalid')); assert.ok(p.data.error); assert.equal(p.data.selected.length,0);
+  p.fullRange(); assert.equal(p.data.expr,'*'); click('QQ'); click('QQ'); assert.equal(p.data.selected.length,0);
+  p.applyMix(); assert.ok(p.data.error); assert.deepEqual(p.w.allocation,{});
+  p.randomCell(); p.randomCell(); assert.deepEqual(p.data.selected,['AA']); assert.deepEqual(p.data.mix,draft); assert.equal(p.data.dirty,true);
+  p.applyMix(); assert.deepEqual(p.w.allocation,{AA:[{action:'raise',to:4,pct:100}]}); assert.equal(p.data.dirty,false);
+  click('AA'); assert.deepEqual(p.data.selected,['AA']); click('KK'); assert.equal(p.data.mixed,true);
+});
+
+test('街初查看及无权重格不改变节点选区或动作草稿', async () => {
+  const {p,choose} = harness(); await choose('street','flop'); await p.localQuestion();
+  const key = p.w.rows.find(r => r.weight > 0).key, blocked = p.w.rows.find(r => !r.weight).key;
+  p.loadCell(event({key})); p.onlyLine(event({i:0})); const draft = structuredClone(p.data.mix);
+  p.loadCell(event({key:blocked})); assert.ok(p.data.error); assert.deepEqual(p.data.selected,[key]);
+  p.switchStage(event({stage:'entry'})); p.loadCell(event({key}));
+  p.switchStage(event({stage:'node'})); assert.deepEqual(p.data.matrix.filter(c => c.chosen).map(c => c.key),[key]);
+  assert.deepEqual(p.data.mix,draft); assert.equal(p.data.dirty,true); assert.deepEqual(p.w.allocation,{});
+});
+
 test('过牌后应对以过牌范围为分母，加注比例按应对下注后的底池换算', async () => {
-  const h=harness(), {p,choose,change,action} = h;
+  const h=harness(), {p,choose,change} = h;
   await choose('street','flop'); await choose('hero','bb'); await choose('kind','srp');
   for (h.seed=0;h.seed<100;h.seed++) if (makeScene(p.w.config,h.seed).actions.some(a => a.id === 'check-raise')) break;
   await p.localQuestion(); const {pot,responseBet} = p.data.scene;
-  for (const [i,id,pct] of [[0,'bet',40],[1,'check-call',30],[2,'check-raise',30]]) { p.addLine(); action(i,id); change(i,'pct',pct); }
-  p.convertPot(event({i:2})); assert.equal(+p.data.mix[2].to,Math.round(10*(responseBet+0.5*(pot+2*responseBet)))/10);
+  for (const [id,pct] of [['bet',40],['check-call',30],['check-raise',30]]) change(p.data.mix.findIndex(m => m.action === id),'pct',pct);
+  const raiseIndex = p.data.mix.findIndex(m => m.action === 'check-raise');
+  p.convertPot(event({i:raiseIndex})); assert.equal(+p.data.mix[raiseIndex].to,Math.round(10*(responseBet+0.5*(pot+2*responseBet)))/10);
   p.applyMix(); assert.equal(p.data.stats.complete,true); assert.ok(p.data.stats.checkWeight < p.data.stats.total);
   assert.deepEqual(p.data.stats.byAction.map(r => r.pct),[40,60]); assert.deepEqual(p.data.stats.conditional.map(r => r.pct),[50,50]);
 });

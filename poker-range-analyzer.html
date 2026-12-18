@@ -3057,10 +3057,10 @@
             <label>矩阵视图 <select id="rbView"><option value="weight">当前节点（作答）</option><option value="entry">街初范围（只读）</option></select></label>
             <p id="rbLegend"></p><div class="rb-scroll"><div id="rbGrid" aria-label="起手牌范围"></div></div>
           </section>
-          <section class="calc-card"><h4>分配策略</h4><p>点击节点格可载入已有分配；批量应用将覆盖匹配的有效格。每格合计须为 100%。</p>
+          <section class="calc-card"><h4>分配策略</h4><p>点击节点格可多选，再点一次取消。应用后点击手牌开始新一组；只覆盖所选手牌，每格合计须为 100%。</p>
             <label>目标手牌 <input id="rbExpr" placeholder="例如 22+, AKs, AQo；* 表示全范围"></label>
             <div class="rb-bar"><button id="rbAll">全范围 *</button><button id="rbRandom">随机选手牌</button></div>
-            <p id="rbDetail"></p><div id="rbMix"></div>
+            <p id="rbDetail" aria-live="polite"></p><p id="rbLegal"></p><div id="rbMix"></div>
             <div class="rb-bar"><button id="rbAdd">添加动作 / 尺度</button><button id="rbApply">应用分配</button><button id="rbClear">清除目标分配</button></div>
           </section>
         </div>
@@ -8691,9 +8691,10 @@ window.RB = (() => {
           if (w.scene.board.length === board.length && board.every((c,i) => c === w.scene.board[i])) return;
           w.start(w.scene.seed,board);
         },
+        targets(expr) { return matchRange(expr,w.rows); },
         apply(expr,mix) {
           if (!w.scene) throw Error('请先出题');
-          const keys = matchRange(expr,w.rows);
+          const keys = w.targets(expr);
           if (!keys.length) throw Error('当前进入范围中没有匹配的手牌');
           const next = {...w.allocation};
           for (const key of keys) {
@@ -12527,6 +12528,7 @@ function _calcSampleCount(id) {
   const status = msg => { el('Status').textContent = msg; };
   const guard = fn => { try { fn(); } catch (e) { status(e.message); } };
   let w, source = '', dirty = false, boardDraft, slot = 0;
+  let selected = new Set(), freshGrid = true;
 
   function configUI() {
     const c = w.config;
@@ -12566,7 +12568,8 @@ function _calcSampleCount(id) {
       boardDraft = s.board.slice(); drawPicker(i); el('Picker').showModal();
     })));
     if (!s.board.length) el('Board').textContent = '未发牌';
-    loadTarget('*'); drawRange(); drawStats();
+    el('Legal').textContent = '本节点合法动作：' + s.actions.map(a => a.label).join('、');
+    dirty = false; setTarget('*'); drawRange(); drawStats();
   }
   function drawPicker(i) {
     slot = i;
@@ -12596,7 +12599,7 @@ function _calcSampleCount(id) {
       const key = node('span', a.label); key.style.borderColor = color({action:a.id}); el('Legend').append(key);
     }
     el('Grid').replaceChildren(...w.rows.map(r => {
-      const b = btn(r.key, () => { loadTarget(r.key); highlight(); }); b.dataset.key = r.key;
+      const b = btn(r.key, () => toggleHand(r.key)); b.dataset.key = r.key;
       b.disabled = !atNode || !(r.weight > 0);
       const mix = w.allocation[r.key] || [], reach = r.legal ? r[view]/r.legal : 0;
       b.title = `${r.key} · 合法 ${r.legal} 组合 · 街初 ${fmt(r.entry)} · 节点 ${fmt(r.weight)} · ${mix.length ? mix.map(p => desc(p)+' '+p.pct+'%').join(' / ') : '未分配'}`;
@@ -12611,16 +12614,37 @@ function _calcSampleCount(id) {
     highlight();
   }
   function highlight() {
-    const target = el('Expr').value.trim();
-    for (const b of el('Grid').children) b.setAttribute('aria-pressed', b.dataset.key === target);
-    const r = w.rows.find(r => r.key === target);
-    el('Detail').textContent = r ? `手牌 ${r.key}：合法 ${r.legal} 组合，街初权重 ${fmt(r.entry)}，节点权重 ${fmt(r.weight)}。` : '目标为表达式匹配且节点权重大于零的手牌。';
+    const atNode = el('View').value === 'weight';
+    for (const b of el('Grid').children) b.setAttribute('aria-pressed', atNode && selected.has(b.dataset.key));
   }
-  function loadTarget(expr) {
-    el('Expr').value = expr; el('Mix').replaceChildren();
-    const mix = w.allocation[expr];
-    if (mix?.length) mix.forEach(addPart); else addPart({action:w.scene.actions[0].id,pct:100});
-    dirty = false;
+  function toggleHand(key) {
+    const keys = freshGrid ? new Set() : new Set(selected);
+    if (!keys.delete(key)) keys.add(key);
+    setTarget([...keys].join(', '));
+  }
+  // Row order is presentation only: equal action/size frequencies form a common strategy.
+  const mixSignature = mix => JSON.stringify(mix.map(p => [p.action,p.to ?? null,p.pct]).sort());
+  function setTarget(expr, fresh = expr.trim() === '*') {
+    freshGrid = fresh; el('Expr').value = expr;
+    let error = '';
+    try { selected = new Set(w.targets(expr)); }
+    catch (e) { selected = new Set(); error = e.message; }
+    const keys = [...selected], first = w.allocation[keys[0]] || [];
+    const signature = mixSignature(first);
+    const mixed = keys.some(k => mixSignature(w.allocation[k] || []) !== signature);
+    if (!dirty) {
+      el('Mix').replaceChildren();
+      if (!mixed) (first.length ? first : [{action:w.scene.actions[0].id,pct:100}]).forEach(addPart);
+    }
+    const r = keys.length === 1 && w.rows.find(r => r.key === keys[0]);
+    el('Detail').textContent = [`已选 ${keys.length} 手牌。`, r && `${r.key}：合法 ${r.legal} 组合，街初权重 ${fmt(r.entry)}，节点权重 ${fmt(r.weight)}。`,
+      mixed && '所选手牌的已有分配不同。', error || (!keys.length && (expr.trim() ? '没有匹配的有效手牌。' : '请选择手牌。'))].filter(Boolean).join(' ');
+    highlight(); updateApplyButtons();
+  }
+  function updateApplyButtons() {
+    el('Clear').disabled = !selected.size;
+    el('Apply').disabled = !selected.size || !el('Mix').childElementCount;
+    for (const b of el('Mix').querySelectorAll('.rb-quick')) b.disabled = !selected.size;
   }
   function numeric(label, value, attrs) {
     const wrap = node('label', label + ' '), input = node('input'); input.type = 'number';
@@ -12648,7 +12672,8 @@ function _calcSampleCount(id) {
       sizeArea.append(wrap,' ',potWrap,' ',convert);
     }
     action.onchange = () => { dirty = true; sizeUI(); }; sizeUI(part.to);
-    row.append(action,pctWrap,sizeArea,btn('100% 分配', () => guard(() => applyMix([{...readPart(row,false),pct:100}]))),btn('移除', () => { row.remove(); dirty = true; }));
+    const quick = btn('100% 分配', () => guard(() => applyMix([{...readPart(row,false),pct:100}]))); quick.className = 'rb-quick';
+    row.append(action,pctWrap,sizeArea,quick,btn('移除', () => { row.remove(); dirty = true; updateApplyButtons(); }));
     el('Mix').append(row);
   }
   function readPart(row, withPct = true) {
@@ -12662,17 +12687,16 @@ function _calcSampleCount(id) {
     return p;
   }
   function applyMix(parts) {
-    const target = el('Expr').value.trim(); if (!target) throw Error('请先选择目标手牌或输入表达式。');
-    w.apply(target,parts);
-    el('Mix').replaceChildren(); if (parts.length) parts.forEach(addPart); else addPart({action:w.scene.actions[0].id,pct:100});
-    dirty = false; drawRange(); drawStats(); status(parts.length ? '已应用分配。' : '已清除目标分配。');
+    const target = el('Expr').value.trim(); if (!selected.size) throw Error('请选择有效的目标手牌。');
+    const count = w.apply(target,parts);
+    dirty = false; setTarget(target,true); drawRange(); drawStats(); status(parts.length ? `已应用分配至 ${count} 手牌。` : `已清除 ${count} 手牌的分配。`);
   }
   el('View').onchange = drawRange;
-  el('Expr').oninput = () => { dirty = true; highlight(); };
-  el('All').onclick = () => { el('Expr').value = '*'; highlight(); dirty = true; };
-  el('Random').onclick = () => { const rows = w.rows.filter(r => r.weight > 0); loadTarget(rows[Math.floor(Math.random()*rows.length)].key); highlight(); };
+  el('Expr').oninput = () => setTarget(el('Expr').value);
+  el('All').onclick = () => setTarget('*');
+  el('Random').onclick = () => { const keys = w.targets('*'); setTarget(keys[Math.floor(Math.random()*keys.length)] || ''); };
   el('Mix').oninput = () => { dirty = true; };
-  el('Add').onclick = () => { addPart({action:w.scene.actions[0].id,pct:''}); dirty = true; };
+  el('Add').onclick = () => { addPart({action:w.scene.actions[0].id,pct:''}); dirty = true; updateApplyButtons(); };
   el('Apply').onclick = () => guard(() => {
     const parts = Array.from(el('Mix').children,row => readPart(row));
     if (!parts.length) throw Error('请添加动作，或选择清除目标分配。');

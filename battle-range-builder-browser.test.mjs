@@ -63,6 +63,43 @@ describe('范围构建 · Chrome / 同源模型服务替身', {skip: !chromium &
     await select('Hero','bb'); assert.ok(await page.locator('#rbScene').isHidden());
     await select('Kind','5bet'); await click('Local'); assert.match(await text('Line'),/加注至.*加注至.*加注至.*BB 待行动/);
   });
+  it('节点多选分组应用：共同分配自动载入，混合选择不继承，新一组不覆盖旧组', async () => {
+    await turn();
+    const cells = page.locator('#rbGrid button:enabled'), pressed = page.locator('#rbGrid [aria-pressed="true"]');
+    const [a,b,c,d] = await cells.evaluateAll(ns => ns.slice(0,4).map(n => n.dataset.key));
+    const cell = k => page.locator(`#rbGrid [data-key="${k}"]`);
+    const selected = async (...keys) => {
+      assert.deepEqual((await pressed.evaluateAll(ns => ns.map(n => n.dataset.key))).sort(),keys.sort());
+      assert.match(await text('Detail'),new RegExp(`已选 ${keys.length} 手牌`));
+    };
+    assert.equal(await pressed.count(),await cells.count());
+    assert.match(await text('Legal'),/下注/);
+    await cell(a).click(); await selected(a);
+    await cell(b).click(); await selected(a,b);
+    await part(0,'check-call',100); await click('Apply');
+    const title = k => cell(k).getAttribute('title');
+    const titles = await Promise.all([a,b,d].map(title));
+    await cell(c).click(); await selected(c);
+    await part(0,'bet',35,3); await part(1,'bet',65,7);
+    await cell(c).click(); await selected();
+    for (const id of ['Apply','Clear']) assert.ok(await page.locator('#rb'+id).isDisabled());
+    assert.equal(await rows().locator('.rb-quick:disabled').count(),2);
+    await cell(a).click(); await cell(c).click(); await cell(a).click(); await selected(c);
+    assert.deepEqual(await rows().locator('.rb-to').evaluateAll(ns => ns.map(n => +n.value)),[3,7]);
+    await click('Apply'); assert.deepEqual(await Promise.all([a,b,d].map(title)),titles);
+    await cell(a).click(); await cell(b).click(); await selected(a,b);
+    assert.equal(await rows().count(),1); assert.equal(await rows().first().locator('select').inputValue(),'check-call');
+    await cell(c).click(); await selected(a,b,c);
+    assert.match(await text('Detail'),/已有分配不同/); assert.equal(await rows().count(),0);
+    assert.ok(await page.locator('#rbApply').isDisabled());
+    await cell(a).click(); await cell(b).click(); await selected(c);
+    assert.deepEqual(await rows().locator('.rb-pct').evaluateAll(ns => ns.map(n => +n.value)),[35,65]);
+    await page.fill('#rbExpr',`${a}, ${b}`); await selected(a,b); await cell(a).click(); await selected(b);
+    await page.fill('#rbExpr','not-a-hand'); await selected(); assert.ok(await page.locator('#rbApply').isDisabled());
+    await click('Random'); assert.equal(await pressed.count(),1); await pressed.click(); await selected();
+    await click('All'); assert.equal(await pressed.count(),await cells.count());
+    await cell(d).click(); await selected(d); assert.match(await title(d),/未分配/);
+  });
   it('多尺度混频、过牌条件分母、错误与重复点评；失败不丢编辑器草稿', async () => {
     await turn(); assert.equal(await page.locator('#rbTable > div').count(),9);
     assert.match(await text('Table'),/BB · 英雄行动/); assert.match(await text('Line'),/翻前：.*\n翻牌：.*\n转牌：BB 待行动/);

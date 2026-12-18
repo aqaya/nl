@@ -35,9 +35,10 @@ function createWorkbench() {
       if (w.scene.board.length === board.length && board.every((c,i) => c === w.scene.board[i])) return;
       w.start(w.scene.seed,board);
     },
+    targets(expr) { return matchRange(expr,w.rows); },
     apply(expr,mix) {
       if (!w.scene) throw Error('请先出题');
-      const keys = matchRange(expr,w.rows);
+      const keys = w.targets(expr);
       if (!keys.length) throw Error('当前进入范围中没有匹配的手牌');
       const next = {...w.allocation};
       for (const key of keys) {
