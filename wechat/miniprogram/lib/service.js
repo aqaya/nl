@@ -3,12 +3,15 @@ const AUTH = 'poker:auth:v1';
 const unauthorized = () => Object.assign(Error('请先在「我的数据 → 微信账号」登录。'), {status:401});
 const changed = () => Object.assign(Error('微信账号已变更，请重新登录。'), {status:401});
 let auth, verified = false, needsCheck = true, checking, generation = 0;
+// Ephemeral state shared across native tabs. Old pages keep only their old scope.
+let localState = {};
+function localSessionState() { cached(); return localState; }
 function ready() { return Boolean(cloudEnv && wx.cloud); }
 function valid(a) {
   return a && /^[0-9a-f]{32}$/.test(a.account) && typeof a.token === 'string' && a.token && Number.isFinite(a.expiresAt) && a.expiresAt > Date.now();
 }
 function forget(redirect) {
-  ++generation; auth = null; verified = false; needsCheck = true; checking = null;
+  ++generation; localState = {}; auth = null; verified = false; needsCheck = true; checking = null;
   wx.removeStorageSync(AUTH);
   // Discard pages showing the last owner's private data, not their pending writes.
   if (redirect) wx.reLaunch({url:'/pages/data/index'});
@@ -48,7 +51,7 @@ async function login(profile = {}) {
   if (attempt !== generation) throw changed();
   if (!valid(data)) throw Error('未取得有效微信登录信息。');
   const record = {account:data.account,token:data.token,expiresAt:data.expiresAt};
-  wx.setStorageSync(AUTH,record); auth = record; verified = true; needsCheck = false;
+  wx.setStorageSync(AUTH,record); localState = {}; auth = record; verified = true; needsCheck = false;
   return data;
 }
 async function logout() {
@@ -82,4 +85,4 @@ async function api(route,input = {},expectedTag) {
   await session();
   return protectedCall(route,input,a);
 }
-module.exports = {api,session,login,logout,hasSession:() => Boolean(cached()),currentTag,ready};
+module.exports = {api,session,login,logout,localSessionState,hasSession:() => Boolean(cached()),currentTag,ready};

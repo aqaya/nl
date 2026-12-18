@@ -40,7 +40,7 @@ function mount(ref = fixture()) {
 
 test('工具列表在范围胜率旁展示精算，点击进入已注册页面', () => {
   assert.ok(JSON.parse(read('app.json')).subpackages.find(v => v.root === 'tools').pages.includes('pages/showdown/index'));
-  const entry='pages/analysis/index';
+  const entry='pages/toolbox/index';
   assert.doesNotMatch(read(entry+'.wxml'),/bindtap="openShowdown"/);
   const [,handler] = read(entry+'.wxml').match(/<button wx:for="{{tools}}"[^>]*bindtap="(\w+)"/);
   let url, page;

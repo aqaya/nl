@@ -77,7 +77,7 @@ async function browser(t, url, mobile, orderedDeck = deck) {
   };
   const tab = name => `.header #${name}Tab`;
   const assertPage = async (selected, checkFocus = false) => {
-    for (const name of ['analysis', 'arena', 'stats', 'benchmark']) {
+    for (const name of ['analysis', 'tools', 'arena', 'stats', 'benchmark', 'exercise']) {
       const active = name === selected;
       const state = await evaluate(`(() => {
         const el = document.querySelector(${JSON.stringify(tab(name))});
@@ -91,7 +91,8 @@ async function browser(t, url, mobile, orderedDeck = deck) {
       if (active && checkFocus) assert.ok(focused, `keyboard focus should follow selection to ${name}`);
     }
     assert.equal(await evaluate(`document.querySelector('#arenaPage #autoBattleWrap').checkVisibility()`), selected === 'arena');
-    assert.equal(await evaluate(`document.querySelector('#analysisPage .tools-tabs').checkVisibility()`), selected === 'analysis');
+    assert.equal(await evaluate(`document.querySelector('#analysisPage #rangeGrid').checkVisibility()`), selected === 'analysis');
+    assert.equal(await evaluate(`document.querySelector('#toolsPage .tools-tabs').checkVisibility()`), selected === 'tools');
     assert.equal(await evaluate(`document.querySelector('#statsPage #abStatsPeriod').checkVisibility()`), selected === 'stats');
   };
   await command('Page.enable');
@@ -888,14 +889,30 @@ async function walkReplay(app, actions, comments) {
   assert.match(seats, /UTG · 117\.5 BB/);
 }
 
+test('工具箱独立于范围分析：键盘切换工作区保留工具选择和输入', options, async t => {
+  const { evaluate, click, tab, arrow, assertPage } = await arena(t, 'offline');
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.page-tabs [role="tab"]'), t => t.id)`),
+    ['analysisTab', 'toolsTab', 'arenaTab', 'statsTab', 'benchmarkTab', 'exerciseTab']);
+  assert.equal(await evaluate(`document.querySelectorAll('.tools-section').length`), 1);
+  assert.equal(await evaluate(`analysisPage.nextElementSibling === toolsPage && toolsPage.contains(document.querySelector('.tools-section'))`), true);
+  assert.equal(await evaluate(`document.querySelectorAll('#toolsPage .tools-tabs [data-tool]').length`), 17);
+  await click(tab('analysis'));
+  await arrow('ArrowRight'); await assertPage('tools', true);
+  await click('.tools-tabs [data-tool="potodds"]');
+  await evaluate(`poPot.value = '180'; poPot.dispatchEvent(new Event('input', { bubbles: true }))`);
+  await click(tab('tools'));
+  await arrow('ArrowRight'); await assertPage('arena', true);
+  await arrow('Home'); await assertPage('analysis', true);
+  await arrow('End'); await assertPage('exercise', true);
+  await arrow('ArrowRight'); await assertPage('analysis', true);
+  await arrow('ArrowRight'); await assertPage('tools', true);
+  assert.equal(await evaluate(`poPot.checkVisibility() && document.querySelector('.tools-tabs .active').dataset.tool === 'potodds' && poPot.value === '180'`), true);
+  await arrow('ArrowLeft'); await assertPage('analysis', true);
+});
+
 test('完整六人桌：逐轮发牌、真实下注线、跨街行动摘要、独立点评及持久化复盘', options, async t => {
   const app = await arena(t, 'model');
-  const { evaluate, waitFor, click, tab, arrow, assertPage, start, history, score, hero, decisions, coaches, calls, plan, submit, saves, historyRequests } = app;
-  await click('.tools-tabs [data-tool="potodds"]');
-  await click(tab('analysis'));
-  await arrow('ArrowRight'); await assertPage('arena', true);
-  await arrow('ArrowLeft'); await assertPage('analysis', true);
-  assert.equal(await evaluate(`document.querySelector('.tools-tabs .active').dataset.tool`), 'potodds');
+  const { evaluate, waitFor, click, tab, assertPage, start, history, score, hero, decisions, coaches, calls, plan, submit, saves, historyRequests } = app;
   await click(tab('arena'));
   assert.match(await evaluate('abEngine.textContent'), /尚未授权/);
   await click('#abLogin');

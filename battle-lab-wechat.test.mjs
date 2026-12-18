@@ -6,7 +6,7 @@ import tools from './wechat/miniprogram/tools/lab.js';
 
 const root = new URL('./wechat/miniprogram/', import.meta.url);
 const read = path => readFileSync(new URL(path, root), 'utf8');
-const entry = 'pages/analysis/index', lab = 'tools/pages/lab/index';
+const entry = 'pages/toolbox/index', lab = 'tools/pages/lab/index';
 function page(path, require, wx) {
   let p;
   new Function('Page','require','wx',read(path+'.js'))(def => { p = def; }, require, wx);

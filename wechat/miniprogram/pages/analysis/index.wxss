@@ -1,5 +1,4 @@
 page,.workspace{background:#0c1118;color:#f0f3f2}
-.toolbox{margin-top:16rpx}.tool-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12rpx}.workspace .tool-list button{width:100%;min-height:80rpx;text-align:left}
 .workspace{padding:24rpx 16rpx 50rpx;max-width:960px;margin:auto}.mast,.options,.foot,.pick,.pref,.summary{display:flex;align-items:center;justify-content:space-between}.mast{padding:2rpx 10rpx 20rpx}.eyebrow{font-size:20rpx;letter-spacing:2rpx;font-weight:650;color:#8de0bd}.headline{font-size:44rpx;line-height:1.25;font-weight:700}
 .workspace button{margin:0;padding:0 18rpx;min-width:0;width:auto;line-height:2.5;font-size:24rpx;border-radius:12rpx;background:#2c3942;color:#edf4f2;font-weight:550}.workspace button::after{border:none}.workspace .primary,.workspace .chosen,.workspace .on,.workspace .tab.active{background:#8de0bd;color:#10271f}
 .tabs{display:flex;background:#202b32;border-radius:16rpx;padding:5rpx}.workspace .tab{flex:1;background:transparent;font-size:25rpx;padding:4rpx 0}.workspace .tab.active{box-shadow:0 2rpx 8rpx #080d12}

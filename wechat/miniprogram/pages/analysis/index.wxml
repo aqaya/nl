@@ -2,7 +2,7 @@
   <view class="mast"><view><text class="eyebrow">NO LIMIT · RANGE LAB</text><view class="headline">范围分析</view></view></view>
   <view class="tabs"><button wx:for="{{tabs}}" wx:key="id" class="tab {{tab===item.id?'active':''}}" data-id="{{item.id}}" bindtap="goTab">{{item.label}}</button></view>
   <view class="summary" wx:if="{{tab==='preflop' || tab==='board'}}"><view><text class="number">{{gridCount}}</text> 种手牌</view><view><text class="number">{{gridCombos}}</text> / 1326</view><view><text class="number">{{gridPct}}%</text> 矩阵范围</view></view>
-  <view class="feedback" wx:if="{{feedback && tab!=='tools' && tab!=='table'}}" aria-live="polite">{{feedback}}</view>
+  <view class="feedback" wx:if="{{feedback && tab!=='table'}}" aria-live="polite">{{feedback}}</view>
 
   <block wx:if="{{tab==='preflop'}}">
     <view class="panel"><view class="title">内置训练范围</view>
@@ -52,8 +52,6 @@
     <view class="panel"><view class="title">阻塞与命中</view><view>矩阵合法组合 {{legal}} · 未计入 {{missing}}</view><view class="help">以下为未被阻塞组合的加权命中率，并非摊牌胜率。至少需要三张公共牌。</view><view class="metrics"><view wx:for="{{metrics}}" wx:key="id"><text>{{item.label}}</text><text class="strong">{{item.value}}</text></view></view></view>
     <view class="panel"><view class="title">更新分解表组合数</view><view class="help">总数 = 理论组合 × 频率 − 被阻塞组合（最低 0）。例如 AKs:50 在 <text class="ink-black">A♠</text> <text class="ink-red">7♦</text> <text class="ink-black">2♣</text> 上总数为 1。扣阻会覆盖手工设置，使用数始终不超过总数。</view><view class="chips"><button class="primary" data-op="apply" bindtap="block">扣除阻塞组合</button><button data-op="clear" bindtap="block">还原组合数</button></view></view>
   </block>
-
-  <view wx:if="{{tab==='tools'}}" class="panel toolbox"><view class="title">工具箱</view><button class="full primary" bindtap="openLab">进阶计算室 · 10 项离线计算 ›</button><view class="tool-list"><button wx:for="{{tools}}" wx:key="id" data-id="{{item.id}}" bindtap="openTool">{{item.title}} ›</button></view></view>
 
   <view class="backdrop" wx:if="{{editor}}"><view class="sheet"><view class="title">编辑分解表 · {{editor.old}}</view><view class="options"><label>手牌</label><input class="numeric handinput" value="{{editor.hand}}" data-key="hand" bindinput="editField"/><button bindtap="randomHand">随机手牌</button></view>
     <view class="chips"><button wx:for="{{actions}}" wx:key="id" class="{{editor.action===item.id?'chosen':''}}" data-id="{{item.id}}" bindtap="editAction">{{item.label}}</button><button class="{{editor.action==='none'?'chosen':''}}" data-id="none" bindtap="editAction">中性</button></view>

@@ -2,6 +2,7 @@ const {tools, OUTS_OPTIONS} = require('../../reference');
 const {cardFace, suitParts} = require('../../../lib/suit-text');
 const model = require('../../models');
 const {randomValue, scenarios} = require('../../simulation');
+const {localSessionState} = require('../../../lib/service');
 const pageSize = 25;
 const newStreet = i => ({name:model.streets[i],action:2,size:i?'5':'2.5',eq:'50'});
 const ds = e => e.currentTarget.dataset;
@@ -64,9 +65,9 @@ Page({
     catch(err) { this.stopJob(); this.setData({busy:false,error:err.message,result:{}}); }
   },
   importRange() {
-    const page=getCurrentPages().slice(0,-1).reverse().find(p=>p.route==='pages/analysis/index');
-    if (!page || !page.w) return this.setData({error:'未找到范围矩阵，请从范围分析页进入，或手动输入。'});
-    const keys=Object.entries(page.w.grid).filter(([,action])=>action && action!=='fold' && !String(action).endsWith(':0')).map(([key])=>key);
+    const grid = localSessionState().analysisGrid;
+    if (!grid) return this.setData({error:'尚无分析矩阵，请先在「范围分析」选择范围，或手动输入。'});
+    const keys=Object.entries(grid).filter(([,action])=>action && action!=='fold' && !String(action).endsWith(':0')).map(([key])=>key);
     this.update('rankRange',keys.join(', ') || 'AA:0');
   },
   seat(e) { this.update('selectedSeat',ds(e).id); },

@@ -1,9 +1,8 @@
-const {api}=require('../../lib/service');
+const {api,localSessionState}=require('../../lib/service');
 const {comboCount} = require('../../lib/range');
 const {OPEN_RANGES, games, situations, seatLabels} = require('../../lib/range-charts');
 const W = require('../../lib/range-workspace');
-const tools = require('../../lib/tool-catalog');
-const tabs = [{id:'preflop',label:'翻前范围表'},{id:'table',label:'分解表'},{id:'board',label:'牌面分析'},{id:'tools',label:'工具箱'}];
+const tabs = [{id:'preflop',label:'翻前范围表'},{id:'table',label:'分解表'},{id:'board',label:'牌面分析'}];
 const groups = [{id:'pair',label:'对子'},{id:'suited',label:'同花'},{id:'off',label:'异花'}];
 const {cardFace} = require('../../lib/suit-text');
 const cardLabel = c => c ? cardFace(c).text : '选牌';
@@ -22,15 +21,23 @@ const actions = W.ACTIONS.map(id => ({id,label:W.labels[id]}));
 const weighted = grid => Object.entries(grid).reduce((sum,[h,a]) => sum + comboCount(h)*W.pctOf(a)/100, 0);
 const actionChanges = (before,after) => W.HANDS.filter(h => before[h] !== after[h]).length;
 const changeReport = (label,n) => `${label}：${n ? `已变更 ${n} 种手牌` : '无差异，0 种手牌变更'}。`;
+const initialData = {tabs,tab:'preflop',actions,groups,group:'pair',games,situations,gameIdx:0,seatIdx:0,sitIdx:0,seats:seatOptions(games[0].id),
+  brush:'cycle',weight:'100',rectangle:false,busyAI:false,
+  compact:false,editor:null,batch:false,batchRange:'',batchCount:'',slot:-1,feedback:'',prefStatus:'',prefBusy:false,prefReady:false};
 Page({
-  data:{tabs,tools,tab:'preflop',actions,groups,group:'pair',games,situations,gameIdx:0,seatIdx:0,sitIdx:0,seats:seatOptions(games[0].id),
-    brush:'cycle',weight:'100',rectangle:false,busyAI:false,
-    compact:false,editor:null,batch:false,batchRange:'',batchCount:'',slot:-1,feedback:'',prefStatus:'',prefBusy:false,prefReady:false},
-  onLoad() {
-    this.w = W.newWorkspace(); this.saved = {}; this.revision = 0; this.epoch = 0;
+  data:initialData,
+  onLoad() { this.epoch = 0; this.resetWorkspace(localSessionState()); },
+  resetWorkspace(scope) {
+    this.scope = scope; this.w = W.newWorkspace(); this.saved = {}; this.revision = 0; this.gesture = null;
     this.renderPresets(); this.applyChart();
   },
-  onShow() { this.visible = true; return this.readPrefs(); },
+  onShow() {
+    const scope = localSessionState();
+    if (scope !== this.scope) {
+      this.epoch++; this.setData(initialData); this.resetWorkspace(scope);
+    }
+    this.visible = true; return this.readPrefs();
+  },
   onHide() {
     this.visible = false; this.epoch++;
     if (this.gesture) this.paintCancel();
@@ -42,11 +49,6 @@ Page({
   tell(feedback,batchFeedback = false) { this.setData({feedback,batchFeedback}); },
   field(e) { this.setData({[ds(e).key]:e.detail.value}); },
   goTab(e) { this.setData({tab:ds(e).id,editor:null,slot:-1}); this.render(); },
-  openLab() { wx.navigateTo({url:'/tools/pages/lab/index'}); },
-  openTool(e) {
-    const {id} = ds(e);
-    wx.navigateTo({url:id === 'showdown' || id === 'builder' ? `/tools/pages/${id}/index` : '/tools/pages/index/index?tool='+id});
-  },
   render() {
     const w = this.w, total = weighted(w.grid), tab = this.data.tab;
     const view = {gridCount:Object.keys(w.grid).length,tableCount:Object.keys(w.table).length,gridCombos:W.fmt(total),gridPct:(total/1326*100).toFixed(2)};
@@ -73,7 +75,10 @@ Page({
   },
   change(note, gridChanged = false) {
     this.revision++;
-    if (gridChanged && !this.w.seeded && Object.keys(this.w.grid).length) W.syncFromGrid(this.w);
+    if (gridChanged) {
+      this.scope.analysisGrid = {...this.w.grid};
+      if (!this.w.seeded && Object.keys(this.w.grid).length) W.syncFromGrid(this.w);
+    }
     if (note !== undefined) this.tell(note);
     this.render();
   },
@@ -134,7 +139,7 @@ Page({
     this.change(`${indices.size} 种手牌已设为${W.labels[W.baseOf(g.action)]} ${W.pctOf(g.action)}%。`,true);
   },
   paintCancel() { this.gesture = null; this.render(); },
-  clearGrid() { this.w.grid = {}; this.change('已清空矩阵，分解表不变。'); },
+  clearGrid() { this.w.grid = {}; this.change('已清空矩阵，分解表不变。',true); },
   scenario() {
     const d = this.data; return {game:games[d.gameIdx].id,pos:d.seats[d.seatIdx].id,sit:situations[d.sitIdx].id};
   },
@@ -236,7 +241,7 @@ Page({
       }
       default: return;
     }
-    this.change(changeReport({pull:'从矩阵同步到分解表',push:'推送到矩阵（不含中性牌）',reset:'重置为 169 种未勾选的中性手牌',all:'全部勾选',none:'全部取消勾选',filter:'移除未勾选手牌'}[op],changed));
+    this.change(changeReport({pull:'从矩阵同步到分解表',push:'推送到矩阵（不含中性牌）',reset:'重置为 169 种未勾选的中性手牌',all:'全部勾选',none:'全部取消勾选',filter:'移除未勾选手牌'}[op],changed),op === 'push');
   },
   toggleBatch() { this.setData({batch:!this.data.batch}); },
   randomBatch() {

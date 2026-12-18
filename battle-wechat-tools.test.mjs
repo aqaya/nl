@@ -198,9 +198,6 @@ test('native controller: all deep links, picker, pagination, random, matrix/seat
   p.selectTool('board'); p.random(ev({key:'boardInput',kind:'board',count:5})); assert.equal(p.data.result.cards.length,5);
   p.selectTool('mev'); p.editStreet(ev({i:1,key:'eq'},'65')); p.removeStreet(ev({i:2})); p.addStreet(); assert.equal(p.data.mev.length,4); assert.equal(p.data.mev[1].eq,'65');
   p.changeTool(ev({},'0')); assert.equal(p.data.values.rankRange,'AA');
-  globalThis.getCurrentPages=()=>[{route:'pages/analysis/index',w:{grid:{AA:'raise:50',KK:'fold',QQ:'call:0',AKs:'allin'}}},p];
-  try { p.importRange(); assert.equal(p.data.values.rankRange,'AA, AKs'); assert.equal(p.data.result.table.rows.length,2); }
-  finally { delete globalThis.getCurrentPages; }
 });
 
 test('标准工具切换菜单进入精算页，保留原工具；精算深链直接打开专页',()=>{

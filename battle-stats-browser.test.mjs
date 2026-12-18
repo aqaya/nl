@@ -35,7 +35,7 @@ async function exercise() {
   const tablist = byId('arenaTab').closest('[role="tablist"]');
   check(tablist, 'arena tab belongs to a tablist');
   const active = (selected, focus = false) => {
-    for (const name of ['analysis', 'arena', 'stats', 'benchmark', 'exercise']) {
+    for (const name of ['analysis', 'tools', 'arena', 'stats', 'benchmark', 'exercise']) {
       const tab = byId(name + 'Tab'), page = byId(name + 'Page'), on = name === selected;
       check(tab.closest('[role="tablist"]') === tablist && tab.matches('[role="tab"]') &&
         tab.getAttribute('aria-controls') === page.id && page.matches('[role="tabpanel"]') && page.getAttribute('aria-labelledby') === tab.id,

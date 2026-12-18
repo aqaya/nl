@@ -51,7 +51,7 @@ test('offline RFI drill: both entries, immediate restarts, scoring and wrong-han
   await dialog.getByRole('button', { name: '关闭', exact: true }).click();
   assert.ok(await page.locator('#courseOpen').isVisible());
 
-  await page.locator('#analysisTab').click();
+  await page.getByRole('tab', { name: '工具箱', exact: true }).click();
   await page.locator('#openRfiOverview').click();
   await page.selectOption('#rfiSeats', '9'); await page.selectOption('#rfiDepth', '200');
   // Read the displayed overview as the oracle. No duplicated ranges or access to the drill's answer key.

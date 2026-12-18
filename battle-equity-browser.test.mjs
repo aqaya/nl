@@ -33,7 +33,7 @@ describe('desktop equity calculators', { skip: !chromium && 'Install playwright-
     page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     page.setDefaultTimeout(5000);
     await page.goto(`http://127.0.0.1:${server.address().port}${path}`);
-    await page.getByRole('tab', { name: '范围分析' }).click();
+    await page.getByRole('tab', { name: '工具箱', exact: true }).click();
   });
   afterEach(async () => { await page?.close(); });
 

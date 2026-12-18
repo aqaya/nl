@@ -65,6 +65,39 @@ test('guest local training works offline without cloud calls or a settlement que
   tools.onLoad({tool:'rankings'});assert.equal(tools.data.error,'');assert.ok(tools.data.result.table.rows.length>0);
   assert.deepEqual(env.calls,[]);assert.equal(env.wxLogins,0);assert.equal(storage.size,0);
 });
+test('rankings imports the last committed matrix across tabs without a page stack or storage', async () => {
+  const {page,env,storage} = setup();
+  const ranking = () => { const p=page('tools/pages/index/index'); p.onLoad({tool:'rankings'}); return p; };
+  const first=ranking(); first.update('rankRange','KK'); first.importRange();
+  assert.match(first.data.error,/范围分析/); assert.equal(first.forms.rankings.rankRange,'KK');
+  const analysis=page('pages/analysis/index'); analysis.onLoad();
+  const tap = data => ({currentTarget:{dataset:data}});
+  function imported() { analysis.onHide(); const p=ranking(); p.importRange(); assert.equal(p.data.error,''); return p; }
+  assert.equal(imported().forms.rankings.rankRange,Object.keys(analysis.w.grid).join(', '));
+  await analysis.onShow(); analysis.w.table={AA:'raise:50',KK:'fold',QQ:'call:0',AKs:'allin'};
+  analysis.tableOp(tap({op:'push'}));
+  const p=imported(); assert.equal(p.forms.rankings.rankRange,'AA, AKs'); assert.equal(p.data.result.table.rows.length,2);
+  await analysis.onShow(); analysis.clearGrid();
+  assert.equal(imported().data.result.table.rows.length,0);
+  assert.equal(storage.size,0); assert.deepEqual(env.calls,[]);
+});
+
+test('account changes discard the matrix, including writes by an obsolete analysis page', async () => {
+  const {env,service,page,restart}=setup();
+  const rankings=()=>{const p=page('tools/pages/index/index');p.onLoad({tool:'rankings'});p.importRange();return p;};
+  await service.login();
+  const analysis=page('pages/analysis/index'); analysis.onLoad(); await analysis.onShow();
+  analysis.w.table={T2o:'call'}; analysis.tableOp({currentTarget:{dataset:{op:'push'}}}); analysis.onHide();
+  assert.equal(rankings().forms.rankings.rankRange,'T2o');
+  assert.equal(restart().localSessionState().analysisGrid,undefined,'cold launch must not restore the matrix');
+  await service.logout(); assert.match(rankings().data.error,/范围分析/);
+  env.owner='B'; await service.login(); analysis.applyChart();
+  assert.match(rankings().data.error,/范围分析/);
+  await analysis.onShow(); assert.notDeepEqual(analysis.w.table,{T2o:'call'});
+  assert.equal(rankings().forms.rankings.rankRange,Object.keys(analysis.w.grid).join(', '));
+  env.owner='A'; await assert.rejects(service.session(true),unauthorized); assert.match(rankings().data.error,/范围分析/);
+});
+
 test('cloud archive entry offers no model settings and never requests preferences across account switches',async () => {
   const {env,service,page,call,rows}=setup(), settings=page('pages/settings/index');
   assert.match(source('pages/data/index.wxml'),/<navigator\b[^>]*url="\/pages\/settings\/index"[^>]*>\s*云端归档/);
@@ -168,6 +201,11 @@ test('coach timer requires the trusted trigger source, name and no client identi
 test('all registered native pages load and expose their WXML event handlers',() => {
   const app=JSON.parse(source('app.json'));
   const paths=[...app.pages,...app.subpackages.flatMap(({root,pages})=>pages.map(p=>`${root}/${p}`))];
+  assert.deepEqual(app.tabBar.list.map(({pagePath,text})=>[pagePath,text]),[
+    ['pages/analysis/index','范围分析'],['pages/toolbox/index','工具箱'],['pages/arena/index','牌桌对战'],
+    ['pages/exercise/index','专项练习'],['pages/data/index','我的数据']
+  ]);
+  assert.equal(app.pages[0],'pages/analysis/index'); assert.equal(paths.length,17);
   for (const {pagePath} of app.tabBar.list) assert.ok(app.pages.includes(pagePath));
   for (const path of paths) {
     let page; const req=createRequire(new URL(path+'.js',root));

@@ -92,6 +92,7 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 1024, height: 650
     await page.locator('#rangeGrid [data-key="72o"]').click();
     const before = await editorSnapshot(page);
     assert.equal(await dialog.isVisible(), false);
+    await page.getByRole('tab', { name: '工具箱', exact: true }).click();
     await opener.click();
     await dialog.waitFor({ state: 'visible' });
     for (const [select, values] of [[table, ['6', '9']], [depth, ['100', '150', '200']]]) {
@@ -119,6 +120,7 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 1024, height: 650
 
 test('RFI overview stays usable when an open desktop window is narrowed', options, async t => {
   const { page, opener, dialog, table, depth, cards } = await setup(t, { width: 1280, height: 720 });
+  await page.getByRole('tab', { name: '工具箱', exact: true }).click();
   await opener.click();
   await page.setViewportSize({ width: 390, height: 650 });
   await table.click({ trial: true });

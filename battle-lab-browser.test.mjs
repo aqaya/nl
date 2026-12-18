@@ -18,7 +18,8 @@ test('desktop lab: switch all ten examples, edit, calculate, reject bad inputs a
   const server=battleServer({courseDir,client:{getSession:async()=>({status:'disconnected'})}});await new Promise(ok=>server.listen(0,'127.0.0.1',ok));t.after(()=>server.close());
   const browser=await chromium.launch(process.env.CHROME_BIN?{executablePath:process.env.CHROME_BIN}:{channel:'chrome'});t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:390,height:780}}), errors=[],posts=[];page.on('pageerror',e=>errors.push(e.message));
-  await page.goto(`http://127.0.0.1:${server.address().port}/`);page.on('request',r=>{if(r.method()==='POST')posts.push(r.url());});await page.click('#openPokerLab');
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);page.on('request',r=>{if(r.method()==='POST')posts.push(r.url());});
+  await page.getByRole('tab',{name:'工具箱',exact:true}).click();await page.click('#openPokerLab');
   const dialog=page.locator('#pokerLab'), result=dialog.locator('#labResult');
   for(const def of tools){
     await page.selectOption('#labTool',def.id);const values=Object.fromEntries(def.fields.map(([k,,v])=>[k,v]));

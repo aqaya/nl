@@ -19,17 +19,18 @@ const template = read('./wechat/miniprogram/pages/analysis/index.wxml');
 const evt = (dataset = {},value) => ({currentTarget:{dataset},detail:{value}});
 const touch = (i,x,y) => ({...evt({i}),changedTouches:[{clientX:x,clientY:y}]});
 function harness(api = async () => ({presets:{}})) {
-  let page, navigation, modal, measured;
-  const wx = {navigateTo:({url}) => navigation=url, showModal:opts => modal=opts,
+  let page, modal, measured;
+  const scope = {};
+  const wx = {showModal:opts => modal=opts,
     createSelectorQuery:() => ({in(){return this;},select(){return this;},boundingClientRect(cb){measured=cb; return this;},exec(){}})};
-  new Function('Page','wx','require',pageSource)(o => {page=o;}, wx, name => name === '../../lib/service' ? {api} : req(name));
+  new Function('Page','wx','require',pageSource)(o => {page=o;}, wx, name => name === '../../lib/service' ? {api,localSessionState:()=>scope} : req(name));
   page.data=structuredClone(page.data);
   page.setData=function(patch){ for (const [k,v] of Object.entries(patch)) {
     const parts=k.replace(/\[(\d+)\]/g,'.$1').split('.'), prop=parts.pop();
     let obj=this.data; for(const p of parts) obj=obj[p]; obj[prop]=structuredClone(v);
   }};
   page.onLoad();
-  return {p:page,rect:() => measured({top:80,left:10,width:260,height:260}), confirm:() => modal.success({confirm:true}), get route(){return navigation;}};
+  return {p:page,rect:() => measured({top:80,left:10,width:260,height:260}), confirm:() => modal.success({confirm:true})};
 }
 function openTableWithGrid(p, range) {
   p.w.grid = W.rangeFrom(range);
@@ -137,16 +138,22 @@ test('native matrix: weighted cycle after clear, continuous paint, shrinking rec
   const prev={...p.w.grid}; p.paintStart(touch(2,60,90)); app.rect(); p.paintCancel(); assert.deepEqual(p.w.grid,prev);
 });
 
-test('toolbox tab lists all 17 destinations without leaving the workspace until a tool is selected', () => {
-  const app=harness(), p=app.p;
-  p.setBrush(evt({id:'call'})); p.paintStart(touch(0,20,90)); p.paintEnd(touch(0,20,90));
-  const grid={...p.w.grid}; assert.equal(grid.AA,'call');
-  p.goTab(evt({id:'tools'})); assert.equal(app.route,undefined);
-  assert.equal(new Set(p.data.tools.map(t=>t.id)).size,17);
-  for (const {id} of p.data.tools) {
-    p.openTool(evt({id})); assert.equal(app.route,['showdown','builder'].includes(id) ? `/tools/pages/${id}/index` : '/tools/pages/index/index?tool='+id);
+test('native toolbox alone exposes the lightweight catalog and all subpackage routes', () => {
+  const path='./wechat/miniprogram/pages/toolbox/index';
+  const markup=read(path+'.wxml'), catalog=req('../../lib/tool-catalog');
+  let toolbox, route;
+  new Function('Page','wx','require',read(path+'.js'))(p=>{toolbox=p;},{navigateTo:({url})=>{route=url;}},name=>{
+    assert.equal(name,'../../lib/tool-catalog'); return catalog;
+  });
+  const toolButton=markup.match(/<button\b[^>]*wx:for="{{tools}}"[^>]*bindtap="(\w+)"/);
+  const labButton=markup.match(/<button\b[^>]*bindtap="(\w+)"[^>]*>进阶计算室/);
+  assert.ok(toolButton); assert.ok(labButton);
+  assert.equal(toolbox.data.tools,catalog); assert.equal(new Set(catalog.map(t=>t.id)).size,17);
+  for (const {id} of catalog) {
+    toolbox[toolButton[1]](evt({id})); assert.equal(route,['showdown','builder'].includes(id) ? `/tools/pages/${id}/index` : '/tools/pages/index/index?tool='+id);
   }
-  p.goTab(evt({id:'preflop'})); assert.deepEqual(p.w.grid,grid);
+  toolbox[labButton[1]](); assert.equal(route,'/tools/pages/lab/index');
+  assert.doesNotMatch(pageSource+template,/tool-catalog|openTool|openLab|工具箱/);
 });
 
 test('independent breakdown editing, blocker/weight order, sync, usage, filtering and neutral reset', () => {
@@ -306,7 +313,7 @@ test('default preflop tab contains chart, editable matrix and presets; table and
   const {p}=harness();
   assert.equal(p.data.tab,'preflop');
   assert.deepEqual(p.data.tabs.map(({id,label})=>[id,label]),[
-    ['preflop','翻前范围表'],['table','分解表'],['board','牌面分析'],['tools','工具箱']
+    ['preflop','翻前范围表'],['table','分解表'],['board','牌面分析']
   ]);
   assert.deepEqual(p.data.cells.map(c=>c.h),W.HANDS);
   const preflop=tabMarkup('preflop');

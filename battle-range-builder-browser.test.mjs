@@ -31,7 +31,7 @@ describe('范围构建 · Chrome / 同源模型服务替身', {skip: !chromium &
     errors = []; posts = []; reply = ({kind}) => [200,kind === 'question' ? question : {comment}];
     page = await browser.newPage({viewport:{width:1366,height:900}}); page.on('pageerror', e => errors.push(e.message));
     page.setDefaultTimeout(5000); await page.goto(`http://127.0.0.1:${server.address().port}${path}`);
-    await page.getByRole('tab',{name:'范围分析'}).click(); await page.locator('.tools-tabs [data-tool="showdown"] + [data-tool="builder"]').click();
+    await page.getByRole('tab',{name:'工具箱',exact:true}).click(); await page.locator('.tools-tabs [data-tool="showdown"] + [data-tool="builder"]').click();
     assert.ok(await page.locator('#tool-showdown + #tool-builder.active').isVisible());
   });
   afterEach(async () => { await page?.close(); assert.deepEqual(errors,[]); });
