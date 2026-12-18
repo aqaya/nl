@@ -13,6 +13,7 @@ const tools = [...html.matchAll(/<button[^>]* data-tool="([^"]+)">([^<]+)</g)].m
 const sections = {}, fields = {}, notes = {};
 for (const {id} of tools) {
   const panel = html.split(`id="tool-${id}">`)[1].split('<!--')[0];
+  if (id === 'builder') { fields[id] = []; continue; }
   const attr = (s, name) => (s.match(new RegExp('(?:^| )' + name + '="([^"]*)"')) || [])[1];
   fields[id] = [...panel.matchAll(/<label>([^<]+)<\/label>\s*<input ([^>]+)>/g)].map(([,label,attrs]) => {
     const key = attr(attrs,'id');

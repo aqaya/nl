@@ -37,6 +37,10 @@ module.exports = [
     "title": "双手牌胜率精算"
   },
   {
+    "id": "builder",
+    "title": "范围构建"
+  },
+  {
     "id": "ev",
     "title": "EV 决策"
   },

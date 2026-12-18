@@ -798,16 +798,37 @@
   .exact-slots, .exact-actions { display:flex; gap:6px; flex-wrap:wrap }
   .exact-actions { margin-top:8px }
   .exact-slots button { min-width:45px; min-height:40px; font-weight:650 }
-  #exactDeck { display:grid; grid-template-columns:repeat(13,minmax(0,1fr)); gap:4px }
-  #exactDeck button { min-width:0; padding:8px 0; font-weight:650 }
-  #exactPreview { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; margin-bottom:12px }
-  #exactPreview button { min-width:0; padding:5px 2px; font-size:13px }
-  #exactPreview [aria-pressed="true"] { outline:2px solid var(--accent); outline-offset:-2px; font-weight:700 }
+  :is(#exactDeck,#rbDeck) { display:grid; grid-template-columns:repeat(13,minmax(0,1fr)); gap:4px }
+  :is(#exactDeck,#rbDeck) button { min-width:0; padding:8px 0; font-weight:650 }
+  :is(#exactPreview,#rbPreview) { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; margin-bottom:12px }
+  :is(#exactPreview,#rbPreview) button { min-width:0; padding:5px 2px; font-size:13px }
+  :is(#exactPreview,#rbPreview) [aria-pressed="true"] { outline:2px solid var(--accent); outline-offset:-2px; font-weight:700 }
   .exact-group button.exact-red, .exact-dialog button.exact-red { color:var(--negative) }
   .exact-dialog button:disabled { opacity:.4; cursor:not-allowed }
   #exactDeck [aria-pressed="true"] { border:2px solid var(--accent) }
   #exactResult { margin-top:12px; white-space:pre-line; line-height:1.6; font-variant-numeric:tabular-nums }
-  @media (max-width:540px) { #exactDeck { grid-template-columns:repeat(7,minmax(0,1fr)) } }
+  @media (max-width:540px) { :is(#exactDeck,#rbDeck) { grid-template-columns:repeat(7,minmax(0,1fr)) } }
+  #rbControls { border:0; min-width:0; padding:0; margin:0 }
+  #tool-builder p { margin:8px 0; color:var(--muted); font-size:13px; line-height:1.6; overflow-wrap:anywhere }
+  #rbControls button, #rbControls :is(input,select) { background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:5px; padding:6px; font:inherit }
+  #rbControls button { cursor:pointer }
+  #rbControls button:disabled { cursor:default; opacity:.55 }
+  #rbScene .calc-card { min-width:0; margin-top:12px }
+  .rb-bar, #rbTable, .rb-mix-row { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:8px 0 }
+  #rbTable > div { display:grid; gap:3px; padding:8px; border:1px solid var(--border); border-radius:6px; font-size:12px }
+  #rbTable .rb-hero, #rbGrid [aria-pressed=true] { outline:2px solid var(--accent); outline-offset:-2px }
+  #rbTable .rb-folded { color:var(--muted) }
+  .rb-layout { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); gap:12px }
+  .rb-scroll { overflow-x:auto }
+  #rbGrid { display:grid; grid-template-columns:repeat(13,minmax(0,1fr)); min-width:420px; gap:2px }
+  #rbGrid button { position:relative; padding:6px 0; font-size:11px; font-weight:650; color:white; text-shadow:0 1px 2px black; border:0; border-radius:2px }
+  #rbGrid button:disabled { opacity:.8 }
+  #rbMix input { width:6em }
+  #rbExpr { width:min(100%,24em) }
+  #rbLine, #rbStats, #rbConditional, #rbComment { white-space:pre-line; line-height:1.7 }
+  #rbLegend span { display:inline-block; margin-right:8px; border-bottom:4px solid; }
+  #rbReview, #rbApply { font-weight:650 }
+  @media(max-width:900px) { .rb-layout { grid-template-columns:minmax(0,1fr) } }
   #pokerLab label { display:grid; gap:5px; color:var(--text); font-size:13px }
   #pokerLab input, #pokerLab select { min-width:0; width:100%; box-sizing:border-box; font-size:15px; padding:8px }
   #labAssumption { color:var(--muted); margin:12px 0; font-size:13px; line-height:1.5 }
@@ -2575,6 +2596,7 @@
     <button data-tool="knowledge">📚 基础知识</button>
     <button data-tool="equity">⚖️ 范围胜率</button>
     <button data-tool="showdown">双手牌胜率精算</button>
+    <button data-tool="builder">范围构建</button>
     <button data-tool="ev">💸 EV 决策</button>
     <button data-tool="board">🌊 牌面分析</button>
     <button data-tool="rangeviz">📊 范围对比</button>
@@ -3006,6 +3028,48 @@
       <div id="exactPreview" role="group" aria-label="点选牌位"></div>
       <div id="exactDeck"></div>
       <div class="exact-actions"><button type="button" id="exactClear">清空该位</button><button type="button" id="exactDone">完成</button></div>
+    </dialog>
+  </div>
+
+  <!-- Tool: Range Builder -->
+  <div class="tool-panel" id="tool-builder">
+    <div style="font-size:12px; color:var(--muted); margin-bottom:10px;">在英雄行动前停下，为整个节点范围分配动作与尺度。可离线练习，模型出题和点评需要本机服务。</div>
+    <p id="rbStatus" role="status" aria-live="polite"></p>
+    <fieldset id="rbControls" disabled aria-label="范围构建工作台">
+      <div class="rb-bar">
+        <label>桌型 <select id="rbSeats"></select></label><label>深度 <select id="rbDepth"></select></label>
+        <label>街次 <select id="rbStreet"></select></label><label>英雄位置 <select id="rbHero"></select></label>
+        <label>节点 <select id="rbKind"></select></label>
+        <button id="rbLocal">本地示例出题</button><button id="rbQuestion">模型出题</button>
+      </div>
+      <div id="rbScene" hidden>
+        <section class="calc-card"><h4 id="rbNode"></h4><p id="rbFocus"></p><div id="rbTable" aria-label="全桌筹码"></div>
+          <div class="rb-bar"><span>公共牌</span><div class="exact-slots" id="rbBoard"></div></div>
+          <h4>逐街行动线</h4><div id="rbLine"></div>
+        </section>
+        <div class="rb-layout">
+          <section class="calc-card"><h4>进入范围</h4>
+            <p>教学范围，非求解器解。翻前按位置、深度和入池角色取先验，逐街按已见牌、行动、尺度及阻挡加权；深筹码不是照搬 100 BB 表。</p>
+            <label>矩阵视图 <select id="rbView"><option value="weight">当前节点（作答）</option><option value="entry">街初范围（只读）</option></select></label>
+            <p id="rbLegend"></p><div class="rb-scroll"><div id="rbGrid" aria-label="起手牌范围"></div></div>
+          </section>
+          <section class="calc-card"><h4>分配策略</h4><p>点击节点格可载入已有分配；批量应用将覆盖匹配的有效格。每格合计须为 100%。</p>
+            <label>目标手牌 <input id="rbExpr" placeholder="例如 22+, AKs, AQo；* 表示全范围"></label>
+            <div class="rb-bar"><button id="rbAll">全范围 *</button><button id="rbRandom">随机选手牌</button></div>
+            <p id="rbDetail"></p><div id="rbMix"></div>
+            <div class="rb-bar"><button id="rbAdd">添加动作 / 尺度</button><button id="rbApply">应用分配</button><button id="rbClear">清除目标分配</button></div>
+          </section>
+        </div>
+        <section class="calc-card"><h4>分配统计</h4><div id="rbStats"></div><p id="rbConditional"></p>
+          <button id="rbReview">完成并点评</button><p id="rbComment"></p>
+        </section>
+      </div>
+    </fieldset>
+    <dialog id="rbPicker" class="exact-dialog" aria-labelledby="rbPickerTitle">
+      <header><h2 id="rbPickerTitle">编辑已亮公共牌</h2><form method="dialog"><button>取消</button></form></header>
+      <p>仅修改本街可见牌，不改变行动线。确认改牌会重算范围并作废已有分配与点评。</p>
+      <div id="rbPreview"></div><div id="rbDeck"></div>
+      <div class="exact-actions"><button id="rbRedraw">随机重抽当前街</button><button id="rbConfirm">确认改牌并作废旧答案</button></div>
     </dialog>
   </div>
 
@@ -8112,6 +8176,560 @@ function rfiView(round) {
   seats.onchange = depth.onchange = render;
 })();
 
+// BEGIN RANGE BUILDER SHARED
+window.RB = (() => {
+  const modules = {};
+  const require = name => modules[name];
+  modules['./range-builder-scene'] = (() => {
+    const module = {exports:{}};
+    'use strict';
+
+    const SIX = ['utg', 'hj', 'co', 'btn', 'sb', 'bb'];
+    const NINE = ['utg', 'utg1', 'mp', 'lj', 'hj', 'co', 'btn', 'sb', 'bb'];
+    const STREETS = ['preflop', 'flop', 'turn', 'river'];
+    const DEPTHS = [100, 150, 200, 300];
+    const PRE = ['rfi', '3bet', '4bet', '5bet'];
+    const POST = ['limp', 'srp', '3bet', '4bet'];
+    const DECK = [];
+    for (const rank of '23456789TJQKA') for (const suit of 'cdhs') DECK.push(rank + suit);
+
+    function requireRule(ok, message) {
+      if (!ok) throw new Error(message);
+    }
+    function positions(seats) {
+      requireRule(seats === 6 || seats === 9, '桌型须为 6 或 9 人。');
+      return (seats === 6 ? SIX : NINE).slice();
+    }
+
+    // A standard heads-up raising war: the earlier seat opens and can 4-bet;
+    // the later seat can 3-bet and 5-bet. Do not silently swap roles/positions.
+    function pairs(order, hero, street, kind) {
+      const result = [];
+      for (let i = 0; i < order.length; i++) for (let j = i + 1; j < order.length; j++) {
+        const a = order[i], b = order[j];
+        if (street === 'preflop') {
+          if (hero !== (kind === 'rfi' || kind === '4bet' ? a : b)) continue;
+        } else if ((hero !== a && hero !== b) || (kind === 'limp' && b !== 'bb')) continue;
+        result.push([a, b]);
+      }
+      return result;
+    }
+    function scenarios({seats, depth, street, hero}) {
+      const order = positions(seats);
+      requireRule(order.includes(hero) && STREETS.includes(street), '位置或街次无效。');
+      requireRule(depth === undefined || DEPTHS.includes(depth), '有效后手无效。');
+      return (street === 'preflop' ? PRE : POST).filter(k => pairs(order, hero, street, k).length);
+    }
+
+    function randomIndex(seed) {
+      let state = seed;
+      return n => {
+        state = (state + 0x6D2B79F5) | 0;
+        let x = Math.imul(state ^ (state >>> 15), state | 1);
+        x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
+        return Math.floor(((x ^ (x >>> 14)) >>> 0) / 4294967296 * n);
+      };
+    }
+    function boardFor(street, override, seed) {
+      const n = [0, 3, 4, 5][STREETS.indexOf(street)];
+      if (override !== undefined) {
+        requireRule(Array.isArray(override) && override.length === n, '公共牌张数与街次不符。');
+        const cards = Array.from(override);
+        requireRule(cards.every(c => DECK.includes(c)) && new Set(cards).size === n, '公共牌重复或不规范。');
+        return cards;
+      }
+      const deck = DECK.slice(), rand = randomIndex(seed ^ 0x31415926);
+      for (let i = 0; i < n; i++) {
+        const j = i + rand(deck.length - i);
+        [deck[i], deck[j]] = [deck[j], deck[i]];
+      }
+      return deck.slice(0, n);
+    }
+
+    // Integer ticks (0.1 BB) throughout the betting engine. queue contains exactly
+    // the seats still owed an action, starting with the next actor, including BB's option.
+    function table(order, depth) {
+      const players = order.map(pos => ({pos, stack: depth * 10, paid: 0, folded: false}));
+      const post = [...players.slice(-2), ...players.slice(0, -2)];
+      const s = {players, line: [], pot: 0, high: 10, increment: 10, street: 'preflop', queue: players.slice()};
+      function record(p, action, to) {
+        const delta = to - p.paid;
+        requireRule(Number.isInteger(to) && delta >= 0 && delta <= p.stack, '行动投入超出后手。');
+        p.stack -= delta;
+        p.paid = to;
+        s.pot += delta;
+        s.line.push({street: s.street, pos: p.pos, action, to: to / 10, pot: s.pot / 10});
+      }
+      record(post[0], 'sb', 5);
+      record(post[1], 'bb', 10);
+      function ceiling(p) {
+        const others = players.filter(q => q !== p && !q.folded);
+        return Math.min(p.stack + p.paid, Math.max(...others.map(q => q.stack + q.paid)));
+      }
+      function act(pos, action, to) {
+        const p = s.queue.shift();
+        requireRule(p && p.pos === pos && !p.folded && p.stack > 0, '行动顺序错误。');
+        if (action === 'fold' || action === 'check') {
+          requireRule(action === 'fold' ? p.paid < s.high : p.paid === s.high, '弃牌或过牌节点错误。');
+          p.folded = action === 'fold';
+          to = p.paid;
+        } else if (action === 'call') {
+          requireRule(p.paid < s.high, '无待跟注额。');
+          to = Math.min(s.high, p.paid + p.stack);
+        } else {
+          const cap = ceiling(p);
+          requireRule(action === (to === cap ? 'allin' : s.high ? 'raise' : 'bet') &&
+            to > s.high && to <= cap && (to === cap || to >= s.high + s.increment), '下注或加注尺度无效。');
+          s.increment = Math.max(s.increment, to - s.high);
+          s.high = to;
+          // Both pre- and postflop orders follow the same circle.
+          const i = players.indexOf(p);
+          s.queue = [...players.slice(i + 1), ...players.slice(0, i)].filter(q => !q.folded && q.stack > 0);
+        }
+        record(p, action, to);
+      }
+      function advance(street) {
+        requireRule(!s.queue.length && STREETS[STREETS.indexOf(s.street) + 1] === street, '上一街尚未结束。');
+        s.queue = post.filter(p => !p.folded);
+        requireRule(s.queue.length === 2 && s.queue.every(p => p.stack > 0 && p.paid === s.high), '翻后需要两个非全下玩家。');
+        for (const p of players) p.paid = 0;
+        s.street = street;
+        s.high = 0;
+        s.increment = 10;
+      }
+      return Object.assign(s, {act, advance, ceiling});
+    }
+
+    // A size field never aliases the separate effective shove; its upper bound
+    // is the last non-all-in total on our 0.1 BB grid. A short shove is still legal.
+    function options(s, responseBet) {
+      const p = s.queue[0], cap = s.ceiling(p), actions = [];
+      function fixed(id, label) { actions.push({id, label}); }
+      function aggression(id, label, min, jamId, jamLabel) {
+        if (min < cap) actions.push({id, label, min: min / 10, max: (cap - 1) / 10});
+        fixed(jamId, jamLabel);
+      }
+      if (p.paid < s.high) {
+        fixed('fold', '弃牌'); fixed('call', '跟注');
+        if (cap > s.high) aggression('raise', '加注至', s.high + s.increment, 'allin', '全下');
+      } else {
+        if (!responseBet) fixed('check', '过牌到底');
+        aggression('bet', '下注至', 10, 'allin', '全下');
+        if (responseBet) {
+          fixed('check-fold', '过牌后弃牌'); fixed('check-call', '过牌后跟注');
+          if (responseBet < cap) aggression('check-raise', '过牌后加注至', 2 * responseBet, 'check-allin', '过牌后全下');
+        }
+      }
+      return actions;
+    }
+
+    function makeScene(config, seed, boardOverride) {
+      const {seats, depth, street, hero, kind} = config;
+      requireRule(Number.isInteger(seed) && seed >= 0 && seed <= 2147483647, '种子须为 0 到 2147483647 的整数。');
+      requireRule(DEPTHS.includes(depth) && scenarios(config).includes(kind), '所选位置、深度和题型没有合法路线。');
+      const order = positions(seats), rand = randomIndex(seed), pick = xs => xs[rand(xs.length)];
+      const board = boardFor(street, boardOverride, seed);
+      const [early, late] = pick(pairs(order, hero, street, kind));
+      const s = table(order, depth);
+      const sizes = [pick([20, 25, 30]), pick([70, 80, 100]), pick([180, 210, 230])];
+      const targetPre = street === 'preflop';
+      const raises = targetPre ? PRE.indexOf(kind) : POST.indexOf(kind);
+      let done = 0;
+      while (s.queue.length) {
+        const p = s.queue[0];
+        if (targetPre && p.pos === hero && done === raises) break;
+        if (p.pos !== early && p.pos !== late) s.act(p.pos, 'fold');
+        else if (done < raises) s.act(p.pos, 'raise', sizes[done++]);
+        else s.act(p.pos, p.paid === s.high ? 'check' : 'call');
+      }
+      let response = 0;
+      for (let i = 1; i <= STREETS.indexOf(street); i++) {
+        s.advance(STREETS[i]);
+        const [oop, ip] = s.queue;
+        const cap = s.ceiling(oop);
+        // Reserve chips on every completed street; only the target may face a shove.
+        const size = Math.max(10, Math.min(Math.floor(cap / 3), Math.round(s.pot * pick([0.33, 0.5, 0.75]))));
+        if (s.street !== street) {
+          const branch = rand(3);
+          if (branch !== 1) s.act(oop.pos, 'check');
+          if (!branch) s.act(ip.pos, 'check');
+          else {
+            const [bettor, caller] = branch === 1 ? [oop, ip] : [ip, oop];
+            s.act(bettor.pos, 'bet', size); s.act(caller.pos, 'call');
+          }
+        } else if (oop.pos === hero && !rand(2)) response = size;
+        else if (ip.pos === hero && !rand(2)) s.act(oop.pos, 'check');
+        else {
+          if (oop.pos === hero) s.act(oop.pos, 'check');
+          const jam = !rand(6);
+          s.act(s.queue[0].pos, jam ? 'allin' : 'bet', jam ? cap : size);
+        }
+      }
+      const p = s.queue[0];
+      requireRule(p && p.pos === hero, '未抵达英雄行动节点。');
+      return {config: {seats, depth, street, hero, kind}, seed, board, pot: s.pot / 10,
+        toCall: Math.min(s.high - p.paid, p.stack) / 10,
+        players: s.players.map(q => ({pos: q.pos, stack: q.stack / 10, paid: q.paid / 10, folded: q.folded})),
+        line: s.line, actions: options(s, response), responseBet: response / 10};
+    }
+
+    module.exports = {positions, scenarios, makeScene};
+    return module.exports;
+  })();
+  modules['./range-builder-strategy'] = (() => {
+    const module = {exports:{}};
+    'use strict';
+
+    // 教学到达频率，不是求解器策略或胜率。每个具体底牌组合从 1 开始，只乘英雄
+    // 已经做过的动作的估计频率；对手行动提供位置、加注层数和价格，不反推暗牌。
+    // 盲注不是自愿选择，RFI 尚未行动便不筛牌。深度是连续的启发式修正，不套用 100BB 表。
+    const RANKS = 'AKQJT98765432';
+    const STREETS = ['preflop', 'flop', 'turn', 'river'];
+    const BOARD_LEN = [0, 3, 4, 5];
+    const DECK = Array.from(RANKS, (r, i) => Array.from('shdc', (s, suit) => ({
+      name: r + s, rank: 14 - i, suit
+    }))).flat();
+    const SEATS6 = ['utg', 'hj', 'co', 'btn', 'sb', 'bb'];
+    const SEATS9 = ['utg', 'utg+1', 'mp', 'lj', 'hj', 'co', 'btn', 'sb', 'bb'];
+    const clip = (x, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, x));
+    const ramp = (x, threshold, width) => clip((x - threshold) / width + 0.5);
+    const matrixKey = (i, j) => i === j ? RANKS[i] + RANKS[i]
+      : i < j ? RANKS[i] + RANKS[j] + 's' : RANKS[j] + RANKS[i] + 'o';
+
+    // Position looseness relative to the button. Blinds are separate roles, not simply
+    // the two loosest late positions. LJ is also the common alias of six-handed UTG.
+    function position(pos, seats) {
+      if (pos === 'sb') return 0.90;
+      if (pos === 'bb') return 0.82;
+      const order = seats === 9 ? SEATS9 : SEATS6;
+      const alias = seats === 6 && pos === 'lj' ? 'utg' : pos === 'utg1' ? 'utg+1' : pos;
+      const distanceToButton = (order.length - 3) - order.indexOf(alias);
+      return [1, 0.65, 0.45, 0.28, 0.18, 0.10, 0][distanceToButton] || 0;
+    }
+
+    // Snapshot each observed hero decision BEFORE updating the pot/wager. Rebuild
+    // prices from street totals (no antes); never read terminal pot, stack or kind as
+    // historical evidence. A short all-in call does not start a new raise level.
+    function decisions(scene, current) {
+      const events = [];
+      const hero = scene.config.hero.toLowerCase();
+      let street = -1, paid, highest, raises, aggressor, pot = 0;
+      for (const e of scene.line) {
+        const s = STREETS.indexOf(e.street);
+        if (s < 0 || s < street) throw new Error('行动街次无效');
+        if (s > current) break;
+        if (s !== street) {
+          street = s; paid = new Map(); highest = 0; raises = 0; aggressor = null;
+        }
+        const pos = e.pos.toLowerCase(), previous = paid.get(pos) || 0;
+        const money = ['sb', 'bb', 'call', 'bet', 'raise', 'allin'].includes(e.action);
+        const to = money ? e.to : previous;
+        if (!Number.isFinite(to) || to < previous) throw new Error('行动投入无效');
+        const aggressive = ['bet', 'raise', 'allin'].includes(e.action) && to > highest;
+        if (pos === hero && e.action !== 'sb' && e.action !== 'bb') {
+          events.push({ street, action: e.action === 'allin' ? (aggressive ? 'raise' : 'call') : e.action,
+            raises, aggressor, pot, highest, to, cost: Math.max(0, highest - previous), put: to - previous });
+        }
+        if (aggressive) { raises++; aggressor = pos; }
+        highest = Math.max(highest, to); pot += to - previous; paid.set(pos, to);
+      }
+      return events;
+    }
+
+    function preflop(a, b, e, config) {
+      const pair = a.rank === b.rank, suited = a.suit === b.suit, gap = a.rank - b.rank;
+      const hi = (a.rank - 2) / 12, lo = (b.rank - 2) / 12;
+      const connected = clip(1 - (gap - 1) / 4);
+      const wheel = suited && a.rank === 14 && b.rank <= 5;
+      const deep = clip(Math.log2(config.depth / 100), -1, 2);
+      // Extra implied odds for small pairs and suited connected hands; reverse
+      // implied odds for offsuit broadways as stacks deepen.
+      const quality = pair ? 0.55 + 0.51 * hi + deep * 0.043 * (1 - hi)
+        : 0.46 * hi + 0.31 * lo + 0.075 * connected + (suited ? 0.115 : 0) + (wheel ? 0.075 : 0)
+          + deep * (suited ? 0.014 + 0.03 * connected : -0.022 * hi);
+      const pos = position(config.hero.toLowerCase(), config.seats);
+      const opener = e.aggressor ? position(e.aggressor, config.seats) : 0;
+      // Facing an earlier opener, more raises, or a higher price shifts continuation
+      // toward stronger hands. A blind discount can widen a call, not an open raise.
+      const level = Math.min(3, e.raises);
+      const pressure = level ? 0.085 * level + 0.055 * (1 - opener) : 0;
+      const size = e.action === 'raise' || e.action === 'bet' ? e.to / Math.max(1, e.highest)
+        : e.cost / Math.max(1, e.pot);
+      if (e.action === 'check') return 1 - 0.77 * ramp(quality, 0.76, 0.31);
+      if (e.action === 'fold') return 0;
+      if (e.action === 'call') {
+        const threshold = 0.44 - 0.14 * pos + pressure + 0.08 * Math.max(0, level - 1) + 0.23 * Math.log2(1 + size);
+        const trap = 1 - (level >= 3 ? 0.15 : 0.68) * ramp(quality, 0.9, 0.2);
+        return ramp(quality, threshold, 0.28) * trap;
+      }
+      if (e.action !== 'raise' && e.action !== 'bet') throw new Error('未知翻前动作');
+      const threshold = (level ? 0.69 - 0.05 * pos + pressure : 0.68 - 0.21 * pos)
+        + 0.070 * Math.log2(Math.max(1, size / 2));
+      const bluff = wheel && level ? 0.14 / level : 0;
+      return Math.max(bluff, ramp(quality, threshold, level ? 0.25 : 0.32));
+    }
+
+    // Best five-card category, including wheel and straight flush. Comparing with
+    // the exposed board avoids treating everybody as holding trips on a trips flop.
+    function straightOutlook(mask) {
+      let best = 0;
+      if (mask & (1 << 14)) mask |= 1 << 1;
+      for (let top = 5; top <= 14; top++) {
+        let bits = (mask >> (top - 4)) & 31, count = 0;
+        while (bits) { count++; bits &= bits - 1; }
+        best = Math.max(best, count);
+      }
+      return best;
+    }
+    function features(cards) {
+      const count = Array(15).fill(0), suits = [0, 0, 0, 0], masks = [0, 0, 0, 0];
+      let mask = 0;
+      for (const {rank, suit} of cards) {
+        count[rank]++; suits[suit]++; masks[suit] |= 1 << rank; mask |= 1 << rank;
+      }
+      const pairs = count.filter(n => n >= 2).length, trip = count.includes(3);
+      const straight = straightOutlook(mask), flush = Math.max(...suits);
+      const category = flush >= 5 && straightOutlook(masks[suits.indexOf(flush)]) === 5 ? 8
+        : count.includes(4) ? 7 : trip && pairs >= 2 ? 6 : flush >= 5 ? 5 : straight === 5 ? 4
+          : trip ? 3 : pairs >= 2 ? 2 : pairs ? 1 : 0;
+      return { count, suits, straight, flush, category, top: Math.max(...cards.map(c => c.rank)) };
+    }
+    function postflop(a, b, board, texture, e) {
+      if (e.action === 'fold') return 0;
+      const hand = features([...board, a, b]);
+      const improvement = hand.category > texture.category;
+      const pairRank = a.rank === b.rank || texture.count[a.rank] ? a.rank : texture.count[b.rank] ? b.rank : 0;
+      const pairQuality = pairRank ? clip(0.78 + (pairRank - texture.top) * 0.072, 0.13, 1) : 0;
+      const high = (a.rank - 2) / 12, kicker = (b.rank - 2) / 12;
+      let value = 0.12 + high * 0.17 + kicker * 0.055;
+      if (improvement) {
+        value = hand.category === 1 ? 0.37 + 0.38 * pairQuality + 0.05 * (a.rank === pairRank ? kicker : high)
+          : [0, 0, 0.78, 0.84, 0.90, 0.92, 0.96, 0.985, 1][hand.category] + 0.024 * pairQuality;
+      } else if (hand.category >= 4) {
+        // Shared board straight/flush/full house: do not assume a private monster.
+        value = 0.49 + 0.08 * high;
+      }
+      const flushDraw = hand.flush === 4 && hand.suits.some((n, i) => n === 4 && texture.suits[i] < 4);
+      const straightDraw = hand.straight === 4 && texture.straight < 4;
+      const draw = e.street === 3 ? 0 : (flushDraw ? 0.23 : 0) + (straightDraw ? 0.13 : 0);
+      const wet = clip((texture.flush - 1) * 0.23 + (texture.straight - 2) * 0.19);
+      const ratio = (e.action === 'call' ? e.cost : e.put) / Math.max(1, e.pot);
+      const price = clip(Math.log2(1 + ratio), 0, 3);
+      if (e.action === 'check') return clip(0.90 - 0.43 * value - 0.18 * draw + 0.08 * wet);
+      if (e.action === 'call') return ramp(value + draw, 0.31 + 0.17 * price + 0.06 * e.raises, 0.42)
+        * (1 - 0.47 * ramp(value, 0.84, 0.19));
+      if (e.action !== 'bet' && e.action !== 'raise') throw new Error('未知翻后动作');
+      const blocker = [a, b].some(c => c.rank === 14 && texture.suits[c.suit] >= 2);
+      const bluff = (0.065 + (blocker ? 0.09 : 0) + 0.53 * draw) / (1 + price + wet + e.raises);
+      return clip(bluff + 0.94 * ramp(value + draw * 0.47, 0.52 + 0.105 * price + 0.08 * e.raises, 0.40));
+    }
+
+    function buildRange(scene) {
+      const { config } = scene, current = STREETS.indexOf(config.street);
+      if (current < 0) throw new Error('未知街次');
+      const visible = scene.board.slice(0, BOARD_LEN[current]);
+      const blocked = new Set(visible);
+      const board = visible.map(name => DECK.find(c => c.name === name));
+      if (board.length !== BOARD_LEN[current] || blocked.size !== board.length || board.some(c => !c)) throw new Error('公共牌无效');
+      const events = decisions(scene, current);
+      const streets = BOARD_LEN.map(n => board.slice(0, n));
+      const textures = streets.map(cards => cards.length ? features(cards) : null);
+      const rows = Array.from({length: 169}, (_, k) => ({key: matrixKey(Math.floor(k / 13), k % 13), weight: 0, entry: 0, legal: 0}));
+      for (let i = 0; i < 51; i++) for (let j = i + 1; j < 52; j++) {
+        const a = DECK[i], b = DECK[j];
+        if (blocked.has(a.name) || blocked.has(b.name)) continue;
+        const x = 14 - a.rank, y = 14 - b.rank;
+        const row = rows[a.suit === b.suit ? x * 13 + y : y * 13 + x];
+        row.legal++;
+        let reach = 1, entry = 1;
+        for (const e of events) {
+          if (!reach) break;
+          reach *= e.street === 0 ? preflop(a, b, e, config) : postflop(a, b, streets[e.street], textures[e.street], e);
+          if (e.street < current) entry = reach;
+        }
+        row.entry += entry; row.weight += reach;
+      }
+      return rows;
+    }
+
+    const almost = (a, b) => Math.abs(a - b) <= 8 * Number.EPSILON * Math.max(1, Math.abs(a), Math.abs(b));
+    const ACTIONS = new Set(['fold', 'call', 'check', 'allin', 'raise', 'bet', 'check-fold', 'check-call', 'check-raise', 'check-allin']);
+    const SIZED = new Set(['bet', 'raise', 'check-raise']);
+    function addWeight(map, action, to, weight) {
+      if (weight === 0) return;
+      const id = to === undefined ? action : action + ':' + to.toPrecision(15);
+      if (!map.has(id)) map.set(id, to === undefined ? {action, weight: 0} : {action, to, weight: 0});
+      map.get(id).weight += weight;
+    }
+    function distribution(map, denominator) {
+      return Array.from(map.values(), item => ({...item, pct: (item.weight / denominator) * 100}));
+    }
+    function summarize(scene, rows, allocation) {
+      if (!allocation || Object.prototype.toString.call(allocation) !== '[object Object]') throw new Error('分配格式无效');
+      const allowed = new Map(scene.actions.map(a => [a.id, a]));
+      const available = new Map(rows.map(r => [r.key, r.weight]));
+      for (const key of Object.keys(allocation)) {
+        if (!(available.get(key) > 0)) throw new Error('不可分配无权重手牌: ' + key);
+      }
+      const main = new Map(), afterCheck = new Map();
+      let total = 0, assigned = 0, remaining = 0, complete = true;
+      for (const {key, weight} of rows) {
+        total += weight;
+        if (!weight) continue;
+        const parts = Object.prototype.hasOwnProperty.call(allocation, key) ? allocation[key] : [];
+        if (!Array.isArray(parts)) throw new Error('动作分配须为数组: ' + key);
+        // Compensated sum for decimal frequencies; do not treat a tiny unassigned
+        // hand as complete just because its contribution rounds out of the total.
+        let sum = 0, compensation = 0;
+        for (const p of parts) {
+          if (!p || !ACTIONS.has(p.action) || !allowed.has(p.action)) throw new Error('非法动作: ' + key);
+          const spec = allowed.get(p.action);
+          if (SIZED.has(p.action)) {
+            if (!Number.isFinite(spec.min) || !Number.isFinite(spec.max) || spec.min <= 0 || spec.max < spec.min || !Number.isFinite(p.to) || p.to <= 0 ||
+                !almost(p.to * 10, Math.round(p.to * 10)) ||
+                (p.to < spec.min && !almost(p.to, spec.min)) || (p.to > spec.max && !almost(p.to, spec.max))) throw new Error('非法尺度: ' + key);
+          } else if ('to' in p) throw new Error('该动作不接受尺度: ' + key);
+          if (!Number.isFinite(p.pct) || p.pct < 0 || p.pct > 100 && !almost(p.pct, 100)) throw new Error('非法百分比: ' + key);
+          const add = p.pct - compensation, next = sum + add;
+          compensation = (next - sum) - add; sum = next;
+          if (sum > 100 && !almost(sum, 100)) throw new Error('手牌分配超过 100%: ' + key);
+        }
+        const full = almost(sum, 100), fraction = full ? 1 : sum / 100;
+        if (!full) complete = false;
+        assigned += weight * fraction; remaining += weight * (1 - fraction);
+        for (const p of parts) {
+          const w = weight * (p.pct / (full ? sum : 100));
+          const to = SIZED.has(p.action) ? Math.round(p.to * 10) / 10 : undefined;
+          if (p.action.startsWith('check-')) {
+            addWeight(main, 'check', undefined, w); addWeight(afterCheck, p.action, to, w);
+          } else addWeight(main, p.action, to, w);
+        }
+      }
+      const checkWeight = main.has('check') ? main.get('check').weight : 0;
+      return {total, assigned, remaining, complete: total > 0 && complete, byAction: distribution(main, total),
+        checkWeight, conditional: distribution(afterCheck, checkWeight)};
+    }
+
+    // Match only; unlike an equity parser this never supplies a default range or
+    // silently assigns a percentage. Invalid tokens fail closed for batch editing.
+    function matchRange(expr, rows) {
+      if (typeof expr !== 'string' || !expr.trim()) return [];
+      const keys = rows.filter(r => r.weight > 0).map(r => r.key);
+      if (expr.trim() === '*') return keys;
+      const selected = new Set();
+      const parse = s => {
+        const m = /^([AKQJT2-9])([AKQJT2-9])([SO]?)$/.exec(s);
+        if (!m) return null;
+        const i = RANKS.indexOf(m[1]), j = RANKS.indexOf(m[2]);
+        if (i === j && m[3]) return null;
+        return {hi: Math.min(i, j), lo: Math.max(i, j), suit: m[3].toLowerCase()};
+      };
+      function add(hi, lo, suit) {
+        if (hi === lo) selected.add(matrixKey(hi, hi));
+        else for (const s of suit || 'so') selected.add(RANKS[hi] + RANKS[lo] + s);
+      }
+      const normalized = expr.trim().toUpperCase().replace(/10/g, 'T').replace(/\s*-\s*/g, '-');
+      for (const token of normalized.split(/[,，\s]+/).filter(Boolean)) {
+        const plus = token.endsWith('+');
+        const endpoints = (plus ? token.slice(0, -1) : token).split('-');
+        const a = parse(endpoints[0]), b = endpoints.length === 2 ? parse(endpoints[1]) : a;
+        if (!a || !b || endpoints.length > 2 || (plus && endpoints.length > 1) || a.suit !== b.suit) return [];
+        if (a.hi === a.lo && b.hi === b.lo) {
+          for (let i = plus ? 0 : Math.min(a.hi, b.hi); i <= Math.max(a.hi, b.hi); i++) add(i, i, '');
+        } else if (a.hi === b.hi && a.lo !== a.hi && b.lo !== b.hi) {
+          for (let j = plus ? a.hi + 1 : Math.min(a.lo, b.lo); j <= Math.max(a.lo, b.lo); j++) add(a.hi, j, a.suit);
+        } else if (a.lo - a.hi === b.lo - b.hi) {
+          for (let i = Math.min(a.hi, b.hi); i <= Math.max(a.hi, b.hi); i++) add(i, i + a.lo - a.hi, a.suit);
+        } else return [];
+      }
+      return keys.filter(k => selected.has(k));
+    }
+
+    module.exports = { buildRange, summarize, matchRange };
+    return module.exports;
+  })();
+  modules['./range-builder-workbench'] = (() => {
+    const module = {exports:{}};
+    const {positions,scenarios,makeScene} = require('./range-builder-scene');
+    const {buildRange,summarize,matchRange} = require('./range-builder-strategy');
+
+    function requestId() {
+      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+      return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c => {
+        const v = Math.floor(Math.random()*16); return (c === 'x' ? v : (v&3)|8).toString(16);
+      });
+    }
+
+    function createWorkbench() {
+      let revision = 0, serial = 0, operationIds = {}, stats;
+      function changed() { revision++; operationIds = {}; }
+      const w = {
+        config:{seats:6,depth:100,street:'preflop',hero:'btn',kind:'rfi'},
+        scene:null, rows:[], allocation:{}, focus:'', comment:'',
+        positions() { return positions(w.config.seats); },
+        kinds() { return scenarios(w.config); },
+        configure(patch) {
+          const next = {...w.config,...patch};
+          const seats = positions(next.seats);
+          if (!seats.includes(next.hero)) next.hero = seats[0];
+          const kinds = scenarios(next);
+          if (!kinds.includes(next.kind)) next.kind = kinds[0];
+          if (Object.keys(next).every(k => next[k] === w.config[k])) return;
+          changed(); Object.assign(w,{config:next,scene:null,rows:[],allocation:{},focus:'',comment:''}); stats = undefined;
+        },
+        start(seed,board,focus='') {
+          const scene = makeScene(w.config,seed,board), rows = buildRange(scene);
+          const fresh = summarize(scene,rows,{});
+          changed(); Object.assign(w,{scene,rows,allocation:{},focus,comment:''}); stats = fresh;
+        },
+        setBoard(board) {
+          if (!w.scene) throw Error('请先出题');
+          if (w.scene.board.length === board.length && board.every((c,i) => c === w.scene.board[i])) return;
+          w.start(w.scene.seed,board);
+        },
+        apply(expr,mix) {
+          if (!w.scene) throw Error('请先出题');
+          const keys = matchRange(expr,w.rows);
+          if (!keys.length) throw Error('当前进入范围中没有匹配的手牌');
+          const next = {...w.allocation};
+          for (const key of keys) {
+            if (mix.length) next[key] = mix.map(m => ({...m})); else delete next[key];
+          }
+          const updated = summarize(w.scene,w.rows,next);
+          changed(); w.allocation = next; w.comment = ''; stats = updated;
+          return keys.length;
+        },
+        stats() { return stats; },
+        request(kind) {
+          if (kind !== 'question' && kind !== 'review') throw Error('未知操作');
+          if (kind === 'review' && !stats?.complete) throw Error('每手有效牌须分配至 100% 后才能点评');
+          const rev = revision, attempt = ++serial;
+          const payload = {config:{...w.config},requestId:operationIds[kind] || (operationIds[kind]=requestId())};
+          if (kind === 'review') Object.assign(payload,{seed:w.scene.seed,board:w.scene.board.slice(),allocation:w.allocation});
+          return {payload,failed(retry) {
+            if (retry === 'new' && rev === revision && attempt === serial) delete operationIds[kind];
+          },accept(response) {
+            if (rev !== revision || attempt !== serial) return false;
+            if (kind === 'question') {
+              if (!response || !Number.isInteger(response.seed) || !Array.isArray(response.board) || typeof response.focus !== 'string') throw Error('出题服务返回的题面无效');
+              w.start(response.seed,response.board,response.focus);
+            } else {
+              if (typeof response?.comment !== 'string' || !response.comment.trim()) throw Error('点评内容为空');
+              w.comment = response.comment;
+            }
+            return true;
+          }};
+        }
+      };
+      return w;
+    }
+    module.exports = {createWorkbench};
+    return module.exports;
+  })();
+  return modules['./range-builder-workbench'];
+})();
+// END RANGE BUILDER SHARED
+
 /* ----- Tab switching ----- */
 let currentTool = 'rankings';
 document.querySelectorAll('.tools-tabs button').forEach(btn => {
@@ -11889,6 +12507,203 @@ function _calcSampleCount(id) {
   const el = document.getElementById(id), n = el.valueAsNumber;
   return Number.isSafeInteger(n) && n >= Number(el.min) && n <= Number(el.max) ? n : null;
 }
+
+(function wireRangeBuilder() {
+  const el = name => document.getElementById('rb' + name);
+  const node = (tag, text) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; return e; };
+  const btn = (text, fn) => { const e = node('button', text); e.type = 'button'; e.onclick = fn; return e; };
+  const options = (select, ids, label, value) => { select.replaceChildren(...ids.map(id => new Option(label(id), id))); select.value = value; };
+  const fmt = n => Number(n.toFixed(3)).toString();
+  const street = {preflop:'翻前', flop:'翻牌', turn:'转牌', river:'河牌'};
+  const pos = id => id === 'utg1' ? 'UTG+1' : id.toUpperCase();
+  const verb = {sb:'小盲', bb:'大盲', fold:'弃牌', call:'跟注', check:'过牌', bet:'下注', raise:'加注', allin:'全下'};
+  const actionLabel = id => w.scene.actions.find(a => a.id === id)?.label || verb[id] || id;
+  const hues = {fold:0, call:208, check:172, bet:32, raise:285, allin:344, 'check-fold':355, 'check-call':196, 'check-raise':264, 'check-allin':320};
+  const color = part => `hsl(${hues[part.action]} 55% ${32 + (part.to ? 3 * Math.log2(1 + part.to) : 0)}%)`;
+  const status = msg => { el('Status').textContent = msg; };
+  const guard = fn => { try { fn(); } catch (e) { status(e.message); } };
+  let w, source = '', dirty = false, boardDraft, slot = 0;
+
+  function configUI() {
+    const c = w.config;
+    options(el('Seats'), [6,9], n => n + ' 人桌', c.seats);
+    options(el('Depth'), [100,150,200,300], n => n + ' BB', c.depth);
+    options(el('Street'), Object.keys(street), s => street[s], c.street);
+    options(el('Hero'), w.positions(), s => s === 'utg' && c.seats === 6 ? 'UTG（LJ）' : pos(s), c.hero);
+    options(el('Kind'), w.kinds(), k => k.toUpperCase(), c.kind);
+  }
+  document.querySelector('[data-tool="builder"]').addEventListener('click', () => guard(() => {
+    if (w) return;
+    if (!window.RB?.createWorkbench) throw Error('范围构建模块尚未就绪。');
+    w = window.RB.createWorkbench(); configUI(); el('Controls').disabled = false;
+  }));
+  for (const field of ['Seats','Depth','Street','Hero','Kind']) el(field).onchange = () => guard(() => {
+    const value = el(field).value;
+    w.configure({[field.toLowerCase()]: ['Depth','Seats'].includes(field) ? Number(value) : value});
+    configUI(); el('Scene').hidden = true; dirty = false; status('条件已更新，请重新出题。');
+  });
+  function drawScene() {
+    const s = w.scene, c = s.config;
+    el('Scene').hidden = false; el('View').value = 'weight';
+    el('Node').textContent = `${source} · ${street[c.street]} ${c.kind.toUpperCase()} · 轮到 ${pos(c.hero)} · 底池 ${s.pot} BB · 待跟 ${s.toCall} BB`;
+    el('Focus').textContent = w.focus ? '训练重点：' + w.focus : '无前注 · 小盲 / 大盲 0.5 / 1 BB';
+    el('Table').replaceChildren(...s.players.map(p => {
+      const seat = node('div'), hero = p.pos === c.hero;
+      seat.classList.toggle('rb-hero', hero); seat.classList.toggle('rb-folded', p.folded);
+      seat.append(node('strong', pos(p.pos) + (hero ? ' · 英雄行动' : p.folded ? ' · 已弃牌' : ' · 在局')), node('span', `后手 ${p.stack} BB`), node('span', `本街投入 ${p.paid} BB`));
+      return seat;
+    }));
+    el('Line').replaceChildren(...Object.keys(street).slice(0,Object.keys(street).indexOf(c.street)+1).map(st => {
+      const log = s.line.filter(x => x.street === st).map(x => `${pos(x.pos)} ${verb[x.action] || x.action}${['check','fold'].includes(x.action) ? '' : '至 ' + x.to + ' BB'}（池 ${x.pot}）`);
+      if (st === c.street) log.push(pos(c.hero) + ' 待行动');
+      return node('div', `${street[st]}：${log.join(' → ')}`);
+    }));
+    el('Board').replaceChildren(...s.board.map((card,i) => btn(abCardLabel(card), () => {
+      boardDraft = s.board.slice(); drawPicker(i); el('Picker').showModal();
+    })));
+    if (!s.board.length) el('Board').textContent = '未发牌';
+    loadTarget('*'); drawRange(); drawStats();
+  }
+  function drawPicker(i) {
+    slot = i;
+    el('Preview').replaceChildren(...boardDraft.map((c,j) => {
+      const b = btn(`公共牌${j+1}：${abCardLabel(c)}`, () => drawPicker(j)); b.setAttribute('aria-pressed', j === i); return b;
+    }));
+    el('Deck').replaceChildren(...exactChoices(boardDraft,i).map(c => {
+      const b = btn(c.label, () => { boardDraft[i] = c.card; drawPicker((i+1) % boardDraft.length); el('Preview').children[slot].focus(); });
+      b.disabled = c.disabled; b.dataset.card = c.card; b.classList.toggle('exact-red', c.red); b.setAttribute('aria-pressed', c.selected); return b;
+    }));
+  }
+  el('Redraw').onclick = () => { boardDraft = _drawCards(abBuildDeck(),boardDraft.length); drawPicker(0); };
+  el('Confirm').onclick = () => guard(() => {
+    if (boardDraft.some((c,i) => c !== w.scene.board[i])) {
+      w.setBoard(boardDraft.slice()); if (!source.endsWith('（已改牌）')) source += '（已改牌）';
+      drawScene(); status('公共牌已更新，旧分配与点评已作废。');
+    }
+    el('Picker').close();
+  });
+  el('Local').onclick = () => guard(() => { w.start(Math.floor(Math.random()*2147483648)); source = '本地示例'; drawScene(); status(''); });
+
+  const desc = p => actionLabel(p.action) + (p.to == null ? '' : ` ${p.to} BB`);
+  function drawRange() {
+    const view = el('View').value, atNode = view === 'weight';
+    el('Legend').replaceChildren(document.createTextNode('绿色深浅为到达频率。节点分配后的色带宽度表示该手牌的动作频率；灰色为未分配。 '));
+    if (atNode) for (const a of w.scene.actions) {
+      const key = node('span', a.label); key.style.borderColor = color({action:a.id}); el('Legend').append(key);
+    }
+    el('Grid').replaceChildren(...w.rows.map(r => {
+      const b = btn(r.key, () => { loadTarget(r.key); highlight(); }); b.dataset.key = r.key;
+      b.disabled = !atNode || !(r.weight > 0);
+      const mix = w.allocation[r.key] || [], reach = r.legal ? r[view]/r.legal : 0;
+      b.title = `${r.key} · 合法 ${r.legal} 组合 · 街初 ${fmt(r.entry)} · 节点 ${fmt(r.weight)} · ${mix.length ? mix.map(p => desc(p)+' '+p.pct+'%').join(' / ') : '未分配'}`;
+      b.style.background = reach > 0 ? `hsl(158 44% ${15 + 25*reach}%)` : 'var(--surface)';
+      if (atNode && mix.length) {
+        let end = 0;
+        const stops = mix.map(p => { const start = end; end += p.pct; return `${color(p)} ${start}% ${end}%`; });
+        stops.push(`var(--surface) ${end}% 100%`); b.style.background = `linear-gradient(to right,${stops.join(',')})`;
+      }
+      return b;
+    }));
+    highlight();
+  }
+  function highlight() {
+    const target = el('Expr').value.trim();
+    for (const b of el('Grid').children) b.setAttribute('aria-pressed', b.dataset.key === target);
+    const r = w.rows.find(r => r.key === target);
+    el('Detail').textContent = r ? `手牌 ${r.key}：合法 ${r.legal} 组合，街初权重 ${fmt(r.entry)}，节点权重 ${fmt(r.weight)}。` : '目标为表达式匹配且节点权重大于零的手牌。';
+  }
+  function loadTarget(expr) {
+    el('Expr').value = expr; el('Mix').replaceChildren();
+    const mix = w.allocation[expr];
+    if (mix?.length) mix.forEach(addPart); else addPart({action:w.scene.actions[0].id,pct:100});
+    dirty = false;
+  }
+  function numeric(label, value, attrs) {
+    const wrap = node('label', label + ' '), input = node('input'); input.type = 'number';
+    Object.assign(input, attrs, {value}); wrap.append(input); return [wrap,input];
+  }
+  function addPart(part) {
+    const row = node('div'); row.className = 'rb-mix-row';
+    const action = node('select'); action.setAttribute('aria-label','动作');
+    options(action,w.scene.actions.map(a => a.id),actionLabel,part.action);
+    const [pctWrap,pct] = numeric('频率 %',part.pct,{min:0,max:100,step:'any'}); pct.className = 'rb-pct';
+    const sizeArea = node('span');
+    function sizeUI(to) {
+      sizeArea.replaceChildren(); const spec = w.scene.actions.find(a => a.id === action.value);
+      if (spec.min == null) return;
+      const [wrap,input] = numeric(`至 BB（${spec.min}–${spec.max}）`,to ?? spec.min,{min:spec.min,max:spec.max,step:'any'}); input.className = 'rb-to';
+      const [potWrap,potPct] = numeric('底池 %',50,{min:0,step:'any'});
+      const convert = btn('换算为 BB', () => guard(() => {
+        if (!(potPct.valueAsNumber > 0)) throw Error('请输入正的底池百分比。');
+        const s = w.scene, hero = s.players.find(p => p.pos === s.config.hero);
+        const response = spec.id === 'check-raise' ? s.responseBet : 0, call = response || s.toCall;
+        // Raise by X% of the pot AFTER calling, including a hypothetical opponent bet after checking.
+        input.value = Math.round(10*(hero.paid + call + (s.pot + response + call)*potPct.valueAsNumber/100))/10;
+        dirty = true; status(input.valueAsNumber < spec.min || input.valueAsNumber > spec.max ? '换算结果超出合法尺度，请调整后再应用。' : '尺度已换算；加注以跟注后的底池为基数。');
+      }));
+      sizeArea.append(wrap,' ',potWrap,' ',convert);
+    }
+    action.onchange = () => { dirty = true; sizeUI(); }; sizeUI(part.to);
+    row.append(action,pctWrap,sizeArea,btn('100% 分配', () => guard(() => applyMix([{...readPart(row,false),pct:100}]))),btn('移除', () => { row.remove(); dirty = true; }));
+    el('Mix').append(row);
+  }
+  function readPart(row, withPct = true) {
+    const action = row.querySelector('select').value, pct = row.querySelector('.rb-pct').valueAsNumber;
+    if (withPct && (!Number.isFinite(pct) || pct <= 0 || pct > 100)) throw Error('每项频率必须大于 0 且不超过 100%。');
+    const p = {action,pct}, input = row.querySelector('.rb-to');
+    if (input) {
+      p.to = input.valueAsNumber;
+      if (!Number.isFinite(p.to) || !input.validity.valid) throw Error(`尺度须在 ${input.min}–${input.max} BB 之间。`);
+    }
+    return p;
+  }
+  function applyMix(parts) {
+    const target = el('Expr').value.trim(); if (!target) throw Error('请先选择目标手牌或输入表达式。');
+    w.apply(target,parts);
+    el('Mix').replaceChildren(); if (parts.length) parts.forEach(addPart); else addPart({action:w.scene.actions[0].id,pct:100});
+    dirty = false; drawRange(); drawStats(); status(parts.length ? '已应用分配。' : '已清除目标分配。');
+  }
+  el('View').onchange = drawRange;
+  el('Expr').oninput = () => { dirty = true; highlight(); };
+  el('All').onclick = () => { el('Expr').value = '*'; highlight(); dirty = true; };
+  el('Random').onclick = () => { const rows = w.rows.filter(r => r.weight > 0); loadTarget(rows[Math.floor(Math.random()*rows.length)].key); highlight(); };
+  el('Mix').oninput = () => { dirty = true; };
+  el('Add').onclick = () => { addPart({action:w.scene.actions[0].id,pct:''}); dirty = true; };
+  el('Apply').onclick = () => guard(() => {
+    const parts = Array.from(el('Mix').children,row => readPart(row));
+    if (!parts.length) throw Error('请添加动作，或选择清除目标分配。');
+    applyMix(parts);
+  });
+  el('Clear').onclick = () => guard(() => applyMix([]));
+  function drawStats() {
+    const stats = w.stats(), line = p => `${desc(p)}：${fmt(p.weight)} 组合（${fmt(p.pct)}%）`;
+    el('Stats').textContent = [`节点总权重 ${fmt(stats.total)} · 已分配 ${fmt(stats.assigned)}（${fmt(stats.assigned / stats.total * 100)}%） · 未分配 ${fmt(stats.remaining)} 组合（${fmt(stats.remaining / stats.total * 100)}%）`,...stats.byAction.map(line),stats.complete ? '每格已分配 100%，可请求点评。' : '未完成：请为每个有效格分配 100%。'].join('\n');
+    el('Conditional').textContent = w.scene.responseBet > 0 ? [`过牌后若对手下注 ${w.scene.responseBet} BB，以过牌范围 ${fmt(stats.checkWeight)} 组合为分母；若对手过牌则无须应对。`,...stats.conditional.map(line)].join('\n') : '';
+    el('Comment').textContent = w.comment || '';
+  }
+  async function model(kind) {
+    let timer;
+    try {
+      if (kind === 'review' && dirty) throw Error('策略编辑尚未应用，请先应用分配。');
+      if (kind === 'review' && !w.stats().complete) throw Error('尚有未分配的手牌，请先完成每个有效格的 100% 分配。');
+      const request = w.request(kind), ctrl = new AbortController(); timer = setTimeout(() => ctrl.abort(),120000);
+      el('Controls').disabled = true; status(kind === 'question' ? '模型出题中…' : '模型点评中…');
+      const response = await fetch('/api/range-builder/'+kind,{method:'POST',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(request.payload),signal:ctrl.signal});
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        request.failed(data?.retry);
+        const detail = data?.error?.message || data?.message || data?.error;
+        const hint = ({403:'无权访问，请从本机授权服务打开。',429:'额度用尽或请求过于频繁。',504:'模型服务超时。'})[response.status] || `服务错误 HTTP ${response.status}。`;
+        throw Error(hint + (typeof detail === 'string' ? ' ' + detail : ''));
+      }
+      if (!request.accept(data)) throw Error('响应无效或已过期。');
+      if (kind === 'question') { source = '模型题'; drawScene(); } else drawStats();
+      status(kind === 'question' ? '模型出题完成。' : '点评已更新。');
+    } catch (error) { status(`${error.name === 'AbortError' ? '模型服务超时。' : error.message} 当前作答保留。${kind === 'question' ? '可重试或使用本地示例。' : ''}`); }
+    finally { clearTimeout(timer); el('Controls').disabled = false; }
+  }
+  el('Question').onclick = () => model('question'); el('Review').onclick = () => model('review');
+})();
 
 (function wireExactEquity() {
   const panel = document.getElementById('tool-showdown'), picker = document.getElementById('exactPicker');

@@ -137,14 +137,14 @@ test('native matrix: weighted cycle after clear, continuous paint, shrinking rec
   const prev={...p.w.grid}; p.paintStart(touch(2,60,90)); app.rect(); p.paintCancel(); assert.deepEqual(p.w.grid,prev);
 });
 
-test('toolbox tab lists all 16 destinations without leaving the workspace until a tool is selected', () => {
+test('toolbox tab lists all 17 destinations without leaving the workspace until a tool is selected', () => {
   const app=harness(), p=app.p;
   p.setBrush(evt({id:'call'})); p.paintStart(touch(0,20,90)); p.paintEnd(touch(0,20,90));
   const grid={...p.w.grid}; assert.equal(grid.AA,'call');
   p.goTab(evt({id:'tools'})); assert.equal(app.route,undefined);
-  assert.equal(new Set(p.data.tools.map(t=>t.id)).size,16);
+  assert.equal(new Set(p.data.tools.map(t=>t.id)).size,17);
   for (const {id} of p.data.tools) {
-    p.openTool(evt({id})); assert.equal(app.route,id === 'showdown' ? '/tools/pages/showdown/index' : '/tools/pages/index/index?tool='+id);
+    p.openTool(evt({id})); assert.equal(app.route,['showdown','builder'].includes(id) ? `/tools/pages/${id}/index` : '/tools/pages/index/index?tool='+id);
   }
   p.goTab(evt({id:'preflop'})); assert.deepEqual(p.w.grid,grid);
 });

@@ -1,0 +1,79 @@
+<page-meta page-style="{{active >= 0 ? 'overflow:hidden' : ''}}" />
+<view class="builder">
+  <view class="title">范围构建</view>
+  <view class="hint">在英雄的决策点，为整个进入范围分配动作与尺度。</view>
+  <view class="panel">
+    <view class="heading">1 · 选择题目条件</view>
+    <view class="filters">
+      <picker wx:for="{{fields}}" wx:key="key" range="{{item.labels}}" value="{{item.index}}" data-key="{{item.key}}" bindchange="configure">
+        <view class="hint">{{item.title}}</view><view class="choice">{{item.value}} ▾</view>
+      </picker>
+    </view>
+    <view class="buttons"><button bindtap="localQuestion">本地示例出题</button><button bindtap="modelQuestion" disabled="{{!!busy}}">{{busy === 'question' ? '模型出题中…' : '模型出题'}}</button></view>
+    <view class="hint">本地出题和作答无需联网。模型出题、点评使用微信登录及模型服务额度。</view>
+    <view wx:if="{{error}}" class="error">{{error}}</view>
+  </view>
+  <block wx:if="{{scene}}">
+    <view class="panel">
+      <view class="heading">2 · 当前牌桌</view>
+      <view>{{source}} · {{scene.config.seats}} 人 · {{scene.config.depth}} BB · 盲注 0.5 / 1 BB</view>
+      <view wx:if="{{focus}}" class="hint">训练重点：{{focus}}</view>
+      <view class="pot">底池 {{scene.pot}} BB · 英雄待跟 {{scene.toCall}} BB</view>
+      <view class="seats"><view wx:for="{{players}}" wx:key="pos" class="seat {{item.folded ? 'folded' : ''}} {{item.hero ? 'hero' : ''}}">
+        <view class="seat-title">{{item.label}} · {{item.hero ? '英雄行动' : item.folded ? '已弃牌' : '在局'}}</view>
+        <view>后手 {{item.stack}}</view><view>本街投入 {{item.paid}}</view>
+      </view></view>
+      <view wx:if="{{boardFaces.length}}" class="buttons board"><button wx:for="{{boardFaces}}" wx:key="text" class="face {{item.tone}}" data-i="{{index}}" bindtap="openBoard">{{item.text}}</button><button bindtap="openBoard">改牌 / 随机</button></view>
+      <view wx:else class="hint">翻前尚无公共牌。</view>
+      <view class="heading minor">逐街行动（BB）</view>
+      <view wx:for="{{turns}}" wx:key="street" wx:for-item="group" class="street"><view class="street-name">{{group.street}}</view>
+        <view wx:for="{{group.turns}}" wx:key="*this">{{index+1}}. {{item}}</view>
+        <view wx:if="{{!group.turns.length}}" class="hint">尚无行动，轮到英雄。</view>
+      </view>
+    </view>
+    <view class="panel range">
+      <view class="heading">3 · 英雄进入范围</view>
+      <view class="hint">教学范围，不是求解器解。按桌型、后手、位置和前序行动加权，扣除已亮公共牌的阻挡。格内数字是加权组合数；按节点范围作答。</view>
+      <view class="buttons"><button class="{{stage === 'entry' ? 'on' : ''}}" data-stage="entry" bindtap="switchStage">街初范围</button><button class="{{stage === 'node' ? 'on' : ''}}" data-stage="node" bindtap="switchStage">节点范围</button></view>
+      <view class="hint">横向滚动查看完整矩阵。浅绿：有权重；绿边：已分配。点手牌查看组合与现有动作。</view>
+      <scroll-view class="matrix-scroll" scroll-x><view class="matrix"><view wx:for="{{matrix}}" wx:key="key" class="cell {{item.available ? 'available' : ''}} {{item.assigned ? 'assigned' : ''}} {{expr === item.key ? 'chosen' : ''}}" data-key="{{item.key}}" bindtap="loadCell" aria-role="button" aria-label="{{item.key}}，{{item.value}} 加权组合"><text>{{item.key}}</text><text>{{item.value}}</text></view></view></scroll-view>
+    </view>
+    <view class="panel">
+      <view class="heading">4 · 编辑动作分配</view>
+      <view class="hint">点单格载入该手牌的现有比例，或输入表达式批量覆盖有效格。* 表示全部。</view>
+      <label>手牌或范围表达式<input class="input" value="{{expr}}" placeholder="例：22+,AKs" bindinput="expression" /></label><button bindtap="randomCell">随机有效手牌</button>
+      <view wx:if="{{selectedInfo}}" class="hint">{{selectedInfo}}</view>
+      <view wx:if="{{scene.responseBet > 0}}" class="notice">过牌分支：英雄过牌后，假设对手下注 {{scene.responseBet}} BB。若对手过牌，无须应对。</view>
+      <view class="mix" wx:for="{{mix}}" wx:for-item="line" wx:for-index="i" wx:key="id">
+        <picker range="{{actionNames}}" value="{{line.index}}" data-i="{{i}}" data-field="action" bindchange="changeLine"><view class="choice">{{line.label}} ▾</view></picker>
+        <label>频率（%）<input class="input" type="digit" value="{{line.pct}}" data-i="{{i}}" data-field="pct" bindinput="changeLine" /></label>
+        <block wx:if="{{line.sized}}"><label>下注 / 加注至（{{line.min}}–{{line.max}} BB）<input class="input" type="digit" value="{{line.to}}" data-i="{{i}}" data-field="to" bindinput="changeLine" /></label>
+          <view class="pot-size"><label>底池比例（%）<input class="input" type="digit" value="{{line.potPct}}" data-i="{{i}}" data-field="potPct" bindinput="changeLine" /></label><button data-i="{{i}}" bindtap="convertPot">换算为 BB</button></view>
+          <view class="hint">加注增量按跟注后的底池计算。</view>
+        </block>
+        <view class="buttons"><button data-i="{{i}}" bindtap="onlyLine">只用此动作 100%</button><button data-i="{{i}}" bindtap="removeLine">移除</button></view>
+      </view>
+      <view class="buttons"><button bindtap="addLine">添加动作 / 尺度</button><button bindtap="clearMix">清除所选分配</button></view>
+      <button class="primary apply" bindtap="applyMix">应用到所选手牌</button><view wx:if="{{dirty}}" class="hint">编辑尚未应用，统计仍以已应用分配为准。</view>
+    </view>
+    <view class="panel"><view class="heading">5 · 分布与点评</view>
+      <view>节点分母 {{stats.total}} 个加权组合</view><view class="pot">已分配 {{stats.assigned}} · 未分配 {{stats.remaining}}（不算弃牌）</view>
+      <view wx:for="{{stats.byAction}}" wx:key="label" class="stat"><text>{{item.label}}</text><text>{{item.weight}} 组合 · {{item.pct}}%</text></view>
+      <block wx:if="{{scene.responseBet > 0}}"><view class="street-name">过牌后应对 · 条件分母 {{stats.checkWeight}} 个过牌组合</view>
+        <view wx:for="{{stats.conditional}}" wx:key="label" class="stat"><text>{{item.label}}</text><text>{{item.weight}} 组合 · {{item.pct}}%</text></view>
+      </block>
+      <view class="hint">每个有效格合计 100% 后才可点评。修改已应用的答案后须重新点评。</view>
+      <button class="primary apply" bindtap="review" disabled="{{!stats.complete || !!busy || dirty}}">{{busy === 'review' ? '模型点评中…' : '完成并点评'}}</button>
+      <view wx:if="{{error}}" class="error">{{error}}</view>
+      <view wx:if="{{comment}}" class="comment" selectable="true"><view class="street-name">模型点评</view><text selectable="true">{{comment}}</text></view>
+    </view>
+  </block>
+</view>
+<view class="overlay" wx:if="{{active >= 0}}"><view class="sheet" aria-role="dialog">
+  <view class="heading">改当前街公共牌</view><view class="hint">点牌连续替换；点预览切换牌位。完成前不会改动题目。</view>
+  <view class="buttons board"><button wx:for="{{draftFaces}}" wx:key="text" class="face {{item.tone}} {{active === index ? 'cursor' : ''}}" data-i="{{index}}" bindtap="openBoard">{{item.text}}</button></view>
+  <scroll-view scroll-y class="deck"><view wx:for="{{suits}}" wx:key="name" wx:for-item="suit"><view class="hint">{{suit.name}}</view>
+    <view class="choices"><button wx:for="{{suit.cards}}" wx:key="card" class="face {{item.red ? 'red' : ''}} {{item.selected ? 'cursor' : ''}}" data-card="{{item.card}}" disabled="{{item.disabled}}" bindtap="pickCard">{{item.label}}</button></view>
+  </view></scroll-view>
+  <view class="buttons"><button bindtap="randomBoard">随机牌面</button><button bindtap="cancelBoard">取消</button><button class="primary" bindtap="confirmBoard">完成改牌</button></view>
+</view></view>

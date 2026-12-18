@@ -45,7 +45,7 @@ Page({
   openLab() { wx.navigateTo({url:'/tools/pages/lab/index'}); },
   openTool(e) {
     const {id} = ds(e);
-    wx.navigateTo({url:id === 'showdown' ? '/tools/pages/showdown/index' : '/tools/pages/index/index?tool='+id});
+    wx.navigateTo({url:id === 'showdown' || id === 'builder' ? `/tools/pages/${id}/index` : '/tools/pages/index/index?tool='+id});
   },
   render() {
     const w = this.w, total = weighted(w.grid), tab = this.data.tab;

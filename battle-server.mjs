@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { randomUUID, createHmac, randomBytes } from 'node:crypto';
+import rangeBuilderService from './wechat/cloudfunctions/poker/range-builder-service.js';
 import exerciseService from './wechat/cloudfunctions/poker/exercise.js';
 import {createDesktopRefill, courseBankDir} from './battle-course-refill.mjs';
 import courseBank from './wechat/cloudfunctions/poker/course-bank.js';
@@ -270,27 +271,33 @@ export function battleServer({ client, exerciseCore, courseDir = courseBankDir()
   const flashMeta = benchmarkSlug(flashId) && flashId !== minimaxApiKey?.trim() && !/^(?:sk-|MiniMax-M)/i.test(flashId)
     ? `<meta name="benchmark-minimax-deepseek-flash-model" content="${flashId}">` : '';
   let model = '';
+  async function modelSelection() {
+    const session = await client.getSession();
+    if (!session.sharing || session.status !== 'connected') return {slug:'',status:'尚未授权使用 ChatGPT 套餐'};
+    const models = (await client.listModels({ signal: AbortSignal.timeout(15000) })).filter(m => /^[\w.:-]+$/.test(m.slug));
+    const slug = models.find(m => m.slug === DEFAULT_GPT_MODEL)?.slug || models.find(m => /astra/i.test(m.slug))?.slug || models[0]?.slug || '';
+    return {slug,status:slug ? '' : '套餐未提供可用模型'};
+  }
   async function connection() {
     model = '';
-    const session = await client.getSession();
-    if (!session.sharing || session.status !== 'connected') return '尚未授权使用 ChatGPT 套餐';
-    const models = (await client.listModels({ signal: AbortSignal.timeout(15000) })).filter(m => /^[\w.:-]+$/.test(m.slug));
-    model = models.find(m => m.slug === DEFAULT_GPT_MODEL)?.slug || models.find(m => /astra/i.test(m.slug))?.slug || models[0]?.slug || '';
-    return model ? '' : '套餐未提供可用模型';
+    const selection = await modelSelection();
+    model = selection.slug;
+    return selection.status;
   }
   // Bind private exercise state to this browser and server lifetime, not to a client-supplied UUID alone.
   const cookieKey = randomBytes(32);
   const sign = value => createHmac('sha256',cookieKey).update(value).digest('hex');
-  async function exerciseModel(_owner,prompt) {
+  async function exerciseModel(_owner,prompt,_requestId,checkSession = false) {
     const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(),60000);
     let dispatched = false, bytes = 0;
     const elapsed = new Promise((_,reject) => ctrl.signal.addEventListener('abort',() => reject(ctrl.signal.reason),{once:true}));
     try {
       return await Promise.race([elapsed,(async () => {
-        if (!model && await connection()) throw new ExerciseError('OFFLINE');
+        const selected = checkSession || !model ? (await modelSelection()).slug : model;
+        if (!selected) throw new ExerciseError('OFFLINE');
         ctrl.signal.throwIfAborted();
         dispatched = true;
-        const {text} = await client.streamResponse({model,signal:ctrl.signal,
+        const {text} = await client.streamResponse({model:selected,signal:ctrl.signal,
           instructions:'Follow the supplied Holdem exercise task. Return only its requested final output, without private reasoning.',
           input:[{role:'user',content:prompt}], ...(arenaGeneration && {maxOutputTokens:4096}),
           onDelta(delta) { if ((bytes += Buffer.byteLength(delta)) > 16384) ctrl.abort(new ExerciseError('OUTPUT')); }});
@@ -306,6 +313,7 @@ export function battleServer({ client, exerciseCore, courseDir = courseBankDir()
   const bank = courseBank.createDiskBank({dir:courseDir});
   const refill = createDesktopRefill({dir:courseDir, bank, model:exerciseModel});
   const exercise = createExercise({core:exerciseCore, store:memoryStore(), model:exerciseModel, bank, onLow:refill.markLow});
+  const rangeBuilder = rangeBuilderService.desktopRangeBuilder((owner,prompt,id) => exerciseModel(owner,prompt,id,true));
   const server = createServer(async (req, res) => {
     const port = req.socket.localPort;
     const host = req.headers.host;
@@ -315,10 +323,16 @@ export function battleServer({ client, exerciseCore, courseDir = courseBankDir()
     const historyRoute = /^\/api\/history\/(round-save|round-list|save|list|get|stats|opportunities|notebook-(?:add|remove|list|prompt|reveal)|drill-(?:list|prompt|reveal))$/.exec(path)?.[1];
     const benchmarkRoute = /^\/api\/benchmark\/(models|decision|minimax|archive|runs|hands|hand)$/.exec(path)?.[1];
     const exerciseRoute = /^\/api\/exercise\/(start|get|act|next)$/.exec(path)?.[1];
+    const builderRoute = /^\/api\/range-builder\/(question|review)$/.exec(path)?.[1];
     const cookieName = `pokerExercise${port}`;
     const cookie = req.headers.cookie?.split(';').map(s=>s.trim()).find(s=>s.startsWith(cookieName+'='))?.slice(cookieName.length+1);
-    const [browser,signature] = (cookie || '').split('.');
-    const exerciseOwner = /^[a-f0-9]{32}$/.test(browser) && sign(browser) === signature ? browser : null;
+    const browser = cookie?.split('.')[0];
+    const exerciseOwner = /^[a-f0-9]{32}$/.test(browser) && cookie === `${browser}.${sign(browser)}` ? browser : null;
+    function issueOwner() {
+      const token = randomBytes(16).toString('hex');
+      res.setHeader('Set-Cookie',`${cookieName}=${token}.${sign(token)}; HttpOnly; SameSite=Strict; Path=/`);
+      return token;
+    }
     const trace = route && observe(res, route, logger);
     let feedbackRef;
     function recordFeedback(status, reply) {
@@ -336,17 +350,14 @@ export function battleServer({ client, exerciseCore, courseDir = courseBankDir()
     if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return json(403, { error: '仅允许本机访问' }, 'invalid_host');
     try {
       if (req.method === 'GET' && ['/', '/poker-range-analyzer.html'].includes(req.url)) {
-        if (!exerciseOwner) {
-          const token = randomBytes(16).toString('hex');
-          res.setHeader('Set-Cookie',`${cookieName}=${token}.${sign(token)}; HttpOnly; SameSite=Strict; Path=/`);
-        }
+        if (!exerciseOwner) issueOwner();
         const html = await readFile(page, 'utf8');
         const state = await connection().catch(err => problem(err)[1]);
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' });
         return res.end(html.replace('<head>', `<head>${flashMeta}<meta name="battle-chatgpt-model" content="${model}"><meta name="battle-chatgpt-status" content="${state}"><meta name="arena-round-archive" content="${Boolean(history?.saveRound)}"><meta name="benchmark-archive" content="${Boolean(history?.saveBenchmarkRecord)}"><meta name="benchmark-minimax-key-configured" content="${Boolean(minimaxApiKey?.trim())}">`));
       }
-      if ((benchmarkRoute || exerciseRoute) && !/^(?:127\.|::ffff:127\.|::1$)/.test(req.socket.remoteAddress)) return json(403, { error: '仅允许本机访问' });
-      if ((!route && !historyRoute && !benchmarkRoute && !exerciseRoute) || req.url !== path || req.method !== 'POST') return json(404, { error: '未找到接口' }, 'invalid_route_or_method');
+      if ((benchmarkRoute || exerciseRoute || builderRoute) && !/^(?:127\.|::ffff:127\.|::1$)/.test(req.socket.remoteAddress)) return json(403, { error: '仅允许本机访问' });
+      if ((!route && !historyRoute && !benchmarkRoute && !exerciseRoute && !builderRoute) || req.url !== path || req.method !== 'POST') return json(404, { error: '未找到接口' }, 'invalid_route_or_method');
       if (req.headers.origin !== `http://${host}` || req.headers['content-type']?.split(';')[0] !== 'application/json') return json(403, { error: '仅接受牌桌页面的请求' }, 'invalid_origin_or_content_type');
       if (req.url === '/api/battle/login') {
         await client.signIn({ reconsent: true });
@@ -363,6 +374,10 @@ export function battleServer({ client, exerciseCore, courseDir = courseBankDir()
       let input;
       try { input = JSON.parse(Buffer.concat(chunks).toString()); }
       catch { return json(400, { error: '请求不是有效 JSON' }, 'invalid_json'); }
+      if (builderRoute) {
+        if (cookie !== undefined && !exerciseOwner) return json(403,{error:'浏览器身份已失效，请重新打开本机牌桌页面。'});
+        return json(200,await rangeBuilder(exerciseOwner,builderRoute,input,issueOwner));
+      }
       if (exerciseRoute) {
         if (!exerciseOwner) return json(403,{error:'请重新打开本机牌桌页面，在本浏览器开始新题。',retry:'restart'});
         return json(200,await exercise(exerciseOwner,exerciseRoute,input));

@@ -627,6 +627,7 @@ const fields = {
     }
   ],
   "showdown": [],
+  "builder": [],
   "ev": [
     {
       "key": "evPot",
