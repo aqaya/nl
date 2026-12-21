@@ -42,11 +42,11 @@ test('工具列表在范围胜率旁展示精算，点击进入已注册页面',
   assert.ok(JSON.parse(read('app.json')).subpackages.find(v => v.root === 'tools').pages.includes('pages/showdown/index'));
   const entry='pages/toolbox/index';
   assert.doesNotMatch(read(entry+'.wxml'),/bindtap="openShowdown"/);
-  const [,handler] = read(entry+'.wxml').match(/<button wx:for="{{tools}}"[^>]*bindtap="(\w+)"/);
+  const [,handler] = read(entry+'.wxml').match(/<button wx:for="{{group.tools}}"[^>]*bindtap="(\w+)"/);
   let url, page;
   new Function('Page','require','wx',read(entry+'.js'))(def => {page=def;},createRequire(new URL(entry+'.js',root)),{navigateTo:args => {url=args.url;}});
-  const tools = page.data.tools;
-  assert.deepEqual(tools[tools.findIndex(t => t.id === 'equity')+1],{id:'showdown',title:'双手牌胜率精算'});
+  const {tools} = page.data.groups.find(g=>g.title==='赔率与胜率');
+  assert.deepEqual(tools[tools.findIndex(t => t.id === 'equity')+1],{id:'showdown',title:'双手牌胜率精算',group:'赔率与胜率'});
   page[handler](event({id:'showdown'})); assert.equal(url,'/'+path);
 });
 

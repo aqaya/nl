@@ -803,7 +803,9 @@
   :is(#exactPreview,#rbPreview) { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; margin-bottom:12px }
   :is(#exactPreview,#rbPreview) button { min-width:0; padding:5px 2px; font-size:13px }
   :is(#exactPreview,#rbPreview) [aria-pressed="true"] { outline:2px solid var(--accent); outline-offset:-2px; font-weight:700 }
-  .exact-group button.exact-red, .exact-dialog button.exact-red { color:var(--negative) }
+  :is(#tool-builder,#tool-showdown) button[data-card] { background:var(--card-face); color:var(--card-black); font-weight:650 }
+  :is(#tool-builder,#tool-showdown) button:is([data-card$="h"],[data-card$="d"]) { color:var(--card-red) }
+  .exact-dialog button[data-card]:disabled { opacity:.65; text-decoration:line-through }
   .exact-dialog button:disabled { opacity:.4; cursor:not-allowed }
   #exactDeck [aria-pressed="true"] { border:2px solid var(--accent) }
   #exactResult { margin-top:12px; white-space:pre-line; line-height:1.6; font-variant-numeric:tabular-nums }
@@ -814,16 +816,59 @@
   #rbControls button { cursor:pointer }
   #rbControls button:disabled { cursor:default; opacity:.55 }
   #rbScene .calc-card { min-width:0; margin-top:12px }
-  .rb-bar, #rbTable, .rb-mix-row { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:8px 0 }
+  .rb-bar, #rbTable { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:8px 0 }
   #rbTable > div { display:grid; gap:3px; padding:8px; border:1px solid var(--border); border-radius:6px; font-size:12px }
   #rbTable .rb-hero, #rbGrid [aria-pressed=true] { outline:2px solid var(--accent); outline-offset:-2px }
-  #rbTable .rb-folded { color:var(--muted) }
+  #rbTable .rb-folded { color:var(--muted); font-size:13px; margin-left:4px }
   .rb-layout { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); gap:12px }
   .rb-scroll { overflow-x:auto }
   #rbGrid { display:grid; grid-template-columns:repeat(13,minmax(0,1fr)); min-width:420px; gap:2px }
-  #rbGrid button { position:relative; padding:6px 0; font-size:11px; font-weight:650; color:white; text-shadow:0 1px 2px black; border:0; border-radius:2px }
-  #rbGrid button:disabled { opacity:.8 }
-  #rbMix input { width:6em }
+  #rbGrid button { min-height:38px; padding:3px 0 9px; font-size:11px; line-height:13px; font-weight:650; color:var(--muted); border:0; border-radius:2px }
+  #rbGrid button:disabled { opacity:1 }
+  #rbGrid button.rb-reached { background:#23855c no-repeat center bottom 2px / 100% 6px; color:white }
+  #rbGrid button span { display:block; font-variant-numeric:tabular-nums }
+  #rbPresets { display:grid; gap:8px; margin:14px 0 24px }
+  #rbPresets label { display:flex; flex-wrap:wrap; align-items:center; gap:8px; background:var(--panel); padding:12px; border-radius:6px; border-left:5px solid }
+  #rbPresets label:has(input:checked) { outline:2px solid var(--accent); outline-offset:-2px }
+  #rbPresets input[type=number] { width:6em }
+  #rbPresets input[type=radio] { cursor:pointer; margin:0 }
+  #rbPresets label { cursor:pointer }
+  #rbGrid { user-select:none }
+  #rbGrid button.rb-paint { outline:2px solid var(--warn); outline-offset:-2px }
+  #rbPresets small { color:var(--muted) }
+  #rbPresets [data-total] { margin-left:auto; white-space:nowrap; font-variant-numeric:tabular-nums }
+  #rbRanks { margin:0 0 20px; font-size:13px; font-variant-numeric:tabular-nums }
+  #rbRanks h4 { margin:0 }
+  #rbRankCount, #rbRankList small { color:var(--muted) }
+  #rbRanks label { margin-left:auto; display:flex; align-items:center; gap:5px; cursor:pointer }
+  #rbRankList { max-height:380px; overflow:auto; background:var(--panel); border-radius:6px }
+  #rbRankList details + details { border-top:1px solid var(--border) }
+  #rbRankList summary { display:flex; align-items:center; gap:8px; padding:10px; cursor:pointer; position:sticky; top:0; background:var(--panel) }
+  #rbRankList summary::-webkit-details-marker { display:none }
+  #rbRankList summary::before { content:'▸' }
+  #rbRankList details[open] summary::before { content:'▾' }
+  #rbRankList summary:hover, #rbRankList details[open] summary { color:var(--accent) }
+  #rbRankList summary strong { flex:none; min-width:3em }
+  #rbRankList summary small { flex:none; margin-left:auto; font-size:inherit }
+  #rbRankList summary span { color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  #rbRankList .rb-keys { padding:4px 10px 10px; line-height:1.7; overflow-wrap:anywhere }
+  #rbRankList .rb-score { padding:6px 10px; font-weight:600; background:var(--surface) }
+  #rbRankList .rb-holes { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:7px 10px }
+  #rbRankList .rb-holes strong { min-width:34px }
+  #rbRankList .rb-pair { background:var(--card-face); color:var(--card-black); border-radius:4px; padding:3px 5px; font-weight:650; white-space:nowrap }
+  #rbRankList .rb-red { color:var(--card-red) }
+  #rbStrategy { width:min(460px,96vw) }
+  #rbControls #rbMulti[aria-pressed=true] { border-color:var(--accent); color:var(--accent) }
+  #rbEditor { min-width:0; border:0; margin:14px 0 0; padding:0 }
+  #rbActions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:8px 0 14px }
+  #rbActions button { padding:12px 4px; font-weight:650 }
+  #rbActions button[aria-pressed=true], #rbControls #rbApply { background:var(--accent); color:var(--page); border-color:var(--accent) }
+  #rbEditor input { width:6em; font-variant-numeric:tabular-nums }
+  #rbSize button { margin:4px 0 }
+  #rbLimit { color:var(--muted) }
+  #rbEditor .rb-bar { margin-top:14px }
+  #tool-builder #rbFeedback { color:var(--warn) }
+  #rbGrid button .rb-count { font-size:10px }
   #rbExpr { width:min(100%,24em) }
   #rbLine, #rbStats, #rbConditional, #rbComment { white-space:pre-line; line-height:1.7 }
   #rbLegend span { display:inline-block; margin-right:8px; border-bottom:4px solid; }
@@ -881,33 +926,24 @@
     font-size: 11px;
     color: var(--muted);
   }
-  .tools-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    border-bottom: 2px solid var(--border);
-    margin-bottom: 14px;
+  .tools-tabs { margin-bottom:14px; border-bottom:1px solid var(--border) }
+  .tool-group {
+    display:grid; grid-template-columns:7.5em repeat(5,minmax(0,1fr));
+    align-items:center; gap:6px; padding:6px 0; border-top:1px solid var(--border);
   }
+  .tool-group > span { font-size:13px; font-weight:650; color:var(--text) }
   .tools-tabs button {
-    padding: 8px 14px;
-    border: none;
-    background: transparent;
-    color: var(--muted);
-    cursor: pointer;
-    font-size: 12px;
-    font-weight: 600;
-    border-bottom: 3px solid transparent;
-    margin-bottom: -2px;
-    transition: all 0.15s;
+    padding:8px 4px; border:1px solid transparent; border-radius:6px;
+    background:transparent; color:var(--muted); cursor:pointer; font:inherit; font-size:13px;
   }
-  .tools-tabs button:hover {
-    color: var(--text);
-    background: var(--surface);
+  .tools-tabs button:hover { color:var(--text); background:var(--surface) }
+  .tools-tabs button.active { color:var(--accent); border-color:currentColor; font-weight:650 }
+  @media (max-width:850px) {
+    .tool-group { grid-template-columns:repeat(3,minmax(0,1fr)) }
+    .tool-group > span { grid-column:1/-1 }
+    .tools-tabs button { background:var(--surface) }
   }
-  .tools-tabs button.active {
-    color: var(--accent);
-    border-bottom-color: var(--accent);
-  }
+  @media (max-width:480px) { .tool-group { grid-template-columns:repeat(2,minmax(0,1fr)) } }
   .tool-panel {
     display: none;
   }
@@ -1313,16 +1349,16 @@
     padding: 14px;
     border-radius: 6px;
     border-left: 4px solid var(--link);
-    margin-bottom: 12px;
   }
   .knowledge-card h4 {
-    font-size: 13px;
-    margin-bottom: 6px;
+    font-size: 15px;
+    margin-bottom: 8px;
     color: var(--text);
   }
+  .knowledge-card li + li { margin-top: 5px; }
   .knowledge-card ul {
     margin-left: 20px;
-    font-size: 12px;
+    font-size: 14px;
     line-height: 1.7;
     color: var(--text);
   }
@@ -1330,8 +1366,8 @@
     background: var(--panel);
     padding: 8px 10px;
     border-radius: 4px;
-    font-family: monospace;
-    font-size: 12px;
+    font-size: 13px;
+    line-height: 1.6;
     color: var(--link);
     margin: 6px 0;
   }
@@ -1426,7 +1462,7 @@
     z-index: 100;
   }
   .modal-bg.show { display: flex; }
-  .board-section, #modalBg {
+  .board-section, #modalBg, .exact-slots, .exact-dialog, #rbRanks {
     --card-face: #f4f1e8;
     --card-red: #a4152a;
     --card-black: #14181a;
@@ -2116,7 +2152,6 @@
   body { padding: 8px; }
   .range-grid { width: min(100%, 428px); grid-template-columns: repeat(13, minmax(0, 1fr)); grid-template-rows: repeat(13, min(6.5vw, 32px)); }
   .battle-stage, .calc-grid, .tool-2col { grid-template-columns: minmax(0, 1fr); }
-  #tool-knowledge > div:first-child { grid-template-columns: minmax(0, 1fr) !important; }
   .battle-table-wrap { padding: 8px; }
 }
 .ab-hand-strip, .ab-size-row { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
@@ -2591,27 +2626,39 @@
   </dialog>
 
   <div class="tools-tabs">
-    <button class="active" data-tool="rankings">📊 起手牌胜率表</button>
-    <button data-tool="potodds">💰 底池赔率</button>
-    <button data-tool="outs">🎯 Outs 听牌</button>
-    <button data-tool="position">🪑 位置时钟</button>
-    <button data-tool="pushfold">⚡ Push/Fold 图表</button>
-    <button data-tool="betting">💵 下注尺寸</button>
-    <button data-tool="knowledge">📚 基础知识</button>
-    <button data-tool="equity">⚖️ 范围胜率</button>
-    <button data-tool="showdown">双手牌胜率精算</button>
-    <button data-tool="builder">范围构建</button>
-    <button data-tool="ev">💸 EV 决策</button>
-    <button data-tool="board">🌊 牌面分析</button>
-    <button data-tool="rangeviz">📊 范围对比</button>
-    <button data-tool="eqdist">📈 胜率分布</button>
-    <button data-tool="spr">📏 SPR 策略</button>
-    <button data-tool="mev">🌲 多街 EV</button>
-    <button data-tool="replayer">🎬 手牌回放器</button>
+    <div class="tool-group" role="group" aria-labelledby="toolsBasics">
+      <span id="toolsBasics">入门与翻前</span>
+      <button class="active" data-tool="knowledge">基础知识</button>
+      <button data-tool="position">位置时钟</button>
+      <button data-tool="rankings">起手牌胜率表</button>
+      <button data-tool="pushfold">Push/Fold 图表</button>
+    </div>
+    <div class="tool-group" role="group" aria-labelledby="toolsOdds">
+      <span id="toolsOdds">赔率与胜率</span>
+      <button data-tool="outs">Outs 听牌</button>
+      <button data-tool="potodds">底池赔率</button>
+      <button data-tool="equity">范围胜率</button>
+      <button data-tool="showdown">双手牌胜率精算</button>
+    </div>
+    <div class="tool-group" role="group" aria-labelledby="toolsDecisions">
+      <span id="toolsDecisions">下注与决策</span>
+      <button data-tool="betting">下注尺寸</button>
+      <button data-tool="spr">SPR 策略</button>
+      <button data-tool="ev">EV 决策</button>
+      <button data-tool="mev">多街 EV</button>
+    </div>
+    <div class="tool-group" role="group" aria-labelledby="toolsRanges">
+      <span id="toolsRanges">范围与复盘</span>
+      <button data-tool="board">牌面分析</button>
+      <button data-tool="rangeviz">范围对比</button>
+      <button data-tool="eqdist">胜率分布</button>
+      <button data-tool="builder">范围构建</button>
+      <button data-tool="replayer">手牌回放器</button>
+    </div>
   </div>
 
   <!-- Tool: Hand Rankings -->
-  <div class="tool-panel active" id="tool-rankings">
+  <div class="tool-panel" id="tool-rankings">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
       <div style="font-size:12px; color:var(--muted);">所有 169 种起手牌对随机牌的胜率（点击表头排序）</div>
       <div>
@@ -2840,62 +2887,141 @@
   </div>
 
   <!-- Tool: Knowledge -->
-  <div class="tool-panel" id="tool-knowledge">
+  <div class="tool-panel active" id="tool-knowledge">
     <div style="font-size:12px; color:var(--muted); margin-bottom:10px;">
-      建议顺序：先认牌型和位置，再用「范围编辑」数双方组合；到翻牌先数不重复的 Outs，再用「底池赔率」查价格。最后用 SPR 规划剩余街，用 EV 检验判断。
+      第一次玩无限注德州扑克？先学 1–6 节的规则，再跟着第 7 节打完一手牌。看懂输赢后，试试「双手牌胜率精算」，再学组合数和底池赔率。
     </div>
-    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:14px;">
-      <div>
+    <div class="tool-2col">
         <div class="knowledge-card">
-          <h4>📏 牌型排名（从高到低）</h4>
+          <h4>1 · 德州扑克怎么赢？</h4>
           <ul>
-            <li><strong>皇家同花顺</strong> - A K Q J T 同花（最强）</li>
-            <li><strong>同花顺</strong> - 5 张同花连续</li>
-            <li><strong>四条 (Quads)</strong> - 4 张同点数</li>
-            <li><strong>葫芦 (Full House)</strong> - 3+2</li>
-            <li><strong>同花 (Flush)</strong> - 5 张同花</li>
-            <li><strong>顺子 (Straight)</strong> - 5 张连续</li>
-            <li><strong>三条 (Trips/Set)</strong> - 3 张同点数</li>
-            <li><strong>两对 (Two Pair)</strong> - 2+2</li>
-            <li><strong>一对 (Pair)</strong> - 2 张同点数</li>
-            <li><strong>高牌 (High Card)</strong> - 都不构成</li>
+            <li>一副牌有 52 张，不用大小王。每人拿 2 张只有自己能看的<strong>底牌</strong>，桌面上最多发 5 张大家共用的<strong>公共牌</strong>。</li>
+            <li>大家投入的筹码合在一起叫<strong>底池</strong>。如果其他人都弃牌，你直接赢得底池，不用亮牌。</li>
+            <li>如果最后还有多人，就亮牌比大小，叫<strong>摊牌</strong>。从 2 张底牌和 5 张公共牌里选最强的 5 张，可以用 0、1 或 2 张底牌。</li>
+            <li>点数从大到小是 A、K、Q、J、T（10）、9 到 2。黑桃 ♠、红桃 ♥、方块 ♦、梅花 ♣ 四种花色不分大小。</li>
           </ul>
         </div>
 
         <div class="knowledge-card">
-          <h4>🎯 起手牌组合数</h4>
+          <h4>2 · 一手牌的流程：先下盲注，再发牌</h4>
           <ul>
-            <li><strong>口袋对子</strong>（如 KK）：6 种组合</li>
-            <li><strong>同花手牌</strong>（如 AKs）：4 种组合</li>
-            <li><strong>非同花手牌</strong>（如 AKo）：12 种组合</li>
-            <li><strong>总组合数</strong>：1326 = C(52,2)</li>
+            <li><strong>盲注：</strong>发牌前，小盲位（SB）和大盲位（BB）先放入规定的筹码。例如盲注 1/2，小盲放 1，大盲放 2，此时底池有 3。</li>
+            <li><strong>翻前（Preflop）：</strong>每人拿到 2 张底牌，进行第一轮下注。</li>
+            <li><strong>翻牌（Flop）：</strong>一次翻开 3 张公共牌。<strong>转牌（Turn）：</strong>再发第 4 张。<strong>河牌（River）：</strong>发最后第 5 张。</li>
+            <li>每一轮叫一条「街」。这一轮所有还能行动的人都过牌，或都已跟齐且无人再加注，就进入下一步。河牌轮结束后摊牌。</li>
+          </ul>
+        </div>
+
+        <div class="knowledge-card">
+          <h4>3 · 轮到我，可以做什么？</h4>
+          <ul>
+            <li><strong>过牌（Check）：</strong>不用补筹码时，可以先不下，把行动权交给下一位。之后若有人下注，你还要再决定。</li>
+            <li><strong>下注（Bet）：</strong>这一轮还没人下注，你率先投入筹码。</li>
+            <li><strong>跟注（Call）：</strong>补齐差额。例如你已下大盲 2，有人加注至 6，你只需再补 4。</li>
+            <li><strong>加注（Raise）：</strong>提高别人要跟的金额。「加注至 6」指本轮总共投 6，不是再加 6。</li>
+            <li><strong>弃牌（Fold）：</strong>放弃这手牌，不再投入，也不能赢回已投入的筹码。</li>
+            <li><strong>全下（All-in）：</strong>把自己剩余的筹码全部投入，可以是下注、跟注或加注。</li>
+          </ul>
+        </div>
+
+        <div class="knowledge-card">
+          <h4>4 · 位置与行动顺序：谁先说话？</h4>
+          <ul>
+            <li><strong>按钮位（BTN）</strong>标记本手的庄家位置，通常每手顺时针移动一位。多人桌上，按钮左边依次是小盲和大盲。</li>
+            <li><strong>六人桌翻前：</strong>从大盲左边开始，依次是枪口位 UTG → HJ → CO → BTN → SB → BB。九人桌还会看到 UTG+1、MP、LJ 等位置。</li>
+            <li><strong>翻牌及以后：</strong>每轮都从按钮左边第一位还能行动的人开始。按钮位能先看别人怎么做，再做决定，这叫有位置优势。</li>
+            <li><strong>只剩两人入池</strong>不会改变原来的位置。若开局就是两人桌，按钮兼小盲，翻前先动，翻后后动。</li>
+          </ul>
+        </div>
+
+        <div class="knowledge-card">
+          <h4>5 · 牌型排名（从高到低）</h4>
+          <ul>
+            <li><strong>皇家同花顺：</strong>同一花色的 A K Q J T，是最大的同花顺。</li>
+            <li><strong>同花顺（Straight Flush）：</strong>同花色且连续，如 9♥ 8♥ 7♥ 6♥ 5♥。</li>
+            <li><strong>四条（Quads）：</strong>四张点数相同，如 8 8 8 8 A。</li>
+            <li><strong>葫芦（Full House）：</strong>三条加一对，如 Q Q Q 5 5。</li>
+            <li><strong>同花（Flush）：</strong>五张同花色，不必连续。</li>
+            <li><strong>顺子（Straight）：</strong>五张点数连续，不必同花色。</li>
+            <li><strong>三条（Trips / Set）：</strong>如 7 7 7 K 2。</li>
+            <li><strong>两对（Two Pair）：</strong>如 K K 4 4 A。</li>
+            <li><strong>一对（Pair）：</strong>如 J J A 8 3。</li>
+            <li><strong>高牌（High Card）：</strong>以上都没凑成，先比最大的一张。</li>
+          </ul>
+        </div>
+
+        <div class="knowledge-card">
+          <h4>6 · 牌型相同怎么比？踢脚与平分底池</h4>
+          <ul>
+            <li><strong>一对：</strong>先比对子，再从大到小比剩余三张单牌，称为踢脚牌（Kicker）。例如 A A K 9 3 赢 A A Q 9 3，因为 K 大于 Q。</li>
+            <li><strong>两对：</strong>先比大对，再比小对，最后比踢脚。葫芦先比三条，再比对子，所以 8 8 8 2 2 赢 7 7 7 A A。</li>
+            <li><strong>顺子：</strong>比顶端点数。A 可接在 2 前面，A 2 3 4 5 是最小的顺子，输给 2 3 4 5 6。Q K A 2 3 不是顺子。</li>
+            <li><strong>同花和高牌：</strong>从最大一张开始逐张比较，直到分出高低。</li>
+            <li><strong>平局：</strong>最佳五张牌一样大就平分底池，不比第六张。例如公共牌是 A♠ K♦ Q♣ J♥ T♠，所有留到摊牌的人都用桌上的最大顺子。</li>
+          </ul>
+        </div>
+
+        <div class="knowledge-card">
+          <h4>7 · 跟着打一手：同样一对 A，谁赢？</h4>
+          <ul>
+            <li><strong>翻前：</strong>六人桌，盲注 1/2。前面都弃牌，你在按钮位拿到 A♠ K♦，加注至 6。小盲弃牌，大盲补 4 跟注。底池是 6 + 1 + 6 = 13。</li>
+            <li><strong>翻牌 A♥ 9♣ 4♦：</strong>大盲过牌。你配成了桌面最大点数的一对，叫顶对。你下注 5，大盲跟 5，底池变成 23。</li>
+            <li><strong>转牌 2♠：</strong>双方过牌，不用再投筹码就能看河牌。底池仍是 23。</li>
+            <li><strong>河牌 7♣：</strong>大盲下注 8，你跟 8。大盲亮出 A♦ Q♠。先试着各选出最好的五张牌。</li>
+          </ul>
+          <div class="formula">你是 A A K 9 7，对手是 A A Q 9 7。你靠 K 踢脚赢得 39 的底池，扣掉自己投入的 19，净赢 20（不计抽水）。</div>
+        </div>
+
+        <div class="knowledge-card">
+          <h4>8 · 全下以后：筹码不够跟怎么办？</h4>
+          <ul>
+            <li>面对 50 的下注，你只剩 20，可以用这 20 全下跟注，不必再补 30。若只有你们两人，对手没人跟的 30 会退回。</li>
+            <li>全下后不用再做决定，但仍有资格摊牌。只要还有两名玩家能继续下注，他们就可以继续争夺<strong>边池</strong>。</li>
+            <li>例如三人最终分别投入 20、50、50，没有其他筹码。每人先拿出 20，合计 60 是<strong>主池</strong>，三人都能争。</li>
+            <li>另两人多出的 30 + 30 = 60 是边池。即使只投 20 的玩家牌最大，也只能赢主池，边池由另两人比牌决定。</li>
+          </ul>
+        </div>
+
+        <div class="knowledge-card">
+          <h4>起手牌记法与组合数</h4>
+          <ul>
+            <li><strong>口袋对子</strong>（如 KK）：两张底牌点数相同，有 6 种组合。</li>
+            <li><strong>AKs：</strong>s 表示同花色，如 A♠ K♠，有 4 种组合。</li>
+            <li><strong>AKo：</strong>o 表示不同花色，如 A♠ K♦，有 12 种组合。只写 AK 则两种都包括。</li>
+            <li><strong>范围：</strong>一组可能的底牌。例如「QQ+」表示 QQ、KK、AA；「Ax」表示一张 A 搭配另一张未指定的牌。</li>
           </ul>
           <div class="formula">翻前 AA 占 6 / 1326 ≈ 0.45%。这是发到 AA 的概率，不是 AA 的胜率。</div>
         </div>
 
         <div class="knowledge-card">
-          <h4>📍 位置说明（按行动顺序）</h4>
+          <h4>听牌与补牌（Outs）：下一张有多大机会？</h4>
           <ul>
-            <li><strong>UTG (枪口)</strong> - 最先行动，范围最紧</li>
-            <li><strong>UTG+1 / MP</strong> - 紧到中等</li>
-            <li><strong>MP / LJ</strong> - 中间位置</li>
-            <li><strong>HJ (Hijack)</strong> - 后位偏紧</li>
-            <li><strong>CO / BTN</strong> - 翻前轮到时，身后还有盲位；BTN 翻后最后行动。</li>
-            <li><strong>SB / BB</strong> - 多人桌翻后从按钮左边首位仍在局者开始；两人桌 BTN 兼 SB，翻前先动、翻后后动。</li>
+            <li>差一张牌就能凑成顺子或同花，常说在「听牌」。能帮你改善牌力的牌叫补牌，但改善后不一定能赢。</li>
+            <li>你拿 A♥ 6♥，翻牌是 K♥ 8♥ 2♣。已看见 4 张红桃，还剩 13 − 4 = 9 张红桃能让你成同花。</li>
+            <li>你只知道 5 张牌，下一张是红桃的概率为 9 / 47 ≈ 19%。若转牌没中，河牌中红桃的概率为 9 / 46 ≈ 20%。</li>
+            <li>同时听顺子和同花时，能让两种牌都成的那张只数一次。用「Outs 听牌」区分只看下一张和连看两张的概率。</li>
           </ul>
         </div>
 
         <div class="knowledge-card">
-          <h4>🧮 SPR (Stack-to-Pot Ratio)</h4>
+          <h4>底池赔率：花多少，能争多少？</h4>
           <ul>
-            <li><strong>SPR = 双方较短的剩余筹码 / 当前底池</strong></li>
-            <li>单挑底池 10 BB，有效剩余 30 BB，SPR = 3。下注 5 BB 被跟，转牌 SPR = 25 / 20 = 1.25。</li>
+            <li>河牌时底池有 20，对手下注 10。你要跟 10，跟完后的总底池是 20 + 10 + 10 = 40。</li>
+            <li>假设没有抽水和平局，跟注的保本胜率是 10 / 40 = 25%。把同样的局面想成四次：赢一次净赚 30，输三次各亏 10，刚好打平。</li>
+            <li>算这次跟注时，前面已经投入的筹码属于底池，不再算进这次的成本。若后面还有人能加注，或还有下一街，就要考虑后续的花费。</li>
+          </ul>
+        </div>
+
+        <div class="knowledge-card">
+          <h4>筹码深度与底池之比（SPR）</h4>
+          <ul>
+            <li>用大盲作单位时，1 BB 就是一个大盲注。盲注 1/2 时，100 筹码等于 50 BB。</li>
+            <li>两人争夺底池时，最多只能再对上较短一方的剩余筹码，这叫有效剩余筹码。</li>
+            <li><strong>SPR = 有效剩余筹码 / 当前底池。</strong>翻牌底池 10 BB，有效剩余 30 BB，SPR = 3。下注 5 BB 被跟，转牌 SPR = 25 / 20 = 1.25。</li>
             <li>SPR 低意味着后续下注空间小，不代表一对就该打光。</li>
           </ul>
         </div>
-      </div>
 
-      <div>
         <div class="knowledge-card">
           <h4>翻牌：先看谁有位置、谁容易击中</h4>
           <ul>
@@ -2941,7 +3067,6 @@
             </div>
           </div>
         </div>
-      </div>
     </div>
   </div>
 
@@ -3053,16 +3178,44 @@
         </section>
         <div class="rb-layout">
           <section class="calc-card"><h4>进入范围</h4>
-            <p>教学范围，非求解器解。翻前按位置、深度和入池角色取先验，逐街按已见牌、行动、尺度及阻挡加权；深筹码不是照搬 100 BB 表。</p>
+            <p>翻前首开固定 2.5 BB，使用「范围分析」的开池表。后续按行动和公共牌阻挡计算。</p>
             <label>矩阵视图 <select id="rbView"><option value="weight">当前节点（作答）</option><option value="entry">街初范围（只读）</option></select></label>
             <p id="rbLegend"></p><div class="rb-scroll"><div id="rbGrid" aria-label="起手牌范围"></div></div>
           </section>
-          <section class="calc-card"><h4>分配策略</h4><p>点击节点格可多选，再点一次取消。应用后点击手牌开始新一组；只覆盖所选手牌，每格合计须为 100%。</p>
+          <section class="calc-card"><h4>预置策略</h4>
+            <p>单选策略后，按住鼠标左键拖过有效手牌，松开后每手按全部组合应用。按 Esc 取消拖选。单击手牌可在弹窗中调整组合数。</p>
+            <div id="rbPresets" role="radiogroup" aria-label="拖选策略"></div>
+            <p id="rbPaintStatus" role="status"></p>
+            <section id="rbRanks" hidden aria-labelledby="rbRanksTitle">
+              <div class="rb-bar">
+                <h4 id="rbRanksTitle">牌力排名</h4><span id="rbRankCount"></span>
+                <label><input id="rbRankFilter" type="checkbox"> 只看入围手牌</label>
+              </div>
+              <p id="rbRankHint"></p>
+              <div id="rbRankList"></div>
+            </section>
+            <h4>批量分配</h4>
+            <div class="rb-bar"><button id="rbMulti" aria-pressed="false">多选手牌</button><button id="rbAll">全范围 *</button><button id="rbRandom">随机选手牌</button></div>
             <label>目标手牌 <input id="rbExpr" placeholder="例如 22+, AKs, AQo；* 表示全范围"></label>
-            <div class="rb-bar"><button id="rbAll">全范围 *</button><button id="rbRandom">随机选手牌</button></div>
-            <p id="rbDetail" aria-live="polite"></p><p id="rbLegal"></p><div id="rbMix"></div>
-            <div class="rb-bar"><button id="rbAdd">添加动作 / 尺度</button><button id="rbApply">应用分配</button><button id="rbClear">清除目标分配</button></div>
+            <p id="rbDetail" aria-live="polite"></p>
+            <button id="rbEdit">为所选手牌分配策略</button>
           </section>
+          <dialog id="rbStrategy" class="exact-dialog" aria-labelledby="rbStrategyTitle">
+            <header><h2 id="rbStrategyTitle">分配策略</h2><form method="dialog"><button>取消</button></form></header>
+            <p id="rbSelection"></p>
+            <fieldset id="rbEditor">
+              <legend>选择策略</legend>
+              <div id="rbActions" role="group" aria-label="策略"></div>
+              <div id="rbSize" hidden>
+                <label><span id="rbSizeLabel"></span> <input id="rbTo" type="number" step="0.1"> BB</label>
+                <button id="rbHalfPot">半池</button> <button id="rbPot">满池</button>
+              </div>
+              <div class="rb-bar"><label><span id="rbCountLabel">继续游戏的组合数</span> <input id="rbCount" type="number" min="0" step="1" inputmode="numeric"></label><span id="rbLimit"></span></div>
+              <p id="rbHint" aria-live="polite"></p>
+              <div class="rb-bar"><button id="rbApply">应用策略</button><button id="rbClear">清除所选分配</button></div>
+            </fieldset>
+            <p id="rbFeedback" role="status"></p>
+          </dialog>
         </div>
         <section class="calc-card"><h4>分配统计</h4><div id="rbStats"></div><p id="rbConditional"></p>
           <button id="rbReview">完成并点评</button><p id="rbComment"></p>
@@ -3513,7 +3666,7 @@
         </div>
         <div class="arena-field">
           <label for="abUserPos">你的位置</label>
-          <select id="abUserPos"><option value="random" selected>随机</option><option value="sequential" title="首手随机，之后按真实牌桌逐手轮位：BB → SB → BTN → CO → HJ → UTG → BB">顺序</option></select>
+          <select id="abUserPos"><option value="random" selected>随机</option><option value="sequential" title="首手随机，玩家固定座位，按钮每手顺时针移动一席。你的位置：BB → SB → BTN → CO → HJ → UTG → BB">顺序</option></select>
         </div>
       </div>
       <details id="abModelSettings" class="ab-history"><summary>模型与参数（全桌默认 / 分对手设置）</summary>
@@ -8184,6 +8337,12 @@ function rfiView(round) {
 window.RB = (() => {
   const modules = {};
   const require = name => modules[name];
+  modules['./range-builder-open'] = (() => {
+    const module = {exports:{}};
+    // Generated from the range-analysis OPEN_RANGES by wechat/build-range-builder.mjs.
+    module.exports = {"6":{"utg":["AA","KK","QQ","JJ","TT","99","88","77","66","55","A2s","A3s","A4s","A5s","A6s","A7s","A8s","A9s","ATs","AJs","AQs","AKs","K9s","KTs","KJs","KQs","QTs","QJs","JTs","T9s","98s","87s","76s","ATo","AJo","AQo","AKo","KJo","KQo"],"hj":["AA","KK","QQ","JJ","TT","99","88","77","66","55","44","33","A2s","A3s","A4s","A5s","A6s","A7s","A8s","A9s","ATs","AJs","AQs","AKs","K7s","K8s","K9s","KTs","KJs","KQs","Q9s","QTs","QJs","J9s","JTs","T8s","T9s","98s","87s","76s","65s","54s","ATo","AJo","AQo","AKo","KTo","KJo","KQo","QJo"],"co":["AA","KK","QQ","JJ","TT","99","88","77","66","55","44","33","22","A2s","A3s","A4s","A5s","A6s","A7s","A8s","A9s","ATs","AJs","AQs","AKs","K5s","K6s","K7s","K8s","K9s","KTs","KJs","KQs","Q8s","Q9s","QTs","QJs","J8s","J9s","JTs","T8s","T9s","97s","98s","86s","87s","75s","76s","65s","54s","A8o","A9o","ATo","AJo","AQo","AKo","KTo","KJo","KQo","QTo","QJo","JTo"],"btn":["AA","KK","QQ","JJ","TT","99","88","77","66","55","44","33","22","A2s","A3s","A4s","A5s","A6s","A7s","A8s","A9s","ATs","AJs","AQs","AKs","K2s","K3s","K4s","K5s","K6s","K7s","K8s","K9s","KTs","KJs","KQs","Q4s","Q5s","Q6s","Q7s","Q8s","Q9s","QTs","QJs","J6s","J7s","J8s","J9s","JTs","T6s","T7s","T8s","T9s","96s","97s","98s","85s","86s","87s","74s","75s","76s","64s","65s","53s","54s","43s","A2o","A3o","A4o","A5o","A6o","A7o","A8o","A9o","ATo","AJo","AQo","AKo","K8o","K9o","KTo","KJo","KQo","Q9o","QTo","QJo","J8o","J9o","JTo","T8o","T9o","98o"],"sb":["AA","KK","QQ","JJ","TT","99","88","77","66","55","44","33","22","A2s","A3s","A4s","A5s","A6s","A7s","A8s","A9s","ATs","AJs","AQs","AKs","K2s","K3s","K4s","K5s","K6s","K7s","K8s","K9s","KTs","KJs","KQs","Q6s","Q7s","Q8s","Q9s","QTs","QJs","J7s","J8s","J9s","JTs","T7s","T8s","T9s","96s","97s","98s","86s","87s","75s","76s","64s","65s","54s","A2o","A3o","A4o","A5o","A6o","A7o","A8o","A9o","ATo","AJo","AQo","AKo","K9o","KTo","KJo","KQo","Q9o","QTo","QJo","J9o","JTo","T9o"],"bb":[]},"9":{"utg":["AA","KK","QQ","JJ","TT","99","88","77","ATs","AJs","AQs","AKs","A5s","KTs","KJs","KQs","QTs","QJs","JTs","T9s","AJo","AQo","AKo","KQo"],"utg1":["AA","KK","QQ","JJ","TT","99","88","77","66","A9s","ATs","AJs","AQs","AKs","A5s","A4s","KTs","KJs","KQs","QTs","QJs","JTs","T9s","98s","AJo","AQo","AKo","KQo"],"mp":["AA","KK","QQ","JJ","TT","99","88","77","66","55","A8s","A9s","ATs","AJs","AQs","AKs","A5s","A4s","A3s","A2s","K9s","KTs","KJs","KQs","QTs","QJs","JTs","T9s","98s","87s","AJo","AQo","AKo","KJo","KQo"],"lj":["AA","KK","QQ","JJ","TT","99","88","77","66","55","A2s","A3s","A4s","A5s","A6s","A7s","A8s","A9s","ATs","AJs","AQs","AKs","K9s","KTs","KJs","KQs","QTs","QJs","JTs","T9s","98s","87s","76s","ATo","AJo","AQo","AKo","KJo","KQo"],"hj":["AA","KK","QQ","JJ","TT","99","88","77","66","55","44","33","A2s","A3s","A4s","A5s","A6s","A7s","A8s","A9s","ATs","AJs","AQs","AKs","K7s","K8s","K9s","KTs","KJs","KQs","Q9s","QTs","QJs","J9s","JTs","T8s","T9s","98s","87s","76s","65s","54s","ATo","AJo","AQo","AKo","KTo","KJo","KQo","QJo"],"co":["AA","KK","QQ","JJ","TT","99","88","77","66","55","44","33","22","A2s","A3s","A4s","A5s","A6s","A7s","A8s","A9s","ATs","AJs","AQs","AKs","K5s","K6s","K7s","K8s","K9s","KTs","KJs","KQs","Q8s","Q9s","QTs","QJs","J8s","J9s","JTs","T8s","T9s","97s","98s","86s","87s","75s","76s","65s","54s","A8o","A9o","ATo","AJo","AQo","AKo","KTo","KJo","KQo","QTo","QJo","JTo"],"btn":["AA","KK","QQ","JJ","TT","99","88","77","66","55","44","33","22","A2s","A3s","A4s","A5s","A6s","A7s","A8s","A9s","ATs","AJs","AQs","AKs","K2s","K3s","K4s","K5s","K6s","K7s","K8s","K9s","KTs","KJs","KQs","Q4s","Q5s","Q6s","Q7s","Q8s","Q9s","QTs","QJs","J6s","J7s","J8s","J9s","JTs","T6s","T7s","T8s","T9s","96s","97s","98s","85s","86s","87s","74s","75s","76s","64s","65s","53s","54s","43s","A2o","A3o","A4o","A5o","A6o","A7o","A8o","A9o","ATo","AJo","AQo","AKo","K8o","K9o","KTo","KJo","KQo","Q9o","QTo","QJo","J8o","J9o","JTo","T8o","T9o","98o"],"sb":["AA","KK","QQ","JJ","TT","99","88","77","66","55","44","33","22","A2s","A3s","A4s","A5s","A6s","A7s","A8s","A9s","ATs","AJs","AQs","AKs","K2s","K3s","K4s","K5s","K6s","K7s","K8s","K9s","KTs","KJs","KQs","Q6s","Q7s","Q8s","Q9s","QTs","QJs","J7s","J8s","J9s","JTs","T7s","T8s","T9s","96s","97s","98s","86s","87s","75s","76s","64s","65s","54s","A2o","A3o","A4o","A5o","A6o","A7o","A8o","A9o","ATo","AJo","AQo","AKo","K9o","KTo","KJo","KQo","Q9o","QTo","QJo","J9o","JTo","T9o"],"bb":[]}};
+    return module.exports;
+  })();
   modules['./range-builder-scene'] = (() => {
     const module = {exports:{}};
     'use strict';
@@ -8193,6 +8352,7 @@ window.RB = (() => {
     const STREETS = ['preflop', 'flop', 'turn', 'river'];
     const DEPTHS = [100, 150, 200, 300];
     const PRE = ['rfi', '3bet', '4bet', '5bet'];
+    const OPEN_TICKS = 25; // 2.5 BB
     const POST = ['limp', 'srp', '3bet', '4bet'];
     const DECK = [];
     for (const rank of '23456789TJQKA') for (const suit of 'cdhs') DECK.push(rank + suit);
@@ -8315,7 +8475,10 @@ window.RB = (() => {
       }
       if (p.paid < s.high) {
         fixed('fold', '弃牌'); fixed('call', '跟注');
-        if (cap > s.high) aggression('raise', '加注至', s.high + s.increment, 'allin', '全下');
+        if (s.street === 'preflop' && s.high === 10) {
+          actions.push({id:'raise',label:'加注至',min:OPEN_TICKS/10,max:OPEN_TICKS/10});
+          fixed('allin','全下');
+        } else if (cap > s.high) aggression('raise', '加注至', s.high + s.increment, 'allin', '全下');
       } else {
         if (!responseBet) fixed('check', '过牌到底');
         aggression('bet', '下注至', 10, 'allin', '全下');
@@ -8335,7 +8498,8 @@ window.RB = (() => {
       const board = boardFor(street, boardOverride, seed);
       const [early, late] = pick(pairs(order, hero, street, kind));
       const s = table(order, depth);
-      const sizes = [pick([20, 25, 30]), pick([70, 80, 100]), pick([180, 210, 230])];
+      // Keep the opening draw in the seeded sequence so later decisions still replay identically.
+      const sizes = [pick([OPEN_TICKS]), pick([70, 80, 100]), pick([180, 210, 230])];
       const targetPre = street === 'preflop';
       const raises = targetPre ? PRE.indexOf(kind) : POST.indexOf(kind);
       let done = 0;
@@ -8384,9 +8548,9 @@ window.RB = (() => {
     const module = {exports:{}};
     'use strict';
 
-    // 教学到达频率，不是求解器策略或胜率。每个具体底牌组合从 1 开始，只乘英雄
-    // 已经做过的动作的估计频率；对手行动提供位置、加注层数和价格，不反推暗牌。
-    // 盲注不是自愿选择，RFI 尚未行动便不筛牌。深度是连续的启发式修正，不套用 100BB 表。
+    // 首开使用「范围分析」的开池表；其他已发生的英雄动作按教学模型估算到达权重。
+    // 对手行动提供位置、加注层数和价格，不反推暗牌。盲注不是自愿选择，RFI 尚未行动便不筛牌。
+    const OPEN_HANDS = require('./range-builder-open');
     const RANKS = 'AKQJT98765432';
     const STREETS = ['preflop', 'flop', 'turn', 'river'];
     const BOARD_LEN = [0, 3, 4, 5];
@@ -8536,6 +8700,10 @@ window.RB = (() => {
       const board = visible.map(name => DECK.find(c => c.name === name));
       if (board.length !== BOARD_LEN[current] || blocked.size !== board.length || board.some(c => !c)) throw new Error('公共牌无效');
       const events = decisions(scene, current);
+      // 只有英雄已首开，才套用范围分析开池表；面对他人开池、3bet 和后续行动仍按各自节点计算。
+      const first = events[0];
+      const opened = first?.street === 0 && first.action === 'raise' && !first.raises && first.pot === 1.5;
+      const openHands = opened ? new Set(OPEN_HANDS[config.seats][config.hero]) : null;
       const streets = BOARD_LEN.map(n => board.slice(0, n));
       const textures = streets.map(cards => cards.length ? features(cards) : null);
       const rows = Array.from({length: 169}, (_, k) => ({key: matrixKey(Math.floor(k / 13), k % 13), weight: 0, entry: 0, legal: 0}));
@@ -8548,10 +8716,16 @@ window.RB = (() => {
         let reach = 1, entry = 1;
         for (const e of events) {
           if (!reach) break;
-          reach *= e.street === 0 ? preflop(a, b, e, config) : postflop(a, b, streets[e.street], textures[e.street], e);
+          if (openHands && e === first) reach = openHands.has(row.key) ? 1 : 0;
+          else reach *= e.street === 0 ? preflop(a, b, e, config) : postflop(a, b, streets[e.street], textures[e.street], e);
           if (e.street < current) entry = reach;
         }
         row.entry += entry; row.weight += reach;
+      }
+      // 先把所有合法花色组合的到达权重相加，再对整手牌取整一次。
+      for (const row of rows) {
+        row.entry = Math.round(row.entry);
+        row.weight = Math.round(row.weight);
       }
       return rows;
     }
@@ -8565,57 +8739,49 @@ window.RB = (() => {
       if (!map.has(id)) map.set(id, to === undefined ? {action, weight: 0} : {action, to, weight: 0});
       map.get(id).weight += weight;
     }
-    function distribution(map, denominator) {
-      return Array.from(map.values(), item => ({...item, pct: (item.weight / denominator) * 100}));
+    function remainderAction(scene) {
+      if (scene.actions.some(a => a.id === 'fold')) return 'fold';
+      return scene.actions.some(a => a.id === 'check-fold') ? 'check-fold' : 'check';
     }
     function summarize(scene, rows, allocation) {
       if (!allocation || Object.prototype.toString.call(allocation) !== '[object Object]') throw new Error('分配格式无效');
-      const allowed = new Map(scene.actions.map(a => [a.id, a]));
+      const allowed = new Map(scene.actions.map(a => [a.id, a])), rest = remainderAction(scene);
       const available = new Map(rows.map(r => [r.key, r.weight]));
-      for (const key of Object.keys(allocation)) {
-        if (!(available.get(key) > 0)) throw new Error('不可分配无权重手牌: ' + key);
-      }
       const main = new Map(), afterCheck = new Map();
-      let total = 0, assigned = 0, remaining = 0, complete = true;
-      for (const {key, weight} of rows) {
-        total += weight;
-        if (!weight) continue;
-        const parts = Object.prototype.hasOwnProperty.call(allocation, key) ? allocation[key] : [];
-        if (!Array.isArray(parts)) throw new Error('动作分配须为数组: ' + key);
-        // Compensated sum for decimal frequencies; do not treat a tiny unassigned
-        // hand as complete just because its contribution rounds out of the total.
-        let sum = 0, compensation = 0;
+      const total = rows.reduce((sum,r) => sum + r.weight,0);
+      let assigned = 0;
+      for (const [key,parts] of Object.entries(allocation)) {
+        const combos = available.get(key);
+        if (!combos) throw new Error('手牌不在范围内: ' + key);
+        if (!Array.isArray(parts) || !parts.length || parts.length > 2 ||
+            (parts.length === 2 && (parts[0]?.action === rest || parts[1]?.action !== rest))) {
+          throw new Error('只能选择一个策略，其余组合自动分配: ' + key);
+        }
+        let sum = 0;
         for (const p of parts) {
           if (!p || !ACTIONS.has(p.action) || !allowed.has(p.action)) throw new Error('非法动作: ' + key);
+          if (!Number.isInteger(p.count) || p.count <= 0 || p.count > combos) throw new Error('非法组合数: ' + key);
           const spec = allowed.get(p.action);
+          let to;
           if (SIZED.has(p.action)) {
-            if (!Number.isFinite(spec.min) || !Number.isFinite(spec.max) || spec.min <= 0 || spec.max < spec.min || !Number.isFinite(p.to) || p.to <= 0 ||
-                !almost(p.to * 10, Math.round(p.to * 10)) ||
-                (p.to < spec.min && !almost(p.to, spec.min)) || (p.to > spec.max && !almost(p.to, spec.max))) throw new Error('非法尺度: ' + key);
+            if (!Number.isFinite(spec.min) || !Number.isFinite(spec.max) || !Number.isFinite(p.to) ||
+                !almost(p.to * 10, Math.round(p.to * 10))) throw new Error('非法尺度: ' + key);
+            to = Math.round(p.to * 10) / 10;
+            if (to <= 0 || to < spec.min || to > spec.max) throw new Error('非法尺度: ' + key);
           } else if ('to' in p) throw new Error('该动作不接受尺度: ' + key);
-          if (!Number.isFinite(p.pct) || p.pct < 0 || p.pct > 100 && !almost(p.pct, 100)) throw new Error('非法百分比: ' + key);
-          const add = p.pct - compensation, next = sum + add;
-          compensation = (next - sum) - add; sum = next;
-          if (sum > 100 && !almost(sum, 100)) throw new Error('手牌分配超过 100%: ' + key);
-        }
-        const full = almost(sum, 100), fraction = full ? 1 : sum / 100;
-        if (!full) complete = false;
-        assigned += weight * fraction; remaining += weight * (1 - fraction);
-        for (const p of parts) {
-          const w = weight * (p.pct / (full ? sum : 100));
-          const to = SIZED.has(p.action) ? Math.round(p.to * 10) / 10 : undefined;
+          sum += p.count;
           if (p.action.startsWith('check-')) {
-            addWeight(main, 'check', undefined, w); addWeight(afterCheck, p.action, to, w);
-          } else addWeight(main, p.action, to, w);
+            addWeight(main, 'check', undefined, p.count); addWeight(afterCheck, p.action, to, p.count);
+          } else addWeight(main, p.action, to, p.count);
         }
+        if (sum !== combos) throw new Error('组合数与到达范围不符: ' + key);
+        assigned += sum;
       }
-      const checkWeight = main.has('check') ? main.get('check').weight : 0;
-      return {total, assigned, remaining, complete: total > 0 && complete, byAction: distribution(main, total),
-        checkWeight, conditional: distribution(afterCheck, checkWeight)};
+      return {total, assigned, remaining:total-assigned, complete:total > 0 && assigned === total,
+        byAction:[...main.values()], checkWeight:main.get('check')?.weight || 0, conditional:[...afterCheck.values()]};
     }
 
-    // Match only; unlike an equity parser this never supplies a default range or
-    // silently assigns a percentage. Invalid tokens fail closed for batch editing.
+    // Match only; invalid tokens fail closed for batch editing.
     function matchRange(expr, rows) {
       if (typeof expr !== 'string' || !expr.trim()) return [];
       const keys = rows.filter(r => r.weight > 0).map(r => r.key);
@@ -8649,19 +8815,45 @@ window.RB = (() => {
       return keys.filter(k => selected.has(k));
     }
 
-    module.exports = { buildRange, summarize, matchRange };
+    module.exports = { buildRange, summarize, matchRange, remainderAction };
     return module.exports;
   })();
   modules['./range-builder-workbench'] = (() => {
     const module = {exports:{}};
     const {positions,scenarios,makeScene} = require('./range-builder-scene');
-    const {buildRange,summarize,matchRange} = require('./range-builder-strategy');
+    const {buildRange,summarize,matchRange,remainderAction} = require('./range-builder-strategy');
 
     function requestId() {
       if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
       return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c => {
         const v = Math.floor(Math.random()*16); return (c === 'x' ? v : (v&3)|8).toString(16);
       });
+    }
+
+    function reachLabel(weight) {
+      const count = Math.round(weight);
+      return count ? String(count) : '';
+    }
+
+    // 仅合并展示，保留原始座位和行动供范围计算、点评使用。
+    function tableView(scene, position) {
+      const players = [], folded = [];
+      for (const p of scene.players) {
+        if (p.folded) folded.push(position(p.pos));
+        else players.push({...p,label:position(p.pos),hero:p.pos === scene.config.hero});
+      }
+      function streetTurns(street, format) {
+        const actions = scene.line.filter(a => a.street === street), turns = [];
+        for (let i = 0; i < actions.length; i++) {
+          const a = actions[i];
+          if (a.action !== 'fold') { turns.push(format(a)); continue; }
+          const seats = [position(a.pos)];
+          while (actions[i+1]?.action === 'fold') seats.push(position(actions[++i].pos));
+          turns.push(seats.join('、') + ' 弃牌');
+        }
+        return turns;
+      }
+      return {players,folded:folded.join('、'),streetTurns};
     }
 
     function createWorkbench() {
@@ -8696,18 +8888,65 @@ window.RB = (() => {
           if (!w.scene) throw Error('请先出题');
           const keys = w.targets(expr);
           if (!keys.length) throw Error('当前进入范围中没有匹配的手牌');
-          const next = {...w.allocation};
-          for (const key of keys) {
-            if (mix.length) next[key] = mix.map(m => ({...m})); else delete next[key];
+          const next = {...w.allocation}, selected = new Set(keys);
+          for (const row of w.rows) {
+            if (!selected.has(row.key)) continue;
+            const parts = typeof mix === 'function' ? mix(row) : mix;
+            if (parts.length) next[row.key] = parts.map(m => ({...m})); else delete next[row.key];
           }
           const updated = summarize(w.scene,w.rows,next);
           changed(); w.allocation = next; w.comment = ''; stats = updated;
           return keys.length;
         },
+        remainderAction() {
+          return remainderAction(w.scene);
+        },
+        strategy(row) {
+          const first = w.allocation[row.key]?.[0];
+          if (!first) return null;
+          const total = row.weight;
+          const count = first.action === w.remainderAction() ? 0 : first.count;
+          return {action:first.action,to:first.to,count,total};
+        },
+        selection(expr) {
+          const selected = w.targets(expr), keys = new Set(selected);
+          const rows = w.rows.filter(r => keys.has(r.key)), sizes = rows.map(r => r.weight);
+          const limit = rows.length ? Math.min(...sizes) : 0;
+          // 选区内组合数不同，空值代表每手全部，不把大格的组数套给小格。
+          const defaultCount = sizes.every(n => n === limit) ? String(limit) : '';
+          const plans = rows.map(w.strategy), first = plans[0];
+          const allFull = plans.every(p => p && p.count === p.total);
+          const mixed = plans.some(p => p?.action !== first?.action || p?.to !== first?.to || (!allFull && p?.count !== first?.count));
+          const saved = mixed ? null : first;
+          const spec = w.scene.actions.find(a => a.id === saved?.action) || null;
+          return {selected,mixed,limit,defaultCount,total:sizes.reduce((sum,n) => sum+n,0),spec,
+            count:saved && !allFull ? String(saved.count) : defaultCount,to:String(saved?.to ?? '')};
+        },
+        presetSize(spec,fraction) {
+          const s = w.scene, hero = s.players.find(p => p.pos === s.config.hero);
+          const response = spec.id === 'check-raise' ? s.responseBet : 0, call = response || s.toCall;
+          const size = hero.paid + call + (s.pot + response + call) * fraction;
+          return Math.max(spec.min,Math.min(spec.max,Math.round(size*10)/10));
+        },
+        applyStrategy(expr,action,count,to) {
+          const rest = w.remainderAction(), spec = w.scene.actions.find(a => a.id === action);
+          if (!spec) throw Error('请选择一个可用策略。');
+          if (spec.min != null && count !== 0 && (!Number.isFinite(to) || to < spec.min || to > spec.max || !Number.isInteger(to*10))) {
+            throw Error(`尺度须在 ${spec.min}–${spec.max} BB 之间，精确至 0.1 BB。`);
+          }
+          return w.apply(expr,row => {
+            const total = row.weight, n = count ?? total;
+            if (!Number.isInteger(n) || n < 0 || n > total) throw Error(`${row.key} 的组合数须为 0–${total} 的整数。`);
+            if (!n || action === rest) return [{action:rest,count:total}];
+            const part = {action,count:n};
+            if (to != null) part.to = to;
+            return n === total ? [part] : [part,{action:rest,count:total - n}];
+          });
+        },
         stats() { return stats; },
         request(kind) {
           if (kind !== 'question' && kind !== 'review') throw Error('未知操作');
-          if (kind === 'review' && !stats?.complete) throw Error('每手有效牌须分配至 100% 后才能点评');
+          if (kind === 'review' && !stats?.complete) throw Error('每手有效牌都须应用策略后才能点评');
           const rev = revision, attempt = ++serial;
           const payload = {config:{...w.config},requestId:operationIds[kind] || (operationIds[kind]=requestId())};
           if (kind === 'review') Object.assign(payload,{seed:w.scene.seed,board:w.scene.board.slice(),allocation:w.allocation});
@@ -8728,7 +8967,7 @@ window.RB = (() => {
       };
       return w;
     }
-    module.exports = {createWorkbench};
+    module.exports = {createWorkbench,reachLabel,tableView};
     return module.exports;
   })();
   return modules['./range-builder-workbench'];
@@ -8736,7 +8975,7 @@ window.RB = (() => {
 // END RANGE BUILDER SHARED
 
 /* ----- Tab switching ----- */
-let currentTool = 'rankings';
+let currentTool = 'knowledge';
 document.querySelectorAll('.tools-tabs button').forEach(btn => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.tools-tabs button').forEach(b => b.classList.remove('active'));
@@ -9425,16 +9664,12 @@ function normalizePosKey(p) {
   return POS_ALIAS[k] || k;
 }
 
-/** 六人实战桌的固定座位环。 */
-function buildSeatRing() {
-  return [
-    { key:'utg', angle: 90  },
-    { key:'hj',  angle: 30  },
-    { key:'co',  angle:-30  },
-    { key:'btn', angle:-90  },
-    { key:'sb',  angle: 210 },
-    { key:'bb',  angle: 150 },
-  ];
+/** 从正下方起顺时针编号。顺序模式固定玩家，其他模式沿用 BTN 在下的布局。 */
+function buildSeatRing(heroPos) {
+  const bottom = AB_POSITIONS_6MAX.indexOf(heroPos || 'btn');
+  // 窄屏改用两行三列时按 DOM 顺序摆放，英雄仍在下排中央。
+  const slots = heroPos ? [2,3,4,1,0,5] : [3,4,5,0,1,2];
+  return slots.map(slot => ({key:AB_POSITIONS_6MAX[(bottom + slot) % 6], angle:-90 - slot * 60}));
 }
 
 /** Parse free-text villainAction into a list of {pos, action, amount}. */
@@ -9488,8 +9723,8 @@ function parseVillainActions(text) {
  * @returns {string} HTML 字符串
  */
 function renderBattleTable(s, overridePot, liveSeats) {
-  const seats = buildSeatRing();
   const posKey = normalizePosKey(s.position);
+  const seats = buildSeatRing(liveSeats && abIsSequential() ? posKey : null);
   const actions = liveSeats ? [] : parseVillainActions(s.villainAction);
   const stackBB = Number(s.stackBB) || 100;
 
@@ -12517,6 +12752,11 @@ function _calcSampleCount(id) {
   const el = name => document.getElementById('rb' + name);
   const node = (tag, text) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; return e; };
   const btn = (text, fn) => { const e = node('button', text); e.type = 'button'; e.onclick = fn; return e; };
+  const cardBtn = (card, fn, prefix = '') => {
+    const b = btn(prefix + abCardLabel(card), fn);
+    b.dataset.card = card;
+    return b;
+  };
   const options = (select, ids, label, value) => { select.replaceChildren(...ids.map(id => new Option(label(id), id))); select.value = value; };
   const fmt = n => Number(n.toFixed(3)).toString();
   const street = {preflop:'翻前', flop:'翻牌', turn:'转牌', river:'河牌'};
@@ -12528,7 +12768,7 @@ function _calcSampleCount(id) {
   const status = msg => { el('Status').textContent = msg; };
   const guard = fn => { try { fn(); } catch (e) { status(e.message); } };
   let w, source = '', dirty = false, boardDraft, slot = 0;
-  let selected = new Set(), freshGrid = true;
+  let selected = new Set(), freshGrid = true, spec, defaultCount = '';
 
   function configUI() {
     const c = w.config;
@@ -12553,32 +12793,134 @@ function _calcSampleCount(id) {
     el('Scene').hidden = false; el('View').value = 'weight';
     el('Node').textContent = `${source} · ${street[c.street]} ${c.kind.toUpperCase()} · 轮到 ${pos(c.hero)} · 底池 ${s.pot} BB · 待跟 ${s.toCall} BB`;
     el('Focus').textContent = w.focus ? '训练重点：' + w.focus : '无前注 · 小盲 / 大盲 0.5 / 1 BB';
-    el('Table').replaceChildren(...s.players.map(p => {
-      const seat = node('div'), hero = p.pos === c.hero;
-      seat.classList.toggle('rb-hero', hero); seat.classList.toggle('rb-folded', p.folded);
-      seat.append(node('strong', pos(p.pos) + (hero ? ' · 英雄行动' : p.folded ? ' · 已弃牌' : ' · 在局')), node('span', `后手 ${p.stack} BB`), node('span', `本街投入 ${p.paid} BB`));
+    const {players,folded,streetTurns} = window.RB.tableView(s,pos);
+    el('Table').replaceChildren(...players.map(p => {
+      const seat = node('div');
+      seat.classList.toggle('rb-hero',p.hero);
+      seat.append(node('strong',p.label + (p.hero ? ' · 英雄行动' : ' · 在局')), node('span', `后手 ${p.stack} BB`), node('span', `本街投入 ${p.paid} BB`));
       return seat;
     }));
+    if (folded) {
+      const summary = node('span',folded + ' 已弃牌');
+      summary.className = 'rb-folded'; el('Table').append(summary);
+    }
     el('Line').replaceChildren(...Object.keys(street).slice(0,Object.keys(street).indexOf(c.street)+1).map(st => {
-      const log = s.line.filter(x => x.street === st).map(x => `${pos(x.pos)} ${verb[x.action] || x.action}${['check','fold'].includes(x.action) ? '' : '至 ' + x.to + ' BB'}（池 ${x.pot}）`);
+      const log = streetTurns(st,x => `${pos(x.pos)} ${verb[x.action] || x.action}${x.action === 'check' ? '' : '至 ' + x.to + ' BB'}（池 ${x.pot}）`);
       if (st === c.street) log.push(pos(c.hero) + ' 待行动');
       return node('div', `${street[st]}：${log.join(' → ')}`);
     }));
-    el('Board').replaceChildren(...s.board.map((card,i) => btn(abCardLabel(card), () => {
+    el('Board').replaceChildren(...s.board.map((card,i) => cardBtn(card, () => {
       boardDraft = s.board.slice(); drawPicker(i); el('Picker').showModal();
     })));
     if (!s.board.length) el('Board').textContent = '未发牌';
-    el('Legal').textContent = '本节点合法动作：' + s.actions.map(a => a.label).join('、');
-    dirty = false; setTarget('*'); drawRange(); drawStats();
+    el('Presets').replaceChildren(...s.actions.map(a => {
+      const row = node('label'), radio = node('input');
+      Object.assign(radio,{type:'radio',name:'rbPreset',value:a.id});
+      radio.onchange = () => { el('Multi').setAttribute('aria-pressed','false'); el('PaintStatus').textContent = ''; };
+      row.append(radio,a.label);
+      row.style.borderColor = color({action:a.id});
+      if (a.min != null) {
+        const input = node('input'), fixed = a.min === a.max;
+        Object.assign(input,{type:'number',min:a.min,max:a.max,step:0.1,value:a.min,readOnly:fixed});
+        input.dataset.action = a.id;
+        input.setAttribute('aria-label','预设'+a.label);
+        input.onfocus = () => { radio.checked = true; radio.onchange(); };
+        row.append(input, 'BB', node('small',fixed ? '固定首开' : `${a.min}–${a.max} BB`));
+      }
+      const total = node('strong');
+      total.dataset.total = a.id;
+      row.append(total);
+      return row;
+    }));
+    el('Multi').setAttribute('aria-pressed','false');
+    el('PaintStatus').textContent = '';
+    setTarget(''); drawRange(); drawStats();
+    ranked = rankCombos(s.board);
+    drawRanks();
   }
+
+  // 到达数按手牌取整，并未指定花色。只在换题或改牌时计算所有合法底牌的最佳五张。
+  let ranked = [];
+  function rankCombos(board) {
+    if (board.length < 3) return [];
+    const blocked = new Set(board), combos = [];
+    for (const row of w.rows) {
+      for (const cards of _handToCombos(row.key)) {
+        if (cards.some(card => blocked.has(card))) continue;
+        combos.push({row,cards,...abBestHandFrom7(cards,board)});
+      }
+    }
+    return combos.sort((a,b) => b.score - a.score);
+  }
+  function drawRanks() {
+    const list = el('RankList'), view = el('View').value, filter = el('RankFilter').checked;
+    el('Ranks').hidden = !ranked.length;
+    list.replaceChildren();
+    if (!ranked.length) return;
+    const labels = ['高牌','一对','两对','三条','顺子','同花','葫芦','四条','同花顺'];
+    const groups = new Map();
+    let total = 0;
+    for (const combo of ranked) {
+      if (filter && !combo.row[view]) continue;
+      const category = labels[Math.min(combo.cat,8)]; // 皇家同花顺列在同花顺首位
+      if (!groups.has(category)) groups.set(category,[]);
+      groups.get(category).push(combo);
+      total++;
+    }
+    el('RankCount').textContent = `${total} 组`;
+    el('RankHint').textContent = (filter ? `${view === 'entry' ? '街初' : '节点'}入围手牌的全部合法花色，不是到达数。` : '已扣除公共牌，按最佳五张从强到弱排列。') + '展开查看花色。';
+    for (const [category,combos] of groups) {
+      const group = node('details'), title = node('summary');
+      const keys = [...new Set(combos.map(c => c.row.key))];
+      group.dataset.category = category;
+      const preview = keys.slice(0,6).join('、') + (keys.length > 6 ? ' …' : '');
+      title.append(node('strong',category),node('span',preview),node('small',`${keys.length} 种 · ${combos.length} 组`));
+      group.append(title);
+      group.ontoggle = () => {
+        if (!group.open) return;
+        group.ontoggle = null;
+        if (keys.length > 6) {
+          const hands = node('div',keys.join('、'));
+          hands.className = 'rb-keys'; group.append(hands);
+        }
+        appendRankedHands(group,combos);
+      };
+      list.append(group);
+    }
+    list.scrollTop = 0;
+  }
+  function appendRankedHands(group,combos) {
+    // 同分并列；稳定排序保证相同分值下同一矩阵格的花色相邻。
+    let score, key, line;
+    for (const combo of combos) {
+      if (score !== combo.score) {
+        score = combo.score; key = null;
+        const heading = node('div',combo.desc);
+        heading.className = 'rb-score'; group.append(heading);
+      }
+      if (key !== combo.row.key) {
+        key = combo.row.key;
+        line = node('div'); line.className = 'rb-holes';
+        line.append(node('strong',key)); group.append(line);
+      }
+      const pair = node('span'); pair.className = 'rb-pair';
+      for (const card of combo.cards) {
+        const face = node('span',abCardLabel(card));
+        if (/[hd]$/.test(card)) face.className = 'rb-red';
+        pair.append(face);
+      }
+      line.append(pair);
+    }
+  }
+  el('RankFilter').onchange = drawRanks;
   function drawPicker(i) {
     slot = i;
     el('Preview').replaceChildren(...boardDraft.map((c,j) => {
-      const b = btn(`公共牌${j+1}：${abCardLabel(c)}`, () => drawPicker(j)); b.setAttribute('aria-pressed', j === i); return b;
+      const b = cardBtn(c, () => drawPicker(j), `公共牌${j+1}：`); b.setAttribute('aria-pressed', j === i); return b;
     }));
     el('Deck').replaceChildren(...exactChoices(boardDraft,i).map(c => {
-      const b = btn(c.label, () => { boardDraft[i] = c.card; drawPicker((i+1) % boardDraft.length); el('Preview').children[slot].focus(); });
-      b.disabled = c.disabled; b.dataset.card = c.card; b.classList.toggle('exact-red', c.red); b.setAttribute('aria-pressed', c.selected); return b;
+      const b = cardBtn(c.card, () => { boardDraft[i] = c.card; drawPicker((i+1) % boardDraft.length); el('Preview').children[slot].focus(); });
+      b.disabled = c.disabled; b.setAttribute('aria-pressed', c.selected); return b;
     }));
   }
   el('Redraw').onclick = () => { boardDraft = _drawCards(abBuildDeck(),boardDraft.length); drawPicker(0); };
@@ -12594,20 +12936,26 @@ function _calcSampleCount(id) {
   const desc = p => actionLabel(p.action) + (p.to == null ? '' : ` ${p.to} BB`);
   function drawRange() {
     const view = el('View').value, atNode = view === 'weight';
-    el('Legend').replaceChildren(document.createTextNode('绿色深浅为到达频率。节点分配后的色带宽度表示该手牌的动作频率；灰色为未分配。 '));
+    el('Legend').textContent = '绿底数字为四舍五入后的到达组合数，取整为 0 的手牌不在范围内。' +
+      (atNode ? '分配后显示「' + (w.remainderAction() === 'check' ? '下注' : '继续') + '组数/到达组数」，底部色条标记所选策略。 ' : '');
     if (atNode) for (const a of w.scene.actions) {
       const key = node('span', a.label); key.style.borderColor = color({action:a.id}); el('Legend').append(key);
     }
     el('Grid').replaceChildren(...w.rows.map(r => {
       const b = btn(r.key, () => toggleHand(r.key)); b.dataset.key = r.key;
       b.disabled = !atNode || !(r.weight > 0);
-      const mix = w.allocation[r.key] || [], reach = r.legal ? r[view]/r.legal : 0;
-      b.title = `${r.key} · 合法 ${r.legal} 组合 · 街初 ${fmt(r.entry)} · 节点 ${fmt(r.weight)} · ${mix.length ? mix.map(p => desc(p)+' '+p.pct+'%').join(' / ') : '未分配'}`;
-      b.style.background = reach > 0 ? `hsl(158 44% ${15 + 25*reach}%)` : 'var(--surface)';
+      const mix = w.allocation[r.key] || [], plan = atNode && w.strategy(r);
+      const label = plan ? `${plan.count}/${plan.total}` : window.RB.reachLabel(r[view]);
+      const applied = mix.map(p => `${desc(p)} ${p.count} 组`).join(' / ');
+      b.title = `${r.key} · 合法 ${r.legal} 组 · 街初 ${r.entry} 组 · 节点 ${r.weight} 组 · ${applied || '未分配'}`;
+      b.classList.toggle('rb-reached',r[view] > 0);
+      if (label) {
+        const text = node('span',label);
+        if (plan) text.className = 'rb-count';
+        b.append(text);
+      }
       if (atNode && mix.length) {
-        let end = 0;
-        const stops = mix.map(p => { const start = end; end += p.pct; return `${color(p)} ${start}% ${end}%`; });
-        stops.push(`var(--surface) ${end}% 100%`); b.style.background = `linear-gradient(to right,${stops.join(',')})`;
+        b.style.backgroundImage = `linear-gradient(${color(mix[0])},${color(mix[0])})`;
       }
       return b;
     }));
@@ -12615,105 +12963,188 @@ function _calcSampleCount(id) {
   }
   function highlight() {
     const atNode = el('View').value === 'weight';
+    el('Editor').disabled = el('Edit').disabled = !atNode || !selected.size;
     for (const b of el('Grid').children) b.setAttribute('aria-pressed', atNode && selected.has(b.dataset.key));
   }
+  // Capture the mouse on the starting button. A stationary click still opens its dialog.
+  const grid = el('Grid');
+  let paint = null, suppressClick = false;
+  grid.addEventListener('pointerdown', e => {
+    suppressClick = false;
+    const start = e.target.closest('button:enabled');
+    const radio = el('Presets').querySelector('input:checked');
+    if (!start || !radio || e.pointerType !== 'mouse' || e.button !== 0 || el('View').value !== 'weight') return;
+    const size = radio.parentElement.querySelector('input[type=number]');
+    paint = {start,id:e.pointerId,x:e.clientX,y:e.clientY,action:radio.value,to:size?.valueAsNumber,cells:new Set()};
+    start.setPointerCapture(e.pointerId);
+  });
+  function trackPaint(e) {
+    if (!paint || e.pointerId !== paint.id) return;
+    const {x,y,cells} = paint, dx = e.clientX-x, dy = e.clientY-y;
+    const distance = Math.hypot(dx,dy);
+    if (!cells.size && distance < 5) return;
+    // Sample between pointer events so a fast stroke doesn't skip intermediate hands.
+    const steps = Math.max(1,Math.ceil(distance/8));
+    for (let i=0;i<=steps;i++) {
+      const cell = document.elementFromPoint(x+dx*i/steps,y+dy*i/steps)?.closest('#rbGrid button:enabled');
+      if (cell && !cells.has(cell)) { cells.add(cell); cell.classList.add('rb-paint'); }
+    }
+    paint.x = e.clientX; paint.y = e.clientY;
+    el('PaintStatus').textContent = `${desc(paint)} · 划过 ${cells.size} 手牌，松开应用`;
+  }
+  function finishPaint(commit) {
+    if (!paint) return;
+    const {cells,action,to,start,id} = paint;
+    paint = null;
+    if (start.hasPointerCapture(id)) start.releasePointerCapture(id);
+    suppressClick = !commit || cells.size > 0;
+    if (!suppressClick) return;
+    for (const cell of cells) cell.classList.remove('rb-paint');
+    if (!commit) { el('PaintStatus').textContent = '已取消拖选。'; return; }
+    const expr = [...cells].map(b => b.dataset.key).join(', ');
+    try {
+      w.applyStrategy(expr,action,null,to);
+      setTarget(expr,true); drawRange(); drawStats(); status('');
+      el('PaintStatus').textContent = `已将${desc({action,to})}应用到 ${cells.size} 手牌。`;
+    } catch (err) { el('PaintStatus').textContent = err.message; }
+  }
+  grid.addEventListener('pointermove', trackPaint);
+  grid.addEventListener('pointerup', e => {
+    if (e.pointerId !== paint?.id) return;
+    trackPaint(e); finishPaint(true);
+  });
+  grid.addEventListener('lostpointercapture', e => { if (paint?.id === e.pointerId) finishPaint(false); });
+  window.addEventListener('blur', () => finishPaint(false));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') finishPaint(false); });
+  grid.addEventListener('click', e => { if (suppressClick && e.detail) e.stopPropagation(); },true);
   function toggleHand(key) {
+    if (el('Multi').getAttribute('aria-pressed') !== 'true') {
+      setTarget(key); openStrategy(); return;
+    }
     const keys = freshGrid ? new Set() : new Set(selected);
     if (!keys.delete(key)) keys.add(key);
     setTarget([...keys].join(', '));
   }
-  // Row order is presentation only: equal action/size frequencies form a common strategy.
-  const mixSignature = mix => JSON.stringify(mix.map(p => [p.action,p.to ?? null,p.pct]).sort());
+  function openStrategy() {
+    if (!selected.size || el('View').value !== 'weight') return;
+    el('StrategyTitle').textContent = `${selected.size === 1 ? [...selected][0] : '批量'} · 分配策略`;
+    el('Selection').textContent = el('Detail').textContent;
+    el('Actions').replaceChildren(...w.scene.actions.map(a => {
+      const preset = el('Presets').querySelector(`[data-action="${a.id}"]`);
+      const button = btn(preset ? `${a.label} ${preset.value || '—'} BB` : a.label, () => {
+        chooseAction(a.id,preset?.value); dirty = true;
+      });
+      button.dataset.action = a.id;
+      return button;
+    }));
+    setTarget(el('Expr').value,freshGrid);
+    el('Strategy').showModal();
+  }
+  el('Strategy').onclose = () => { dirty = false; };
+  el('Edit').onclick = openStrategy;
+  el('Multi').onclick = () => {
+    const preset = el('Presets').querySelector('input:checked');
+    if (preset) preset.checked = false;
+    el('PaintStatus').textContent = '';
+    el('Multi').setAttribute('aria-pressed',el('Multi').getAttribute('aria-pressed') !== 'true');
+    setTarget('');
+  };
   function setTarget(expr, fresh = expr.trim() === '*') {
     freshGrid = fresh; el('Expr').value = expr;
-    let error = '';
-    try { selected = new Set(w.targets(expr)); }
-    catch (e) { selected = new Set(); error = e.message; }
-    const keys = [...selected], first = w.allocation[keys[0]] || [];
-    const signature = mixSignature(first);
-    const mixed = keys.some(k => mixSignature(w.allocation[k] || []) !== signature);
-    if (!dirty) {
-      el('Mix').replaceChildren();
-      if (!mixed) (first.length ? first : [{action:w.scene.actions[0].id,pct:100}]).forEach(addPart);
+    const state = w.selection(expr), {selected:keys,limit,total,mixed} = state;
+    selected = new Set(keys);
+    const detail = !keys.length ? (expr.trim() ? '没有匹配的有效手牌。' : '请先点选手牌。') :
+      keys.length === 1 ? `${keys[0]} · 到达 ${limit} 组` : `已选 ${keys.length} 手牌 · 共 ${total} 组`;
+    el('Detail').textContent = detail + (mixed ? ' · 已有策略不同，应用后将覆盖所选手牌。' : '');
+    const count = el('Count');
+    defaultCount = state.defaultCount;
+    count.max = limit; count.disabled = false; count.value = state.count;
+    count.placeholder = defaultCount === '' ? '各自全部' : '';
+    el('Limit').textContent = !keys.length ? '' : defaultCount !== '' ? ` / ${limit} 组${keys.length > 1 ? '（每手）' : ''}` : `每手最多 ${limit} 组，留空用各自全部`;
+    chooseAction(state.spec?.id, state.to);
+    dirty = false;
+    highlight();
+  }
+  function chooseAction(id, to) {
+    const rest = w.remainderAction(), count = el('Count');
+    if (count.disabled) count.value = defaultCount;
+    spec = w.scene.actions.find(a => a.id === id);
+    for (const button of el('Actions').children) button.setAttribute('aria-pressed',button.dataset.action === id);
+    count.disabled = id === rest;
+    if (count.disabled) count.value = 0;
+    el('CountLabel').textContent = rest === 'check' ? '下注组合数' : '继续游戏的组合数';
+    el('Size').hidden = spec?.min == null || spec.min === spec.max;
+    if (spec?.min != null) {
+      el('SizeLabel').textContent = `${spec.label}（${spec.min}–${spec.max}）`;
+      Object.assign(el('To'),{min:spec.min,max:spec.max,value:to ?? spec.min});
     }
-    const r = keys.length === 1 && w.rows.find(r => r.key === keys[0]);
-    el('Detail').textContent = [`已选 ${keys.length} 手牌。`, r && `${r.key}：合法 ${r.legal} 组合，街初权重 ${fmt(r.entry)}，节点权重 ${fmt(r.weight)}。`,
-      mixed && '所选手牌的已有分配不同。', error || (!keys.length && (expr.trim() ? '没有匹配的有效手牌。' : '请选择手牌。'))].filter(Boolean).join(' ');
-    highlight(); updateApplyButtons();
+    el('Apply').disabled = !spec || !selected.size;
+    updateHint();
   }
-  function updateApplyButtons() {
-    el('Clear').disabled = !selected.size;
-    el('Apply').disabled = !selected.size || !el('Mix').childElementCount;
-    for (const b of el('Mix').querySelectorAll('.rb-quick')) b.disabled = !selected.size;
+  function updateHint() {
+    el('Feedback').textContent = '';
+    const count = el('Count'), rest = actionLabel(w.remainderAction());
+    let hint = '';
+    if (spec && count.disabled) hint = `所选手牌全部${rest}。`;
+    else if (selected.size && !validCount()) hint = `请输入 0–${count.max} 的整数。`;
+    else if (spec && defaultCount !== '') hint = `每手 ${count.value} 组${spec.label}${spec.min != null ? ' '+el('To').value+' BB' : ''}，${+defaultCount-count.valueAsNumber} 组${rest}。`;
+    else if (selected.size) hint = `其余组合自动${rest}。`;
+    if (w.scene.responseBet) hint += ` 过牌后假设对手下注 ${w.scene.responseBet} BB。`;
+    el('Hint').textContent = hint;
   }
-  function numeric(label, value, attrs) {
-    const wrap = node('label', label + ' '), input = node('input'); input.type = 'number';
-    Object.assign(input, attrs, {value}); wrap.append(input); return [wrap,input];
+  function validCount() {
+    const input = el('Count');
+    return input.validity.valid && (input.value !== '' || defaultCount === '');
   }
-  function addPart(part) {
-    const row = node('div'); row.className = 'rb-mix-row';
-    const action = node('select'); action.setAttribute('aria-label','动作');
-    options(action,w.scene.actions.map(a => a.id),actionLabel,part.action);
-    const [pctWrap,pct] = numeric('频率 %',part.pct,{min:0,max:100,step:'any'}); pct.className = 'rb-pct';
-    const sizeArea = node('span');
-    function sizeUI(to) {
-      sizeArea.replaceChildren(); const spec = w.scene.actions.find(a => a.id === action.value);
-      if (spec.min == null) return;
-      const [wrap,input] = numeric(`至 BB（${spec.min}–${spec.max}）`,to ?? spec.min,{min:spec.min,max:spec.max,step:'any'}); input.className = 'rb-to';
-      const [potWrap,potPct] = numeric('底池 %',50,{min:0,step:'any'});
-      const convert = btn('换算为 BB', () => guard(() => {
-        if (!(potPct.valueAsNumber > 0)) throw Error('请输入正的底池百分比。');
-        const s = w.scene, hero = s.players.find(p => p.pos === s.config.hero);
-        const response = spec.id === 'check-raise' ? s.responseBet : 0, call = response || s.toCall;
-        // Raise by X% of the pot AFTER calling, including a hypothetical opponent bet after checking.
-        input.value = Math.round(10*(hero.paid + call + (s.pot + response + call)*potPct.valueAsNumber/100))/10;
-        dirty = true; status(input.valueAsNumber < spec.min || input.valueAsNumber > spec.max ? '换算结果超出合法尺度，请调整后再应用。' : '尺度已换算；加注以跟注后的底池为基数。');
-      }));
-      sizeArea.append(wrap,' ',potWrap,' ',convert);
-    }
-    action.onchange = () => { dirty = true; sizeUI(); }; sizeUI(part.to);
-    const quick = btn('100% 分配', () => guard(() => applyMix([{...readPart(row,false),pct:100}]))); quick.className = 'rb-quick';
-    row.append(action,pctWrap,sizeArea,quick,btn('移除', () => { row.remove(); dirty = true; updateApplyButtons(); }));
-    el('Mix').append(row);
+  function presetSize(fraction) {
+    el('To').value = w.presetSize(spec,fraction);
+    dirty = true; updateHint();
   }
-  function readPart(row, withPct = true) {
-    const action = row.querySelector('select').value, pct = row.querySelector('.rb-pct').valueAsNumber;
-    if (withPct && (!Number.isFinite(pct) || pct <= 0 || pct > 100)) throw Error('每项频率必须大于 0 且不超过 100%。');
-    const p = {action,pct}, input = row.querySelector('.rb-to');
-    if (input) {
-      p.to = input.valueAsNumber;
-      if (!Number.isFinite(p.to) || !input.validity.valid) throw Error(`尺度须在 ${input.min}–${input.max} BB 之间。`);
-    }
-    return p;
+  function applyStrategy(clear) {
+    try {
+      const target = el('Expr').value.trim();
+      let hands;
+      if (clear) hands = w.apply(target,[]);
+      else {
+        if (!validCount()) throw Error(`组合数须为 0–${el('Count').max} 的整数。`);
+        const count = el('Count').value === '' ? null : el('Count').valueAsNumber;
+        const to = spec.min != null && count !== 0 ? el('To').valueAsNumber : undefined;
+        hands = w.applyStrategy(target,spec.id,count,to);
+      }
+      setTarget(target,true); drawRange(); drawStats();
+      el('Strategy').close();
+      status(clear ? `已清除 ${hands} 手牌的分配。` : `已应用策略至 ${hands} 手牌。`);
+    } catch (e) { el('Feedback').textContent = e.message; }
   }
-  function applyMix(parts) {
-    const target = el('Expr').value.trim(); if (!selected.size) throw Error('请选择有效的目标手牌。');
-    const count = w.apply(target,parts);
-    dirty = false; setTarget(target,true); drawRange(); drawStats(); status(parts.length ? `已应用分配至 ${count} 手牌。` : `已清除 ${count} 手牌的分配。`);
-  }
-  el('View').onchange = drawRange;
+  el('View').onchange = () => { drawRange(); if (el('RankFilter').checked) drawRanks(); };
   el('Expr').oninput = () => setTarget(el('Expr').value);
   el('All').onclick = () => setTarget('*');
   el('Random').onclick = () => { const keys = w.targets('*'); setTarget(keys[Math.floor(Math.random()*keys.length)] || ''); };
-  el('Mix').oninput = () => { dirty = true; };
-  el('Add').onclick = () => { addPart({action:w.scene.actions[0].id,pct:''}); dirty = true; updateApplyButtons(); };
-  el('Apply').onclick = () => guard(() => {
-    const parts = Array.from(el('Mix').children,row => readPart(row));
-    if (!parts.length) throw Error('请添加动作，或选择清除目标分配。');
-    applyMix(parts);
-  });
-  el('Clear').onclick = () => guard(() => applyMix([]));
+  el('Count').oninput = el('To').oninput = () => { dirty = true; updateHint(); };
+  el('HalfPot').onclick = () => presetSize(0.5);
+  el('Pot').onclick = () => presetSize(1);
+  el('Apply').onclick = () => applyStrategy(false);
+  el('Clear').onclick = () => applyStrategy(true);
   function drawStats() {
-    const stats = w.stats(), line = p => `${desc(p)}：${fmt(p.weight)} 组合（${fmt(p.pct)}%）`;
-    el('Stats').textContent = [`节点总权重 ${fmt(stats.total)} · 已分配 ${fmt(stats.assigned)}（${fmt(stats.assigned / stats.total * 100)}%） · 未分配 ${fmt(stats.remaining)} 组合（${fmt(stats.remaining / stats.total * 100)}%）`,...stats.byAction.map(line),stats.complete ? '每格已分配 100%，可请求点评。' : '未完成：请为每个有效格分配 100%。'].join('\n');
-    el('Conditional').textContent = w.scene.responseBet > 0 ? [`过牌后若对手下注 ${w.scene.responseBet} BB，以过牌范围 ${fmt(stats.checkWeight)} 组合为分母；若对手过牌则无须应对。`,...stats.conditional.map(line)].join('\n') : '';
+    const stats = w.stats(), line = p => `${desc(p)}：${fmt(p.weight)} 组`;
+    // 右侧按预置行动合并不同尺度；过牌后应对只匹配各自分支，不重复计算过牌总数。
+    const totals = new Map();
+    for (const {action,weight} of [...stats.byAction,...stats.conditional]) {
+      totals.set(action,(totals.get(action) || 0) + weight);
+    }
+    for (const label of el('Presets').querySelectorAll('[data-total]')) {
+      label.hidden = !stats.complete;
+      label.textContent = stats.complete ? `共 ${totals.get(label.dataset.total) || 0} 组` : '';
+    }
+    el('Stats').textContent = [`节点共 ${stats.total} 组 · 已分配 ${fmt(stats.assigned)} 组 · 未分配 ${fmt(stats.remaining)} 组`,...stats.byAction.map(line),stats.complete ? '全部手牌已分配，可请求点评。' : '请为每个有效格选择策略。'].join('\n');
+    el('Conditional').textContent = w.scene.responseBet > 0 ? [`过牌后若对手下注 ${w.scene.responseBet} BB，过牌范围共 ${fmt(stats.checkWeight)} 组；若对手过牌则无须应对。`,...stats.conditional.map(line)].join('\n') : '';
     el('Comment').textContent = w.comment || '';
   }
   async function model(kind) {
     let timer;
     try {
       if (kind === 'review' && dirty) throw Error('策略编辑尚未应用，请先应用分配。');
-      if (kind === 'review' && !w.stats().complete) throw Error('尚有未分配的手牌，请先完成每个有效格的 100% 分配。');
+      if (kind === 'review' && !w.stats().complete) throw Error('尚有未分配的手牌，请为每个有效格选择策略。');
       const request = w.request(kind), ctrl = new AbortController(); timer = setTimeout(() => ctrl.abort(),120000);
       el('Controls').disabled = true; status(kind === 'question' ? '模型出题中…' : '模型点评中…');
       const response = await fetch('/api/range-builder/'+kind,{method:'POST',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(request.payload),signal:ctrl.signal});
@@ -12748,7 +13179,7 @@ function _calcSampleCount(id) {
     slotsUI.forEach((button, i) => {
       const label = slots[i] ? abCardLabel(slots[i]) : '空位';
       button.textContent = slots[i] ? label : '＋';
-      button.classList.toggle('exact-red', /[hd]$/.test(slots[i]));
+      if (slots[i]) button.dataset.card = slots[i]; else delete button.dataset.card;
       button.setAttribute('aria-label', `${names[i]}：${label}`);
     });
   }
@@ -12764,7 +13195,7 @@ function _calcSampleCount(id) {
       const card = draft[index];
       button.textContent = `${shortNames[index]}：${card ? abCardLabel(card) : '空'}`;
       button.setAttribute('aria-pressed', String(index === i));
-      button.classList.toggle('exact-red', /[hd]$/.test(card));
+      if (card) button.dataset.card = card; else delete button.dataset.card;
     });
     deck.replaceChildren(...exactChoices(draft, i).map(choice => {
       const button = document.createElement('button');
@@ -12772,7 +13203,6 @@ function _calcSampleCount(id) {
       button.dataset.card = choice.card;
       button.textContent = choice.label;
       button.disabled = choice.disabled;
-      button.classList.toggle('exact-red', choice.red);
       button.setAttribute('aria-pressed', String(choice.selected));
       button.addEventListener('click', () => {
         draft[i] = choice.card;

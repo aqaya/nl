@@ -13,7 +13,6 @@ const plain = v => v !== null && typeof v === 'object' && !Array.isArray(v) && [
 const safeKeys = (v,keys) => plain(v) && exact(v,keys);
 const errors = {
   INPUT:'范围构建请求无效，请检查条件、牌面或完整分配。', CONFIG:'该位置无法形成所选行动线，请修改条件。',
-  OUTPUT:'模型未返回合规的题目或点评；未更改作答，可显式重新请求。',
   CONFLICT:'此请求编号已用于另一题或另一份分配，请使用新编号。',
   UNCERTAIN:'模型请求可能已计费但结果无法确认，请勿自动重新调用。',
   PENDING:'请求尚未确认，请稍后用原编号和原参数重试。',
@@ -23,6 +22,20 @@ function fail(code) {
   const e = new ExerciseError(code);
   if (errors[code]) e.message = errors[code];
   if (code === 'CONFLICT') e.retry = 'change';
+  throw e;
+}
+const outputReasons = {
+  TOKEN_LIMIT:'模型回复达到长度上限，结果被截断',
+  RESPONSE:'模型服务没有返回有效的最终文本',
+  JSON:'模型回复不是完整的 JSON',
+  FIELDS:'模型返回的字段不符合要求',
+  CHOICE:'模型未选中有效的候选行动线',
+  BOARD:'模型返回的公共牌数量、格式或去重校验未通过',
+  TEXT:'模型返回的训练重点或点评为空、过长或含不允许的字符'
+};
+function invalidOutput(reason) {
+  const e = new ExerciseError('OUTPUT');
+  e.message = `${outputReasons[reason]}（${reason}）。原作答已保留。`;
   throw e;
 }
 function tooLarge() {
@@ -59,14 +72,23 @@ function question(config,owner,rid) {
     if (config.kind === 'rfi') break; // Everyone before Hero must fold. No fictitious alternatives.
   }
   const n = sizes[config.street];
-  const prompt = `在给定条件下出一道范围构建题。选择最适合训练的真实候选行动线（按 seed 原样选择，不修改动作）。line 顺序为[街,位置,行动,本街总投入BB,行动后底池BB]。根据所选路线设计恰好 ${n} 张不同的当前可见公共牌（点数 2-9TJQKA、花色 shdc；翻前为空），以及与位置、尺度或牌面相关的中文训练重点，不给答案、不透露暗牌。只输出 JSON {"seed":整数,"board":[牌],"focus":"一句训练重点"}。\n` + JSON.stringify({config,candidates});
+  // Only the server needs the full seed. Short choices cannot change the legal line.
+  const options = candidates.map(({seed,...node},i) => ({choice:i+1,...node}));
+  const example = {choice:1,...(n && {board:['As','Kd','7c','6h','2s'].slice(0,n)}),focus:'一句中文训练重点'};
+  const boardRule = n ? `设计恰好 ${n} 张不同的公共牌，每张为点数 2-9TJQKA 加花色 shdc。` : '翻前不发公共牌，不输出 board。';
+  const prompt = `从候选行动线中选一道范围构建题，choice 只填候选编号（1 到 ${options.length}）。line 顺序为[街,位置,行动,本街总投入BB,行动后底池BB]。${boardRule}focus 用一句简短中文提示关注位置、尺度或牌面，不给答案，不透露暗牌。只输出一个 JSON 对象，不加解释或额外字段。格式示例：${JSON.stringify(example)}\n` + JSON.stringify({config,candidates:options});
   return {prompt,finish(v) {
-    if (!safeKeys(v,['seed','board','focus']) || !candidates.some(c => v.seed === c.seed) || !boardOK(v.board,n)) fail('OUTPUT');
-    const scene = makeScene(config,v.seed,v.board);
+    if (!plain(v)) invalidOutput('FIELDS');
+    if (candidates.length === 1 && !Object.hasOwn(v,'choice')) v = {...v,choice:1};
+    if (!n && v.board == null) v = {...v,board:[]};
+    if (!safeKeys(v,['choice','board','focus'])) invalidOutput('FIELDS');
+    if (!boardOK(v.board,n)) invalidOutput('BOARD');
+    const index = options.findIndex(c => c.choice === v.choice || String(c.choice) === v.choice);
+    if (index < 0) invalidOutput('CHOICE');
+    const scene = makeScene(config,candidates[index].seed,v.board);
     return {seed:scene.seed,board:scene.board,focus:publicString(v.focus,240)};
   }};
 }
-const rounded = n => Number(n.toPrecision(5));
 function review(config,b) {
   const allocation = b.allocation;
   // Bound shape before iterating. Do not serialize arbitrary nested client fields
@@ -75,10 +97,10 @@ function review(config,b) {
   if (keys.length > 169) fail('INPUT');
   for (const key of keys) {
     const parts = allocation[key];
-    if (!/^[2-9TJQKA]{2}[so]?$/.test(key) || !Array.isArray(parts) || !parts.length || parts.length > 128) fail('INPUT');
+    if (!/^[2-9TJQKA]{2}[so]?$/.test(key) || !Array.isArray(parts) || !parts.length || parts.length > 2) fail('INPUT');
     for (const p of parts) {
-      if (!plain(p) || !safeKeys(p,Object.hasOwn(p,'to') ? ['action','to','pct'] : ['action','pct']) ||
-          typeof p.action !== 'string' || p.action.length > 16 || !Number.isFinite(p.pct) ||
+      if (!plain(p) || !safeKeys(p,Object.hasOwn(p,'to') ? ['action','to','count'] : ['action','count']) ||
+          typeof p.action !== 'string' || p.action.length > 16 || !Number.isInteger(p.count) ||
           (Object.hasOwn(p,'to') && !Number.isFinite(p.to))) fail('INPUT');
     }
   }
@@ -87,33 +109,32 @@ function review(config,b) {
   let stats;
   try { stats = summarize(scene,rows,allocation); } catch { fail('INPUT'); }
   if (!stats.complete) fail('INPUT');
-  // Send every eligible hand and its unrounded answer, including mixed sizes.
-  // Repeated mixes share one dictionary entry (common for batch assignments).
+  // 相同的动作、组合数和尺度只发送一次。
   const policies = [], policyIds = new Map(), hands = [];
   for (const {key,entry,weight,legal} of rows) {
     if (!entry && !weight) continue;
     let policy = null;
     if (weight) {
-      const mix = allocation[key].map(p => p.to === undefined ? [p.action,p.pct] : [p.action,p.pct,p.to]);
+      const mix = allocation[key].map(p => p.to === undefined ? [p.action,p.count] : [p.action,p.count,p.to]);
       const text = JSON.stringify(mix);
       if (!policyIds.has(text)) { policyIds.set(text,policies.length); policies.push(mix); }
       policy = policyIds.get(text);
     }
-    hands.push([key,legal,rounded(entry),rounded(weight),policy]);
+    hands.push([key,legal,entry,weight,policy]);
   }
-  const distribution = list => list.map(x => [x.action,x.to ?? null,rounded(x.weight),rounded(x.pct)]);
+  const distribution = list => list.map(x => [x.action,x.to ?? null,x.weight]);
   const data = {config,seed:b.seed,board:scene.board,pot:scene.pot,toCall:scene.toCall,responseBet:scene.responseBet,
     players:scene.players.map(p=>[p.pos,p.stack,p.paid,p.folded]),line:history(scene),actions:scene.actions,
-    total:rounded(stats.total),byAction:distribution(stats.byAction),checkWeight:rounded(stats.checkWeight),conditional:distribution(stats.conditional),policies,hands};
-  const prompt = '点评这份完整的范围构建作答。BB 单位；players=[位置,后手,本街投入,已弃牌]；line=[街,位置,动作,本街总投入,动作后底池]。hands=[手牌,未阻挡组合数,街初加权组合数,节点加权组合数,策略下标（0起）]；policies 每项为该牌全部[动作,百分比,可选目标总额]。byAction/conditional=[动作,目标或null,组合权重,百分比]；过牌后面对 responseBet 的条件分布以 checkWeight 为分母，不重复累计。教学范围不是求解器解。仅用已见行动与牌面，结合具体手牌的实际分配、尺度、价值/诈唬与阻挡给出可执行的中文调整建议。不指定对手暗牌、不编造精确 GTO 频率或 EV。只输出 JSON {"comment":"简短点评"}。\n' + JSON.stringify(data);
+    total:stats.total,byAction:distribution(stats.byAction),checkWeight:stats.checkWeight,conditional:distribution(stats.conditional),policies,hands};
+  const prompt = '点评这份完整的范围构建作答。BB 单位；players=[位置,后手,本街投入,已弃牌]；line=[街,位置,动作,本街总投入,动作后底池]。hands=[手牌,未阻挡组合数,街初组合数,节点组合数,策略下标（0起）]；policies 每项为该牌全部[动作,组合数,可选目标总额]。byAction/conditional=[动作,目标或null,组合数]；过牌后面对 responseBet 的应对组合共 checkWeight 组，不重复累计。请按整数组合数点评，不使用频率或百分比。教学范围不是求解器解。仅用已见行动与牌面，结合具体手牌的实际分配、尺度、价值/诈唬与阻挡给出可执行的中文调整建议。不指定对手暗牌、不编造精确 GTO 频率或 EV。只输出 JSON {"comment":"简短点评"}。\n' + JSON.stringify(data);
   if (Buffer.byteLength(prompt) > 24 * 1024) tooLarge(); // never truncate individual hands
   return {prompt,finish(v) {
-    if (!safeKeys(v,['comment'])) fail('OUTPUT');
+    if (!safeKeys(v,['comment'])) invalidOutput('FIELDS');
     return {comment:publicString(v.comment,1500)};
   }};
 }
 function publicString(v,max) {
-  if (typeof v !== 'string' || !v.trim() || v.length > max || /[<>\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(v)) fail('OUTPUT');
+  if (typeof v !== 'string' || !v.trim() || v.length > max || /[<>\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(v)) invalidOutput('TEXT');
   return v.trim();
 }
 function createRangeBuilder(model,once = (_owner,_prompt,_id,run) => run()) {
@@ -122,9 +143,10 @@ function createRangeBuilder(model,once = (_owner,_prompt,_id,run) => run()) {
     const task = verb === 'question' ? question(config,owner,rid) : review(config,b);
     return once(owner,task.prompt,rid,async () => {
       const text = await model(owner,task.prompt,rid);
-      if (typeof text !== 'string' || Buffer.byteLength(text) > 8192) fail('OUTPUT');
+      if (typeof text !== 'string' || Buffer.byteLength(text) > 8192) invalidOutput('RESPONSE');
       let obj;
-      try { obj = JSON.parse(text); } catch { fail('OUTPUT'); }
+      const json = text.trim().match(/^```(?:json)?\s*(\{[\s\S]*\})\s*```$/i)?.[1] ?? text;
+      try { obj = JSON.parse(json); } catch { invalidOutput('JSON'); }
       return task.finish(obj);
     });
   };
@@ -142,7 +164,7 @@ function desktopRangeBuilder(model) {
     if (previous) { if (previous.fp !== fp) fail('CONFLICT'); return previous.result; }
     if (ops.size >= 128 || count >= 32) fail('CAPACITY');
     const result = Promise.resolve().then(run).catch(e => {
-      if (e instanceof ExerciseError) fail(e.code);
+      if (e instanceof ExerciseError) throw e;
       fail('UNCERTAIN');
     });
     ops.set(key,{owner,id,fp,result,until:now+ttl});
@@ -162,7 +184,11 @@ function desktopRangeBuilder(model) {
 function cloudRangeBuilder(db,ai) {
   return createRangeBuilder(async (owner,prompt,requestId) => {
     try { return (await ai(db,owner,{kind:'range-builder',requestId,prompt})).text; }
-    catch (e) { fail(({AI_CONFLICT:'CONFLICT',AI_QUOTA:'QUOTA',AI_OFFLINE:'OFFLINE',AI_OUTPUT:'OUTPUT',AI_UNAVAILABLE:'UPSTREAM',AI_UNCERTAIN:'UNCERTAIN'})[e?.code] || 'PENDING'); }
+    catch (e) {
+      if (e?.code === 'AI_TOKEN_LIMIT') invalidOutput('TOKEN_LIMIT');
+      if (e?.code === 'AI_OUTPUT') invalidOutput('RESPONSE');
+      fail(({AI_CONFLICT:'CONFLICT',AI_QUOTA:'QUOTA',AI_OFFLINE:'OFFLINE',AI_UNAVAILABLE:'UPSTREAM',AI_UNCERTAIN:'UNCERTAIN'})[e?.code] || 'PENDING');
+    }
   });
 }
 module.exports = {desktopRangeBuilder,cloudRangeBuilder};

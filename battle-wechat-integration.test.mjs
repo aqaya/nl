@@ -151,11 +151,47 @@ test('expired cached credentials and late successful responses after logout are 
   const reading=service.api('account');await wait;await service.logout();env.owner='B';const b=await service.login();release();
   await assert.rejects(reading,unauthorized);assert.notEqual(a.account,b.account);assert.equal(service.currentTag(),b.account);
 });
-for (const trigger of ['foreground','settings']) test(`${trigger} repairs a server-owned archive without replaying the local queue`,async () => {
-  const {env,service,live,page,rows,storage,wx}=setup(), notices=[];let app;
-  wx.showModal=o=>notices.push(o.content);
+function launchApp({wx,service,live}) {
+  let app;
   new Function('App','wx','require',source('app.js'))(o=>{app=o;},wx,path=>path.endsWith('service')?service:path.endsWith('live')?live:{cloudEnv:'test'});
-  app.onLaunch(); await app.onShow();assert.deepEqual(env.calls,[]);assert.equal(env.wxLogins,0);
+  app.onLaunch();
+  return app;
+}
+test('未登录冷启动只提示一次，暂不登录提示限制，去登录跳转账号页而不自动授权',async()=>{
+  for (const confirm of [false,true]) {
+    const h=setup(), {wx,env}=h, dialogs=[], toasts=[], routes=[];
+    wx.showModal=o=>dialogs.push(o); wx.showToast=o=>toasts.push(o.title); wx.navigateTo=o=>routes.push(o.url);
+    const app=launchApp(h);
+    await app.onShow({path:'pages/analysis/index'});
+    assert.equal(dialogs.length,1);
+    assert.match(dialogs[0].content,/云端对战.*模型出题.*需要登录.*范围分析.*本地训练/);
+    dialogs[0].success({confirm});
+    await app.onShow(); env.reconnect({isConnected:true});
+    assert.equal(dialogs.length,1); assert.equal(env.wxLogins,0); assert.deepEqual(env.calls,[]);
+    assert.deepEqual(routes,confirm?['/pages/data/account']:[]);
+    assert.deepEqual(toasts,confirm?[]:['未登录，部分功能不可使用']);
+  }
+});
+test('已有会话或直接进入账号页不弹登录提示，未配置云服务仍可使用本地工具',async()=>{
+  for (const mode of ['session','account','offline']) {
+    const h=setup(), {wx,env,service}=h, toasts=[];
+    wx.showModal=()=>assert.fail('不应提示重复登录'); wx.showToast=o=>toasts.push(o.title);
+    if(mode==='session') await service.login();
+    if(mode==='offline') wx.cloud=null;
+    const app=launchApp(h);
+    await app.onShow({path:mode==='account'?'pages/data/account':'pages/analysis/index'});
+    assert.equal(env.wxLogins,mode==='session'?1:0);
+    assert.deepEqual(toasts,mode==='offline'?['云服务未配置，仅可使用本地功能']:[]);
+    if(mode==='session') assert.deepEqual(env.calls.map(c=>c.route),['login','session','table-get']);
+    else assert.deepEqual(env.calls,[]);
+  }
+});
+for (const trigger of ['foreground','settings']) test(`${trigger} repairs a server-owned archive without replaying the local queue`,async () => {
+  const h=setup(), {env,service,live,page,rows,storage,wx}=h, notices=[];
+  wx.showModal=o=>notices.push(o.content);
+  const app=launchApp(h);
+  await app.onShow();assert.deepEqual(env.calls,[]);assert.equal(env.wxLogins,0);
+  assert.match(notices.shift(),/需要登录/);
   const {account}=await service.login(), stale=settlement(), key=`poker:pending:${account}:${stale.handId}`;
   storage.set(key,stale);
   const {version,hand}=await service.api('table-start',{version:'',requestId:arena.uuid(),stack:100,seatMode:'utg'});
@@ -184,6 +220,125 @@ test('entry point authenticates without injecting a model catalog and redacts SD
   assert.deepEqual(await exp.main({route:'session',account,token}),{ok:true,data:{account}});
   const wrong=await exp.main({route:'stats',account:'someone-else',token}); assert.equal(wrong.status,401);
   env.dbDown=true; const error=await exp.main({route:'session',account,token});assert.equal(error.status,503);assert.doesNotMatch(error.error,/private-diagnostics/);
+});
+test('云函数锁定微信 SDK 的 XML 依赖，避免 Node 16 加载要求 Node 22 的 sax 2.x',()=>{
+  const dir=new URL('./wechat/cloudfunctions/poker/',import.meta.url);
+  const read=name=>JSON.parse(readFileSync(new URL(name,dir),'utf8'));
+  const {packages}=read('package-lock.json'), {dependencies}=read('package.json');
+  assert.deepEqual(packages[''].dependencies,dependencies);
+  assert.equal(packages['node_modules/wx-server-sdk'].version,dependencies['wx-server-sdk']);
+  assert.match(dependencies.sax,/^1\.\d+\.\d+$/);
+  const sax=Object.entries(packages).filter(([path])=>path.endsWith('/sax'));
+  assert.deepEqual(sax.map(([path,pkg])=>[path,pkg.version]),[['node_modules/sax',dependencies.sax]]);
+});
+test('poker 入口隔离 SDK 和业务模块启动失败，只返回脱敏阶段码，恢复后重新校验身份',async t=>{
+  const entry=new URL('./wechat/cloudfunctions/poker/index.js',import.meta.url),req=createRequire(entry);
+  const logs=[];
+  for (const level of ['info','error']) t.mock.method(console,level,(...args)=>logs.push(args.join(' ')));
+  for (const stage of ['SDK_LOAD','SDK_INIT','WX_CONTEXT','MODULES']) {
+    let fail=true, loads=0, ctx={OPENID:'A'};
+    const check=at=>{if(fail && stage===at) throw Object.assign(Error('private-path'),{code:'MODULE_NOT_FOUND'});};
+    const cloud={init(){check('SDK_INIT');},getWXContext(){check('WX_CONTEXT');return ctx;},database:()=>({})};
+    const exp={};
+    new Function('exports','require',readFileSync(entry,'utf8'))(exp,path=>{
+      loads++; if(path==='wx-server-sdk'){check('SDK_LOAD');return cloud;}
+      check('MODULES');return req(path);
+    });
+    assert.equal(loads,0);
+    const res=await exp.main({route:'session',token:'private-token'});
+    assert.equal(res.status,503); assert.equal(res.code,'BOOT_'+stage); assert.ok(res.error.includes(res.code));
+    assert.doesNotMatch(JSON.stringify(res),/private/);
+    await assert.rejects(exp.main({Type:'Timer',TriggerName:'pokerCoach'}),{message:res.code});
+    fail=false; assert.equal((await exp.main({route:'session'})).status,401);
+    const afterBoot=loads; ctx={}; assert.match((await exp.main({route:'session'})).error,/未取得微信身份/);
+    assert.equal(loads,afterBoot);
+  }
+  assert.ok(logs.some(line=>line.includes('POKER_BOOT READY')));
+  assert.doesNotMatch(logs.join(' '),/private/);
+});
+test('游客可主动检查云连接，不自动登录、不读取账号数据、不开放模型权限',async()=>{
+  const {env,service,page,storage,rows}=setup();
+  const p=page('tools/pages/builder/index'); p.onLoad(); p.onShow();
+  assert.deepEqual(env.calls,[]);
+  await p.checkCloud();
+  assert.equal(p.data.error,''); assert.match(p.data.cloudCheck,/连接正常.*未登录/);
+  assert.equal(p.data.cloudGuest,true); assert.equal(service.currentTag(),'');
+  await p.modelQuestion(); assert.match(p.data.error,/请先.*登录/);
+  assert.deepEqual(env.calls,[{route:'session',input:{}}]);
+  assert.equal(env.wxLogins,0); assert.equal(storage.size,0); assert.equal(rows.size,0);
+  env.owner=''; await p.checkCloud();
+  assert.match(p.data.error,/未取得微信身份/); assert.equal(p.data.cloudCheck,'');
+  env.online=false; await p.checkCloud();
+  assert.match(p.data.error,/云连接检查：无法连接云服务/); assert.equal(p.data.cloudCheck,'');
+  env.online=true; env.owner='A'; await service.login(); await p.checkCloud();
+  assert.match(p.data.cloudCheck,/登录校验通过/); assert.equal(p.data.cloudGuest,false);
+});
+test('云连接检查强制验证会话，不调用模型；连接异常只显示阶段、公开说明和编号',async()=>{
+  const {wx,service,env,page}=setup(); await service.login();
+  const p=page('tools/pages/builder/index'); p.onLoad(); p.onShow();
+  await p.checkCloud(); assert.match(p.data.cloudCheck,/登录校验通过/);
+  assert.deepEqual(env.calls.map(c=>c.route),['login','session']);
+  const id='3842dcc6-2943-4e98-b74d-774756f1a4cd', calls=[];
+  let detail;
+  wx.cloud.callFunction=async ({data})=>{
+    calls.push(data);
+    throw {errCode:-504002,errMsg:`cloud.callFunction:fail ${detail} RequestId: ${id} private-token`};
+  };
+  detail='145 code exit unexpected'; await p.modelQuestion();
+  assert.match(p.data.error,/模型出题：.*启动或运行异常/); assert.equal(p.data.cloudCheck,'');
+  assert.doesNotMatch(p.data.error,/private-token|可重试/); assert.equal(calls.length,1);
+  await p.modelQuestion(); assert.equal(calls[0].input.requestId,calls[1].input.requestId);
+  for(const [msg,expected] of [['writeRuntimeFile',/启动/],['Cannot find module',/缺少模块/],['FUNCTION_NOT_FOUND',/找不到 poker/],['INVALID_ENV',/cloudEnv/],['timeout',/超时/],['private-diagnostics',/无法连接云服务/]]) {
+    detail=msg; await p.checkCloud();
+    assert.match(p.data.error,/登录校验/); assert.match(p.data.error,expected);
+    assert.match(p.data.error,/-504002/); assert.ok(p.data.error.includes(id));
+    assert.doesNotMatch(p.data.error,/private|writeRuntimeFile/); assert.equal(p.data.busy,'');
+  }
+  assert.ok(calls.slice(2).every(c=>c.route==='session'));
+});
+test('缺少范围构建依赖不影响登录和会话，出题明确告知部署不完整',async()=>{
+  const {db,service,env}=setup(); await service.login();
+  const file=new URL('./wechat/cloudfunctions/poker/router.js',import.meta.url),req=createRequire(file),mod={exports:{}};
+  new Function('module','require',readFileSync(file,'utf8'))(mod,path=>{
+    if(path==='./range-builder-service') throw Object.assign(Error('private-path'),{code:'MODULE_NOT_FOUND'});
+    return req(path);
+  });
+  await service.session(true);
+  const event=env.calls.at(-1), run=route=>mod.exports.dispatch({db,openid:env.owner},{...event,route});
+  assert.equal((await run('session')).account,service.currentTag());
+  await assert.rejects(run('range-builder-question'),{status:503,message:/范围构建模块缺失/});
+});
+test('范围构建 BTN 4bet：小程序登录、模型出题经 poker 入口和供应商适配器返回 606 组',async t=>{
+  const {db,wx,service,page}=setup(), entry=new URL('./wechat/cloudfunctions/poker/index.js',import.meta.url);
+  const req=createRequire(entry), exp={}, cloud={init(){},getWXContext:()=>({OPENID:'A'}),database:()=>db};
+  new Function('exports','require',readFileSync(entry,'utf8'))(exp,p=>p==='wx-server-sdk'?cloud:req(p));
+  const routes=[];
+  wx.cloud.callFunction=async ({name,data})=>{
+    assert.equal(name,'poker'); routes.push(data.route);
+    return {result:await exp.main(data)};
+  };
+  for (const [k,v] of Object.entries({MINIMAX_API_KEY:'test-only',POKER_AI_DAILY_LIMIT:'1',MINIMAX_ENDPOINT:undefined})) {
+    const old=process.env[k]; if(v===undefined) delete process.env[k]; else process.env[k]=v;
+    t.after(()=>{if(old===undefined) delete process.env[k]; else process.env[k]=old;});
+  }
+  const focus='按钮位面对盲位再加注', vendor=t.mock.method(globalThis,'fetch',async (_url,{body})=>{
+    const prompt=JSON.parse(body).messages.at(-1).content;
+    const {candidates}=JSON.parse(prompt.split('\n').at(-1));
+    const text=JSON.stringify({choice:candidates[0].choice,focus});
+    return Response.json({content:[{type:'thinking',thinking:'private'},{type:'text',text}],stop_reason:'end_turn'});
+  });
+  await service.login();
+  const p=page('tools/pages/builder/index'); p.onLoad(); p.onShow();
+  const kind=p.data.fields.find(f=>f.key==='kind');
+  await p.configure({currentTarget:{dataset:{key:'kind'}},detail:{value:kind.ids.indexOf('4bet')}});
+  await p.modelQuestion();
+  assert.equal(p.data.error,''); assert.deepEqual(routes,['login','range-builder-question']);
+  assert.equal(vendor.mock.callCount(),1); assert.equal(p.data.source,'模型出题'); assert.equal(p.data.focus,focus);
+  const raises=p.data.scene.line.filter(e=>e.action==='raise');
+  assert.equal(raises.length,2); assert.equal(raises[0].pos,'btn'); assert.equal(raises[0].to,2.5);
+  assert.ok(['sb','bb'].includes(raises[1].pos)); assert.equal(p.data.stats.total,606);
+  assert.deepEqual(p.data.presets.map(a=>a.id),['fold','call','raise','allin']);
+  assert.equal(p.data.matrix.filter(c=>c.available).length,93);
 });
 test('coach timer requires the trusted trigger source, name and no client identity',async()=>{
   const entry=new URL('./wechat/cloudfunctions/poker/index.js',import.meta.url),req=createRequire(entry),exp={};

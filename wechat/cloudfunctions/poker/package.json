@@ -1,1 +1,10 @@
-{"name":"poker","version":"1.0.0","private":true,"main":"index.js","dependencies":{"wx-server-sdk":"~3.0.1"}}
+{
+  "name": "poker",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.js",
+  "dependencies": {
+    "sax": "1.8.1",
+    "wx-server-sdk": "3.0.4"
+  }
+}

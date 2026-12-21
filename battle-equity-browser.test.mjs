@@ -108,6 +108,8 @@ describe('desktop equity calculators', { skip: !chromium && 'Install playwright-
     await done();
     assert.ok(await picker().isHidden());
     assert.deepEqual(await slots().allTextContents(), ['A♦', 'K♥', 'K♦', '2♠', '3♥', '7♦', '9♣', 'T♠', 'K♠']);
+    const red='rgb(164, 21, 42)', black='rgb(20, 24, 26)';
+    assert.deepEqual(await slots().evaluateAll(btns=>btns.slice(4).map(b=>getComputedStyle(b).color)),[red,red,black,black,black]);
   });
   it('enumerates all 44 rivers, reports wins and equity for both players, and clears stale results', async () => {
     await pickDeal(turn);

@@ -1,7 +1,7 @@
 <template name="suitText"><text wx:for="{{parts}}" wx:for-item="part" class="{{part.tone ? 'ink-' + part.tone : ''}}">{{part.text}}</text></template>
 <view class="page toolbox">
   <view class="card mast">
-    <view class="kicker">扑克工具箱 · {{toolIndex+1}} / {{tools.length}}</view>
+    <view class="kicker">{{tools[toolIndex].group}} · {{toolIndex+1}} / {{tools.length}}</view>
     <picker range="{{tools}}" range-key="title" value="{{toolIndex}}" bindchange="changeTool"><view class="nav"><text>{{title}}</text><text class="change">切换工具 ▾</text></view></picker>
     <view wx:if="{{description}}" class="intro">{{description}}</view>
   </view>

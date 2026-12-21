@@ -3,7 +3,16 @@ const auth = require('./account');
 const {retired} = require('./live');
 const {table} = require('./table');
 const rewarded = require('./rewarded');
-const {cloudRangeBuilder} = require('./range-builder-service');
+// 隔离不完整部署：范围表等模块缺失时，登录、连接检查及其他训练仍能启动。
+function rangeBuilder(db,ai) {
+  let service;
+  try { service = require('./range-builder-service'); }
+  catch (err) {
+    if (err?.code !== 'MODULE_NOT_FOUND') throw err;
+    throw new RouteError('范围构建模块缺失，请完整部署 poker 云函数及 lib 目录（含 range-builder-open.js）。',503);
+  }
+  return service.cloudRangeBuilder(db,ai);
+}
 const {cloudExercise} = require('./exercise');
 const exerciseRoutes = new Set(['exercise-start','exercise-get','exercise-act','exercise-next']);
 const tableRoutes = new Set(['table-get','table-start','table-act','table-next','table-end','table-quick-fold']);
@@ -31,7 +40,7 @@ async function dispatch({db,openid,history,ai}, event) {
   if (route === 'ad-claim') return rewarded.claim(db,openid,input);
   if (route === 'profile-set') return auth.updateProfile(db,openid,input);
   if (route === 'live-get' || route === 'live-put' || route === 'save') return retired();
-  if (route === 'range-builder-question' || route === 'range-builder-review') return cloudRangeBuilder(db,ai)(openid,route.slice('range-builder-'.length),input);
+  if (route === 'range-builder-question' || route === 'range-builder-review') return rangeBuilder(db,ai)(openid,route.slice('range-builder-'.length),input);
   if (exerciseRoutes.has(route)) return cloudExercise(db,ai)(openid,route.slice('exercise-'.length),input);
   if (tableRoutes.has(route)) return table({db,openid,ai,history},route,input);
   if (route === 'prefs-get') return {presets:await preference(db,openid,'range')};

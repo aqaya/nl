@@ -145,10 +145,12 @@ test('native toolbox alone exposes the lightweight catalog and all subpackage ro
   new Function('Page','wx','require',read(path+'.js'))(p=>{toolbox=p;},{navigateTo:({url})=>{route=url;}},name=>{
     assert.equal(name,'../../lib/tool-catalog'); return catalog;
   });
-  const toolButton=markup.match(/<button\b[^>]*wx:for="{{tools}}"[^>]*bindtap="(\w+)"/);
+  const toolButton=markup.match(/<button\b[^>]*wx:for="{{group.tools}}"[^>]*bindtap="(\w+)"/);
   const labButton=markup.match(/<button\b[^>]*bindtap="(\w+)"[^>]*>进阶计算室/);
   assert.ok(toolButton); assert.ok(labButton);
-  assert.equal(toolbox.data.tools,catalog); assert.equal(new Set(catalog.map(t=>t.id)).size,17);
+  assert.match(markup,/wx:for="{{groups}}"/);
+  assert.deepEqual(toolbox.data.groups.map(g=>g.title),['入门与翻前','赔率与胜率','下注与决策','范围与复盘']);
+  assert.deepEqual(toolbox.data.groups.flatMap(g=>g.tools),catalog); assert.equal(new Set(catalog.map(t=>t.id)).size,17);
   for (const {id} of catalog) {
     toolbox[toolButton[1]](evt({id})); assert.equal(route,['showdown','builder'].includes(id) ? `/tools/pages/${id}/index` : '/tools/pages/index/index?tool='+id);
   }

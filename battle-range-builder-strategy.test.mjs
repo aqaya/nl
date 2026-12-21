@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {OPEN_RANGES} from './wechat/miniprogram/lib/range-charts.js';
+import {parseRangeString} from './wechat/miniprogram/lib/range.js';
+import {makeScene} from './wechat/cloudfunctions/poker/lib/range-builder-scene.js';
 import strategy from './wechat/cloudfunctions/poker/lib/range-builder-strategy.js';
 
 const {buildRange, matchRange, summarize} = strategy;
@@ -55,18 +58,30 @@ test('physical combos exclude exactly current blockers, independently of reach',
   assert.throws(() => buildRange(scene({board:['as', 'Kh', 'Qd']})));
 });
 
-test('voluntary opens reflect table, position, stack depth and actual historical size', () => {
-  const open = (hero, seats, depth, size) => buildRange(scene({hero, seats, depth, pre:[[hero, 'raise', size]]}));
-  const early = open('utg', 6, 100, 2.5), late = open('btn', 6, 100, 2.5);
-  assert.ok(mass(early) < mass(late));
-  assert.ok(mass(open('utg', 9, 100, 2.5)) < mass(early));
-  assert.ok(mass(open('utg1', 9, 100, 2.5)) > mass(open('utg', 9, 100, 2.5)));
-  assert.ok(mass(open('btn', 6, 100, 5)) < mass(late));
-  assert.equal(weight(early, '72o'), 0);
-  assert.ok(weight(early, 'AA') > weight(early, '22'));
-  const suited = [100, 150, 200, 300].map(depth => weight(open('btn', 6, depth, 2.5), '87s'));
-  assert.ok(suited.every((w, i) => !i || suited[i - 1] < w));
-  assert.equal(mass(early, 'entry'), 1326);
+test('每个桌型、位置与深度的 4bet 节点逐格复用范围分析开池表', () => {
+  for (const seats of [6,9]) for (const [hero,text] of Object.entries(OPEN_RANGES[`${seats}max-100bb`])) {
+    if (hero === 'bb') continue;
+    const expected = parseRangeString(text);
+    for (const depth of [100,150,200,300]) {
+      const hand = makeScene({hero,seats,depth,street:'preflop',kind:'4bet'},depth);
+      const rows = buildRange(hand);
+      assert.equal(mass(rows,'entry'),1326);
+      for (const row of rows) assert.equal(row.weight,expected.has(row.key) ? row.legal : 0,`${seats} ${hero} ${depth} ${row.key}`);
+      if (hero === 'btn') {
+        assert.equal(mass(rows),606);
+        assert.equal(weight(rows,'K8o'),12);
+        assert.equal(weight(rows,'J2o'),0);
+        assert.equal(weight(rows,'92s'),0);
+      }
+    }
+  }
+});
+
+test('首开表延续到翻后，扣除公共牌阻挡且不重新加入表外手牌', () => {
+  const rows = buildRange(scene({hero:'btn',board:['Ks','8d','2h'],pre:srp}));
+  assert.equal(weight(rows,'K8o'),7);
+  assert.equal(weight(rows,'J2o'),0);
+  assert.equal(weight(rows,'92s'),0);
 });
 
 test('defense accounts for opener, price, action and raise level; posting is not defense', () => {
@@ -130,60 +145,48 @@ test('later streets only remove newly blocked combos from past inference', () =>
 const opts = (...entries) => ({actions: entries.map(e => typeof e === 'string' ? {id:e} : {id:e[0],min:e[1],max:e[2]})});
 const optsFacing = opts('fold', 'call', ['raise',6,99.9], 'allin');
 const small = [{key:'QQ',weight:3}, {key:'AKs',weight:2}, {key:'AA',weight:0}];
-const part = (action, pct, to) => to === undefined ? {action,pct} : {action,pct,to};
+const part = (action, count, to) => to === undefined ? {action,count} : {action,count,to};
 
-test('summarize aggregates weighted actions at each size, not raw hand count or percent assigned', () => {
-  const allocation = {QQ:[part('raise',30,12), part('call',40), part('raise',10,17.5)], AKs:[part('raise',50,12)]};
-  const s = summarize(optsFacing, small, allocation);
-  close(s.total,5); close(s.assigned,3.4); close(s.remaining,1.6); assert.equal(s.complete,false);
-  assert.equal(s.byAction.length,3);
-  for (const [a,to,w] of [['raise',12,1.9],['raise',17.5,.3],['call',undefined,1.2]]) {
-    const item = s.byAction.find(x => x.action === a && x.to === to);
-    close(item.weight,w); close(item.pct,w/5*100);
-  }
-  assert.equal(s.checkWeight,0); assert.deepEqual(s.conditional,[]);
+test('策略直接汇总整数组合数，未选的牌不计入弃牌', () => {
+  const allocation = {QQ:[part('raise',2,12), part('fold',1)]};
+  const s = summarize(optsFacing,small,allocation);
+  assert.deepEqual(s,{total:5,assigned:3,remaining:2,complete:false,byAction:[{action:'raise',to:12,weight:2},{action:'fold',weight:1}],checkWeight:0,conditional:[]});
+  allocation.AKs = [part('raise',2,17.5)];
+  assert.equal(summarize(optsFacing,small,allocation).byAction.length,3);
+  allocation.AKs = [part('raise',2,12)];
+  assert.equal(summarize(optsFacing,small,allocation).byAction[0].weight,4);
   assert.equal(summarize(optsFacing,small,{}).remaining,5);
 });
 
-test('conditional plans contribute once to check, then split against the check subrange', () => {
+test('过牌后应对组合只计入一次，不能直接弃牌时剩余组合过牌', () => {
   const first = opts(['bet',1,90],'check-fold','check-call',['check-raise',8,90],'check-allin','allin');
-  const s = summarize(first,small,{QQ:[part('bet',50,4),part('check-fold',50)],
-    AKs:[part('check-call',30),part('check-allin',10),part('check-raise',20,10),part('check-raise',40,20)]});
-  close(s.total,5); close(s.assigned,5); close(s.remaining,0); assert.equal(s.complete,true);
-  assert.deepEqual(s.byAction.map(x => x.action),['bet','check']);
-  close(s.checkWeight,3.5); close(s.byAction[1].pct,70);
-  assert.equal(s.conditional.length,5); close(mass(s.conditional,'pct'),100);
-  for (const c of s.conditional) close(c.pct,100*c.weight/s.checkWeight);
-  close(s.conditional.find(c => c.to === 20).weight,.8);
-  close(s.conditional.find(c => c.action === 'check-fold').pct,100*1.5/3.5);
-  const back = summarize(opts('check'),small,{QQ:[part('check',100)]});
-  assert.equal(back.checkWeight,3); assert.deepEqual(back.conditional,[]);
+  const s = summarize(first,small,{QQ:[part('bet',2,4),part('check-fold',1)],
+    AKs:[part('check-raise',1,20),part('check-fold',1)]});
+  assert.equal(s.total,5); assert.equal(s.assigned,5); assert.equal(s.remaining,0); assert.equal(s.complete,true);
+  assert.deepEqual(s.byAction,[{action:'bet',to:4,weight:2},{action:'check',weight:3}]);
+  assert.equal(s.checkWeight,3);
+  assert.deepEqual(s.conditional,[{action:'check-fold',weight:2},{action:'check-raise',to:20,weight:1}]);
+  const back = summarize(opts('check',['bet',1,90]),small,{QQ:[part('bet',1,4),part('check',2)]});
+  assert.equal(back.checkWeight,2); assert.deepEqual(back.conditional,[]);
 });
 
-test('validation rejects unknown, unreachable, improperly sized and out-of-node actions even at 0%', () => {
-  const bad = [null, [], {AA:[]}, {AAs:[]}, {QQ:null}, {QQ:[null]}, {QQ:[{action:'raise',pct:20}]},
-    {QQ:[part('call',20,3)]}, {QQ:[part('allin',20,100)]}, {QQ:[part('check',0)]}, {QQ:[part('bet',10,12)]},
-    {QQ:[part('check-call',10)]}, {QQ:[part('pass',10)]}, {QQ:[part('raise',0,5.9)]}, {QQ:[part('raise',10,100)]},
-    {QQ:[part('raise',10,12.01)]}, {QQ:[part('raise',10,'12')]}, {QQ:[part('raise',10,NaN)]},
-    {QQ:[part('raise',10,Infinity)]}, {QQ:[part('call',-.001)]}, {QQ:[part('fold','10')]},
-    {QQ:[part('call',NaN)]}, {QQ:[part('call',Infinity)]}, {QQ:[part('call',100.00001)]},
-    {QQ:[part('call',60),part('raise',40.000001,12)]}, JSON.parse('{"__proto__":[]}')];
+test('拒绝无效手牌、非法尺度、非整数、旧频率格式和多策略', () => {
+  const bad = [null, [], {AA:[]}, {AAs:[]}, {QQ:null}, {QQ:[null]}, {QQ:[{action:'raise',count:3}]},
+    {QQ:[part('call',3,3)]}, {QQ:[part('allin',3,100)]}, {QQ:[part('check',3)]}, {QQ:[part('bet',3,12)]},
+    {QQ:[part('check-call',3)]}, {QQ:[part('pass',3)]}, {QQ:[part('raise',3,5.9)]}, {QQ:[part('raise',3,100)]},
+    {QQ:[part('raise',3,12.01)]}, {QQ:[part('raise',3,'12')]}, {QQ:[part('raise',3,NaN)]},
+    {QQ:[part('raise',3,Infinity)]}, {QQ:[part('call',-1)]}, {QQ:[part('fold','3')]},
+    {QQ:[part('call',NaN)]}, {QQ:[part('call',Infinity)]}, {QQ:[{action:'call',pct:100}]},
+    {QQ:[part('call',1.5),part('fold',1.5)]},{QQ:[part('call',1),part('raise',2,12)]},JSON.parse('{"__proto__":[]}')];
   for (const alloc of bad) assert.throws(() => summarize(optsFacing,small,alloc));
-  assert.doesNotThrow(() => summarize(optsFacing,small,{QQ:[part('raise',30,6),part('raise',70,99.9)]}));
-  assert.throws(() => summarize(opts('call','fold'),small,{QQ:[part('allin',100)]}));
-  assert.throws(() => summarize(opts(['check-raise',10,30]),small,{QQ:[part('check-raise',100,9.9)]}));
+  assert.doesNotThrow(() => summarize(optsFacing,small,{QQ:[part('raise',3,6)],AKs:[part('raise',2,99.9)]}));
+  assert.throws(() => summarize(opts('call','fold'),small,{QQ:[part('allin',3)]}));
+  assert.throws(() => summarize(opts(['check-raise',10,30]),small,{QQ:[part('check-raise',3,9.9)]}));
 });
 
-test('fractional completion tolerates arithmetic noise, not omitted hands or genuine excess', () => {
-  const rows = [{key:'AA',weight:3},{key:'22',weight:1e-17}];
-  const thirds = Array.from({length:3}, () => part('call',100/3));
-  const many = Array.from({length:1000}, () => part('call',.1));
-  assert.equal(summarize(optsFacing, rows, {AA:thirds}).complete,false);
-  const exact = summarize(optsFacing,rows,{AA:thirds,'22':many});
-  assert.equal(exact.complete,true); assert.equal(exact.remaining,0); close(exact.byAction[0].pct,100);
-  assert.throws(() => summarize(optsFacing,rows,{AA:[...many,part('fold',.000001)]}));
-  const precision = summarize(opts(['bet',.3,1]),rows,{AA:[part('bet',25,.1+.2),part('bet',75,.3)]});
-  assert.equal(precision.byAction.length,1); assert.equal(precision.byAction[0].to,.3);
+test('每手牌的分配必须恰好等于该格的到达组数', () => {
+  for (const count of [0,1,2,4]) assert.throws(()=>summarize(optsFacing,small,{QQ:[part('call',count)]}));
+  assert.throws(()=>summarize(optsFacing,small,{QQ:[part('raise',2,12),part('fold',2)]}));
   assert.equal(summarize(optsFacing, [], {}).complete,false);
 });
 

@@ -144,6 +144,15 @@ test('all four AI kinds use DeepSeek on MiniMax even when every vendor has crede
   assert.equal(fetch.mock.callCount(), 4);
 });
 
+test('DeepSeek-Flash 范围构建保留输出预算，截断时不解析半截结果、不重复计费',async t=>{
+  const {db,fetch,events}=setup(t,()=>Response.json({stop_reason:'max_tokens',content:[{type:'thinking',thinking:'private'},{type:'text',text:'{"choice":1'}]}));
+  const req={kind:'range-builder',requestId:randomUUID(),prompt};
+  for(let i=0;i<2;i++) await rejects(ai(db,owner,req),'AI_TOKEN_LIMIT');
+  assert.equal(fetch.mock.callCount(),1); assert.equal(db.list(quotas)[0].count,1);
+  assertMessagesWire(fetch.mock.calls[0],miniUrl,deepSeek.model,'private-mini-key',8096);
+  assert.match(JSON.stringify(events),/TOKEN_LIMIT/); assert.doesNotMatch(JSON.stringify(events),/private/);
+});
+
 test('rejects untrusted selectors, transport fields, oversized prompts and bad refs before quota', async t => {
   const { db, fetch } = setup(t);
   for (const extra of [deepSeek, { provider: 'minimax' }, { model: deepSeek.model }, { provider: undefined }, { model: undefined },

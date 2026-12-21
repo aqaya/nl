@@ -64,7 +64,7 @@ function audit(hand) {
         assert.equal(action, to === cap ? 'allin' : outstanding ? 'raise' : 'bet');
         assert.ok(to > outstanding && to <= cap && (to === cap || to - outstanding >= lastRaise));
         lastRaise = Math.max(lastRaise, to - outstanding);
-        if (!st) preRaises++;
+        if (!st && ++preRaises === 1) assert.equal(event.to,2.5,'首开固定 2.5 BB');
       }
       p.acted = true; cursor = (order.indexOf(pos) + 1) % seats;
     }
@@ -105,7 +105,8 @@ function audit(hand) {
   for (const a of hand.actions) {
     const sized = a.id in mins;
     keys(a, sized ? 'id label min max' : 'id label'); assert.ok(typeof a.label === 'string' && a.label.length);
-    if (sized) { assert.equal(ticks(a.min), mins[a.id]); assert.equal(ticks(a.max), cap - 1); assert.ok(a.min <= a.max); }
+    if (a.id === 'raise' && !st && !preRaises) assert.deepEqual([a.min,a.max],[2.5,2.5]);
+    else if (sized) { assert.equal(ticks(a.min), mins[a.id]); assert.equal(ticks(a.max), cap - 1); assert.ok(a.min <= a.max); }
   }
 }
 

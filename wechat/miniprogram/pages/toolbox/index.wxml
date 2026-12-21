@@ -1,8 +1,10 @@
 <view class="toolbox">
   <view class="headline">工具箱</view>
-  <button class="lab" bindtap="openLab">进阶计算室 · 10 项离线计算 ›</button>
-  <view class="section-title">常用工具</view>
-  <view class="tool-list">
-    <button wx:for="{{tools}}" wx:key="id" data-id="{{item.id}}" bindtap="openTool">{{item.title}} ›</button>
+  <view class="tool-group" wx:for="{{groups}}" wx:for-item="group" wx:key="title">
+    <view class="section-title">{{group.title}}</view>
+    <view class="tool-list">
+      <button wx:for="{{group.tools}}" wx:key="id" data-id="{{item.id}}" bindtap="openTool">{{item.title}} ›</button>
+    </view>
   </view>
+  <button class="lab" bindtap="openLab">进阶计算室 · 10 项离线计算 ›</button>
 </view>

@@ -18,13 +18,12 @@ function choose(prompt) {
   assert.equal(candidates.length,4);
   const node = candidates.at(-1);
   assert.notDeepEqual([node.line,node.responseBet],[candidates[0].line,candidates[0].responseBet]);
-  return JSON.stringify({seed:node.seed,board,focus:'比较行动尺度与河牌阻挡。'});
+  return JSON.stringify({choice:node.choice,board,focus:'比较行动尺度与河牌阻挡。'});
 }
 function review(seed=33,c=config,cards=board) {
   const scene = scenes.makeScene(c,seed,cards), rows = strategy.buildRange(scene);
-  const fixed = scene.actions.find(a=>a.min === undefined), sized = scene.actions.find(a=>a.min !== undefined);
-  const mix = sized ? [{action:fixed.id,pct:40},{action:sized.id,to:sized.min,pct:25},{action:sized.id,to:sized.max,pct:35}] : [{action:fixed.id,pct:100}];
-  const allocation = Object.fromEntries(rows.filter(r=>r.weight>0).map(r=>[r.key,mix]));
+  const fixed = scene.actions.find(a=>a.min === undefined);
+  const allocation = Object.fromEntries(rows.filter(r=>r.weight>0).map(r=>[r.key,[{action:fixed.id,count:r.weight}]]));
   return {config:c,requestId:randomUUID(),seed,board:cards,allocation};
 }
 const rejected = (p,code) => assert.rejects(p,{code});
@@ -37,7 +36,11 @@ test('desktop routes: bootstrap signed identity, same-origin, recheck authorizat
       calls++;
       if (drop) throw Error('private upstream failure');
       const prompt = input[0].content;
-      if (payload(prompt).candidates) { expected = JSON.parse(choose(prompt)); return {text:JSON.stringify(expected)}; }
+      if (payload(prompt).candidates) {
+        const selected = payload(prompt).candidates.at(-1);
+        expected = {board,focus:'比较行动尺度与河牌阻挡。',line:selected.line};
+        return {text:choose(prompt)};
+      }
       return {text:'{"comment":"对比两个尺度下的价值牌。"}'};
     }}});
   await new Promise(r=>server.listen(0,'127.0.0.1',r)); t.after(()=>new Promise(r=>server.close(r)));
@@ -49,7 +52,9 @@ test('desktop routes: bootstrap signed identity, same-origin, recheck authorizat
   const q = question();
   assert.equal((await send('question',q,{origin:'https://untrusted.test'})).status,403);
   assert.equal((await send('question',q,{'content-type':'text/plain'})).status,403);
-  const first = await send('question',q); assert.equal(first.status,200); assert.deepEqual(first.data,expected);
+  const first = await send('question',q); assert.equal(first.status,200);
+  const selected = scenes.makeScene(config,first.data.seed,first.data.board);
+  assert.deepEqual({...first.data,line:selected.line.map(e=>[e.street,e.pos,e.action,e.to,e.pot])},{...expected,seed:selected.seed});
   const lostCookie = await send('question',q); assert.equal(lostCookie.data.code,'UNCERTAIN'); assert.equal(lostCookie.cookie,null); assert.equal(calls,1);
   assert.match(first.cookie,/HttpOnly; SameSite=Strict/); cookie = first.cookie.split(';')[0];
   assert.equal((await send('question',q,{cookie:cookie+'junk'})).status,403);
@@ -67,22 +72,28 @@ test('desktop routes: bootstrap signed identity, same-origin, recheck authorizat
   assert.equal(calls,3);
 });
 
-test('review sends visible history, actual reach weights, complete mixed sizes and conditional check denominator within the cloud prompt cap',async () => {
+test('review sends only integer combos for entry, node, actions and check responses within the cloud prompt cap',async () => {
   const c = {...config,street:'flop',hero:'sb',kind:'srp'}, cards=board.slice(0,3);
   let seed = 0; while (!scenes.makeScene(c,seed,cards).responseBet) seed++;
   const r = review(seed,c,cards), s = scenes.makeScene(c,seed,cards), rows = strategy.buildRange(s);
-  for (const k of Object.keys(r.allocation)) r.allocation[k] = [{action:'check-call',pct:50},{action:'bet',to:3,pct:20},{action:'bet',to:4,pct:30}];
+  const target = rows.find(row => row.weight > 1);
+  for (const [key,parts] of Object.entries(r.allocation)) parts[0].action = 'check-call';
+  r.allocation[target.key]=[{action:'bet',to:3,count:1},{action:'check-fold',count:target.weight-1}];
   let calls = 0;
   const run = service.desktopRangeBuilder(async (_owner,prompt) => {
     calls++; assert(Buffer.byteLength(prompt)<24*1024);
     const d=payload(prompt); assert.deepEqual(d.board,cards); assert.deepEqual(d.config,c); assert.equal(d.seed,r.seed);
     assert.deepEqual(d.line,s.line.map(e=>[e.street,e.pos,e.action,e.to,e.pot])); assert.equal(d.responseBet,s.responseBet);
-    assert.equal(d.conditional[0][0],'check-call'); assert.equal(d.conditional[0][3],100); assert(Math.abs(d.checkWeight/d.total-0.5)<0.0001);
-    assert.deepEqual(d.byAction.map(x=>[x[0],x[1],x[3]]),[['check',null,50],['bet',3,20],['bet',4,30]]);
+    assert.equal(d.total,rows.reduce((sum,row)=>sum+row.weight,0));
+    assert.equal(d.checkWeight,d.total-1);
+    assert.deepEqual(d.byAction.find(a=>a[0]==='bet'),['bet',3,1]);
+    assert.deepEqual(d.conditional.find(a=>a[0]==='check-fold'),['check-fold',null,target.weight-1]);
+    assert.equal(d.conditional.reduce((sum,a)=>sum+a[2],0),d.checkWeight);
     const active=d.hands.filter(h=>h[3]>0); assert.equal(active.length,Object.keys(r.allocation).length);
     for (const [key,legal,entry,weight,i] of active) {
-      const row=rows.find(row=>row.key===key); assert.equal(legal,row.legal); assert.equal(entry,+row.entry.toPrecision(5)); assert.equal(weight,+row.weight.toPrecision(5));
-      assert.deepEqual(d.policies[i],[['check-call',50],['bet',20,3],['bet',30,4]]);
+      const row=rows.find(row=>row.key===key); assert.equal(legal,row.legal); assert.equal(entry,row.entry); assert.equal(weight,row.weight);
+      assert.ok(Number.isInteger(entry) && Number.isInteger(weight));
+      assert.deepEqual(d.policies[i],key===target.key ? [['bet',1,3],['check-fold',weight-1]] : [['check-call',weight]]);
     }
     return '{"comment":"过牌分支需留意阻挡。"}';
   });
@@ -97,34 +108,73 @@ test('reject malformed/unreachable conditions, crafted keys, illegal boards, inc
     {...q,config:{...config,prompt:'x'.repeat(100000)}}]) await rejected(run('me','question',body),'INPUT');
   await rejected(run('me','question',{...q,config:{...config,street:'preflop',hero:'bb',kind:'rfi'}}),'CONFIG');
   for(const patch of [{seed:'42'}, {seed:2**31}, {pot:50}, {board:[]}, {board:['As','As',...board.slice(2)]}, {board:['<img>',...board.slice(1)]}, {allocation:{}},
-    {allocation:{...r.allocation,[key]:[{action:'fold',pct:99}]}},{allocation:{...r.allocation,[key]:[{action:'raise',to:998,pct:100}]}},
-    {allocation:{...r.allocation,[key]:[{...r.allocation[key][0],instructions:'x'}]}}, {allocation:{...r.allocation,[key]:[{action:'call',pct:'100'}]}},
-    {allocation:{...r.allocation,[key]:new Array(129).fill({action:'fold',pct:1})}}, {allocation:Object.assign(Object.create(null),r.allocation,JSON.parse('{"__proto__":[]}'))}]) {
+    {allocation:{...r.allocation,[key]:[{action:'fold',pct:99}]}}, {allocation:{...r.allocation,[key]:[{action:'fold',count:0.5}]}},{allocation:{...r.allocation,[key]:[{action:'raise',to:998,count:1}]}},
+    {allocation:{...r.allocation,[key]:[{...r.allocation[key][0],instructions:'x'}]}}, {allocation:{...r.allocation,[key]:[{action:'call',count:'1'}]}},
+    {allocation:{...r.allocation,[key]:new Array(3).fill({action:'fold',count:1})}}, {allocation:Object.assign(Object.create(null),r.allocation,JSON.parse('{"__proto__":[]}'))}]) {
     await rejected(run('me','review',{...r,...patch}),'INPUT');
   }
   assert.equal(calls,0);
 });
 
-test('full 169-cell RFI mixes reuse one policy; uncompressible oversized prompts fail without buying or truncating', async () => {
+test('full RFI uses three integer counts and accepts only a 2.5 BB open', async () => {
   const c = {seats:6,depth:300,street:'preflop',hero:'btn',kind:'rfi'}, r=review(0,c,[]);
   let calls=0;
   const run=service.desktopRangeBuilder(async (_owner,prompt)=>{
     calls++; const d=payload(prompt);
-    if (d.candidates) {assert.equal(d.candidates.length,1); return JSON.stringify({seed:d.candidates[0].seed,board:[],focus:'关注按钮位的开池边界。'});}
-    assert.equal(d.hands.length,169); assert.equal(d.policies.length,1); assert(Buffer.byteLength(prompt)<8192); return '{"comment":"混合尺度可精简。"}';
+    if (d.candidates) {assert.equal(d.candidates.length,1); return JSON.stringify({focus:'关注按钮位的开池边界。'});}
+    assert.equal(d.hands.length,169); assert.equal(d.policies.length,3); assert(Buffer.byteLength(prompt)<24*1024); return '{"comment":"混合尺度可精简。"}';
   });
   const q=await run('me','question',{config:c,requestId:randomUUID()}); assert.deepEqual(q.board,[]);
   await run('me','review',r);
-  Object.keys(r.allocation).forEach((k,i)=>{r.allocation[k]=Array.from({length:5},(_,j)=>({action:'raise',to:(20+i*5+j)/10,pct:20}));});
-  assert(Buffer.byteLength(JSON.stringify(r))<65536);
-  await assert.rejects(run('me','review',{...r,requestId:randomUUID()}),{status:413}); assert.equal(calls,2);
+  for (const [key,parts] of Object.entries(r.allocation)) r.allocation[key]=[{action:'raise',to:2.5,count:parts[0].count}];
+  await run('me','review',{...r,requestId:randomUUID()}); assert.equal(calls,3);
+  r.allocation.AA[0].to=2;
+  await rejected(run('me','review',{...r,requestId:randomUUID()}),'INPUT'); assert.equal(calls,3);
+});
+
+test('微信翻前出题只需候选编号，BTN 4bet/5bet 映射回真实局面，错误分阶段提示',async () => {
+  const focus='关注对手加注尺度';
+  for(const kind of ['4bet','5bet']) {
+    const config={seats:6,depth:100,hero:'btn',street:'preflop',kind};
+    let sent;
+    const ask=text=>service.cloudRangeBuilder(null,async (_db,_owner,{prompt})=>{
+      sent=payload(prompt); return {text};
+    })('mock','question',{config,requestId:randomUUID()});
+    for(const text of [JSON.stringify({choice:1,focus}),JSON.stringify({choice:'2',board:null,focus}),
+      '```json\n'+JSON.stringify({choice:1,board:[],focus})+'\n```','```json '+JSON.stringify({choice:1,focus})+'```']) {
+      const result=await ask(text);
+      assert.equal(result.focus,focus); assert.deepEqual(result.board,[]); assert.ok(Number.isInteger(result.seed));
+      assert.ok(sent.candidates.every((c,i)=>c.choice===i+1 && !Object.hasOwn(c,'seed')));
+      const scene=scenes.makeScene(config,result.seed,result.board);
+      const choice=text.includes('"2"')?2:1;
+      assert.deepEqual(scene.line.map(e=>[e.street,e.pos,e.action,e.to,e.pot]),sent.candidates[choice-1].line);
+      const raises=scene.line.filter(e=>e.action==='raise');
+      assert.equal(raises[kind==='4bet'?0:1].pos,'btn');
+    }
+    for (const [response,reason] of [[{choice:1,board:['As'],focus},'BOARD'],[{choice:1,focus,line:[]},'FIELDS'],
+      [{choice:'1x',focus},'CHOICE'],[{choice:5,focus},'CHOICE'],[{choice:1,focus:'<think>秘密</think>'},'TEXT'],
+      ['解释：'+JSON.stringify({choice:1,focus}),'JSON']]) {
+      await assert.rejects(ask(typeof response==='string'?response:JSON.stringify(response)),e=>
+        e.code==='OUTPUT' && e.retry==='new' && e.message.includes(reason) && !e.message.includes('秘密'));
+    }
+  }
+});
+
+test('云端出题区分回复截断和无有效文本，不泄露供应商异常或自动买第二次请求',async()=>{
+  for (const [code,reason] of [['AI_TOKEN_LIMIT','TOKEN_LIMIT'],['AI_OUTPUT','RESPONSE']]) {
+    let calls=0;
+    const run=service.cloudRangeBuilder(null,async()=>{calls++;throw Object.assign(Error('private'),{code});});
+    await assert.rejects(run('mock','question',question()),e=>e.code==='OUTPUT' && e.retry==='new' &&
+      e.message.includes(reason) && !e.message.includes('private'));
+    assert.equal(calls,1);
+  }
 });
 
 test('malformed model results and concurrent duplicates cannot buy another local inference',async () => {
   for(const value of [(_d)=>'x'.repeat(8193), ()=>'{bad json', ()=>'{"seed":-1,"focus":"test","board":[]}',
-    d=>JSON.stringify({seed:d.candidates[0].seed,board,focus:'<think>private</think>'}),
-    d=>JSON.stringify({seed:d.candidates[0].seed,board,focus:'x'.repeat(241)}),
-    d=>JSON.stringify({seed:d.candidates[0].seed,board:board.slice(0,-1),focus:'test'})]) {
+    d=>JSON.stringify({choice:d.candidates[0].choice,board,focus:'<think>private</think>'}),
+    d=>JSON.stringify({choice:d.candidates[0].choice,board,focus:'x'.repeat(241)}),
+    d=>JSON.stringify({choice:d.candidates[0].choice,board:board.slice(0,-1),focus:'test'})]) {
     let calls=0; const q=question(),run=service.desktopRangeBuilder(async (_owner,prompt)=>{calls++; return value(payload(prompt));});
     await Promise.all([1,2].map(()=>rejected(run('me','question',q),'OUTPUT'))); assert.equal(calls,1);
   }

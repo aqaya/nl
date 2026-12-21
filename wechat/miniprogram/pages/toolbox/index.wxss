@@ -3,5 +3,6 @@ page{background:#0c1118;color:#f0f3f2}
 .headline{font-size:44rpx;font-weight:700;margin-bottom:20rpx}
 .toolbox button{width:100%;min-width:0;min-height:80rpx;margin:0;padding:16rpx 20rpx;border-radius:12rpx;text-align:left;line-height:1.6;background:#29363e;color:#edf4f2}
 .toolbox button::after{border:none}
-.toolbox .lab{margin-bottom:28rpx;background:#8de0bd;color:#10271f;font-weight:650}
+.tool-group{margin-bottom:28rpx}.tool-group .section-title{color:#a4e7c9;font-size:29rpx}
+.toolbox .lab{background:#8de0bd;color:#10271f;font-weight:650}
 .tool-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12rpx;margin-top:12rpx}

@@ -23,11 +23,26 @@ function cached() {
 }
 function currentTag() { const a = cached(); return verified && a ? a.account : ''; }
 function assertCurrent(a) { if (cached() !== a || !a) throw changed(); }
+// SDK 异常可能包含请求参数、账号或堆栈，只展示固定说明和可查日志的编号。
+function cloudFailure(err,route) {
+  const detail = [err?.errMsg,err?.message,err?.code,err?.errCode,typeof err === 'string' ? err : ''].join(' ');
+  const code = [err?.errCode,err?.code,detail.match(/errcode\s*[:=]\s*(-?\d+)/i)?.[1]].find(v => /^-?\d{1,9}$/.test(v));
+  const id = err?.requestID || err?.requestId || detail.match(/request[_ ]?id\s*[:=]\s*([a-f\d-]{36})\b/i)?.[1];
+  const ref = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id) ? ` RequestId: ${id}` : '';
+  let reason = '无法连接云服务，请检查网络和 poker 云函数日志。';
+  if (/cannot find module|module_not_found|cannot find package/i.test(detail)) reason = 'poker 云函数缺少模块，请完整上传并选择云端安装依赖。';
+  else if (/writeRuntimeFile|code exit unexpected|runtime exited|init(?:runtime|function) failed/i.test(detail)) reason = 'poker 云函数启动或运行异常，请检查云端运行时和启动日志。';
+  else if (/function[_ ]?not[_ ]?found|function .*does not exist|云函数不存在/i.test(detail)) reason = '当前环境找不到 poker 云函数，请核对云环境和函数名。';
+  else if (/invalid[_ ]?env|env(?:ironment)?[_ ]?not[_ ]?found|环境不存在/i.test(detail)) reason = '云环境不可用，请核对小程序 AppID 和 cloudEnv。';
+  else if (/timed?[_ ]?out|超时/i.test(detail)) reason = '等待 poker 云函数响应超时，尚未确认执行结果。';
+  const stage = {probe:'云连接检查', session:'登录校验', 'range-builder-question':'模型出题', 'range-builder-review':'模型点评'}[route];
+  return Object.assign(Error(`${stage ? stage+'：' : ''}${reason}${code != null ? `（错误码 ${code}）` : ''}${ref}`),{cloudFailure:true});
+}
 async function invoke(route,input,a) {
   if (!ready()) throw Error('尚未配置微信云开发，离线训练可用。');
   let result;
   try { ({result} = await wx.cloud.callFunction({name:'poker',data:{route,input,...(a && {account:a.account,token:a.token})},config:{env:cloudEnv}})); }
-  catch { throw Error('无法连接云服务，请检查网络或云环境。'); }
+  catch (err) { throw cloudFailure(err,route === 'session' && !a ? 'probe' : route); }
   if (!result?.ok) throw Object.assign(Error(result?.error || '云端操作未完成。'),{status:result?.status},
     (route.startsWith('exercise-') || route.startsWith('range-builder-')) && {retry:result?.retry});
   return result.data;
@@ -74,6 +89,16 @@ async function session(refresh = false) {
   }).finally(() => { if (checking === work) checking = null; });
   checking = work; return work;
 }
+async function checkConnection() {
+  if (cached()) return session(true);
+  // 游客只探测现有 session 路由。预期的云端 401 证明函数能响应，不建立会话。
+  try { await invoke('session',{}); }
+  catch (err) {
+    if (err.status === 401 && err.message === '微信账号已变更或尚未登录。') return '';
+    throw err;
+  }
+  throw Error('云端会话响应异常，请检查 poker 云函数版本。');
+}
 async function api(route,input = {},expectedTag) {
   if (route === 'login' || route === 'logout') throw Error('请在微信账号页面登录或退出。');
   const a = cached();
@@ -85,4 +110,4 @@ async function api(route,input = {},expectedTag) {
   await session();
   return protectedCall(route,input,a);
 }
-module.exports = {api,session,login,logout,localSessionState,hasSession:() => Boolean(cached()),currentTag,ready};
+module.exports = {api,session,checkConnection,login,logout,localSessionState,hasSession:() => Boolean(cached()),currentTag,ready};

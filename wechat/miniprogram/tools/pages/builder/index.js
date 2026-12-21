@@ -1,4 +1,4 @@
-const {createWorkbench} = require('../../range-builder-workbench');
+const {createWorkbench,reachLabel,tableView} = require('../../range-builder-workbench');
 const service = require('../../../lib/service');
 const {exactChoices, randomExactGroup} = require('../../reference');
 const {cardFace} = require('../../../lib/suit-text');
@@ -11,7 +11,8 @@ const number = n => +Number(n).toFixed(3);
 const dataset = e => e.currentTarget.dataset;
 const fields = {seats:'桌型', depth:'初始后手', street:'决策街', hero:'英雄位置', kind:'节点 / 底池'};
 const closed = {draftBoard:null, active:-1, suits:[], draftFaces:[]};
-const editor = {expr:'*', mix:[], dirty:false, freshPick:true, selected:[], mixed:false, selectedInfo:''};
+const idle = {dirty:false, selected:[], selectedInfo:'', spec:null, count:'', to:'', editing:false, batch:null, total:0, allSelected:false};
+const editor = {...idle, presets:[]};
 const cards = board => board.map(cardFace);
 function configFields(w) {
   const options = {seats:[6,9], depth:[100,150,200,300], street:streets, hero:w.positions(), kind:w.kinds()};
@@ -22,55 +23,55 @@ function configFields(w) {
     return {key,title:fields[key],ids,labels,index,value:labels[index]};
   });
 }
-function lines(scene) {
-  return streets.slice(0, streets.indexOf(scene.config.street)+1).map(street => ({street:name(street), turns:scene.line.filter(l => l.street === street).map(l =>
-    `${name(l.pos)} · ${name(l.action)}${l.to > 0 && !['fold','check'].includes(l.action) ? ' 至 '+number(l.to)+' BB' : ''} · 池 ${number(l.pot)} BB`)}));
+function tableData(scene) {
+  if (!scene) return {players:[],folded:'',turns:[]};
+  const {players,folded,streetTurns} = tableView(scene,name);
+  const turns = streets.slice(0,streets.indexOf(scene.config.street)+1).map(street => ({
+    street:name(street),turns:streetTurns(street,l => {
+      const amount = l.to > 0 && l.action !== 'check' ? ' 至 '+number(l.to)+' BB' : '';
+      return `${name(l.pos)} · ${name(l.action)}${amount} · 池 ${number(l.pot)} BB`;
+    })
+  }));
+  return {players,folded,turns};
 }
 function rangeView(w, stage, selected) {
   const chosen = new Set(stage === 'node' ? selected : []);
   return w.rows.map(row => {
     const key = row.key;
     const weight = stage === 'entry' ? row.entry : row.weight;
-    return {key, value:number(weight), available:weight > 0, chosen:chosen.has(key), assigned:stage === 'node' && !!w.allocation[key]?.length};
+    const plan = stage === 'node' && w.strategy(row);
+    const label = plan ? `${plan.count}/${plan.total}` : reachLabel(weight);
+    return {key,value:number(weight),label,available:weight > 0,chosen:chosen.has(key),assigned:!!plan};
   });
 }
 function summary(w) {
   const s = w.stats();
-  const distribution = list => list.map(r => ({label:(w.scene.actions.find(a => a.id === r.action)?.label || name(r.action)) + (r.to != null ? ' '+r.to+' BB' : ''), weight:number(r.weight), pct:number(r.pct)}));
+  const distribution = list => list.map(r => ({label:(w.scene.actions.find(a => a.id === r.action)?.label || name(r.action)) + (r.to != null ? ' '+r.to+' BB' : ''), weight:number(r.weight)}));
   return {total:number(s.total), assigned:number(s.assigned), remaining:number(s.remaining), checkWeight:number(s.checkWeight), complete:s.complete,
     byAction:distribution(s.byAction), conditional:distribution(s.conditional)};
 }
-function draftLine(actions,index,id,m = {}) {
-  const a = actions[index];
-  return {id,index,action:a.id,label:a.label,sized:a.min != null && a.max != null,min:a.min ?? '',max:a.max ?? '',to:String(m.to ?? a.min ?? ''),pct:String(m.pct ?? 100),potPct:'50'};
-}
-
-function mixSignature(mix) {
-  // Rows may have been entered in a different order for the same strategy.
-  return mix.map(m => `${m.action}:${m.to ?? ''}:${m.pct}`).sort().join('|');
-}
 function handInfo(row) {
-  return `${row.key} · 街初 ${number(row.entry)} / 节点 ${number(row.weight)} 个加权组合 · 扣除阻挡后 ${row.legal} 个合法组合`;
+  return `${row.key} · 街初 ${row.entry} 组 / 节点 ${row.weight} 组 · 扣除阻挡后 ${row.legal} 个合法组合`;
 }
 
 Page({
-  data:{fields:[],scene:null,source:'',focus:'',comment:'',stage:'node',matrix:[],busy:'',error:'',...closed,...editor},
+  data:{fields:[],scene:null,source:'',focus:'',comment:'',stage:'node',matrix:[],busy:'',error:'',cloudCheck:'',...closed,...editor},
   onLoad() {
-    this.w = createWorkbench(); this.version = 0; this.serial = 0; this.visible = true;
+    this.w = createWorkbench(); this.version = 0; this.visible = true;
     this.refresh();
   },
   onShow() { this.visible = true; },
-  onHide() { this.visible = false; this.invalidate(); this.setData(closed); },
+  onHide() { this.visible = false; this.invalidate(); this.setData({...closed,cloudCheck:''}); },
   onUnload() { this.visible = false; ++this.version; },
   invalidate() { ++this.version; if (this.data.busy) this.setData({busy:''}); },
   refresh(extra = {}) {
     const w = this.w, scene = w.scene;
-    const selection = scene ? this.selectionView({...this.data,...extra}) : {matrix:[]};
+    const matrix = scene ? rangeView(w,extra.stage || this.data.stage,[]) : [];
+    if (scene && extra.presets) extra.presets = scene.actions.map(a => ({...a,to:String(a.min ?? '')}));
     this.setData({fields:configFields(w),scene,focus:w.focus,comment:w.comment,error:'',
-      stats:scene ? summary(w) : null,
-      boardFaces:scene ? cards(scene.board) : [],turns:scene ? lines(scene) : [],
-      players:scene ? scene.players.map(p => ({...p, label:name(p.pos), hero:p.pos === scene.config.hero})) : [],
-      actionNames:scene ? scene.actions.map(a => a.label) : [], ...extra,...selection});
+      stats:scene ? summary(w) : null,rest:scene ? w.remainderAction() : '',
+      boardFaces:scene ? cards(scene.board) : [],...tableData(scene),
+      ...idle,...extra,matrix});
   },
   async canReplace(content) {
     if (!this.w.comment && !this.data.dirty && !Object.values(this.w.allocation || {}).some(m => m.length)) return true;
@@ -95,14 +96,28 @@ Page({
       this.refresh({...editor,...closed,stage:'node',source:'本地示例'});
     } catch (err) { this.setData({error:err.message}); }
   },
+  async checkCloud() {
+    if (this.data.busy || !this.visible) return;
+    const version = ++this.version, live = () => this.visible && this.version === version;
+    this.setData({busy:'check',cloudCheck:'',error:''});
+    try {
+      const account = await service.checkConnection();
+      if (live() && service.currentTag() === account) this.setData({
+        cloudCheck:account ? 'poker 云函数连接正常，登录校验通过。未调用模型。' : 'poker 云函数连接正常。当前未登录，模型出题和点评需登录。',
+        cloudGuest:!account
+      });
+    } catch (err) {
+      if (live()) this.setData({error:err.message || '云连接检查失败。'});
+    } finally { if (live()) this.setData({busy:''}); }
+  },
   modelQuestion() { return this.model('question'); },
   review() { return this.model('review'); },
   async model(kind) {
     if (this.data.busy || !this.visible) return;
-    if (kind === 'review' && (!this.data.stats?.complete || this.data.dirty)) { this.setData({error:'请先应用草稿，并为每个有效格分配 100%。'}); return; }
+    if (kind === 'review' && (!this.data.stats?.complete || this.data.batch || this.data.dirty)) { this.setData({error:'请先应用草稿，并为每个有效格选择策略。'}); return; }
     const version = ++this.version, initialTag = service.currentTag(), live = () => this.visible && this.version === version;
     if (kind === 'question' && (!await this.canReplace('模型出题成功后将覆盖本题、分配及点评。失败时保留。') || !live())) return;
-    this.setData({busy:kind,error:''});
+    this.setData({busy:kind,error:'',cloudCheck:''});
     let account, request;
     try {
       request = this.w.request(kind);
@@ -115,92 +130,103 @@ Page({
     } catch (err) {
       if (live() && (!account || account === service.currentTag())) {
         request?.failed(err.retry);
-        this.setData({error:(err.message || '模型服务暂不可用') + (err.retry === 'restart' ? '；请勿重复调用。' : '；可重试或使用本地示例。')});
+        // 旧版 poker 路由只返回这条错误文案，请求尚未到达模型。
+        let error = err.message || '模型服务暂不可用。';
+        if (error === '不支持的训练操作。') {
+          error = '当前云环境尚不支持范围构建的模型出题和点评。请联系管理员核对云环境并更新 poker 云函数。仍可使用本地示例。';
+        } else if (err.cloudFailure) {
+          error += ' 请先检查云连接，不要连续提交。';
+        } else if (err.retry === 'restart') error += '请勿重复调用。';
+        else if (!err.status || err.retry === 'new') error += '可重试或使用本地示例。';
+        this.setData({error});
       }
     } finally { if (live()) this.setData({busy:''}); }
   },
   switchStage(e) {
     const stage = dataset(e).stage;
-    if (['entry','node'].includes(stage)) this.setData({stage,matrix:rangeView(this.w,stage,this.data.selected),selectedInfo:''});
+    if (!this.data.batch && ['entry','node'].includes(stage)) this.setData({stage,matrix:rangeView(this.w,stage,this.data.selected),selectedInfo:''});
   },
   edit(patch) { this.invalidate(); this.setData({error:'',...patch}); },
-  selectionView({expr,stage,dirty}) {
-    const w = this.w, actions = w.scene.actions;
-    let selected = [], error = '';
-    try { selected = w.targets(expr); } catch (err) { error = err.message; }
-    if (expr.trim() && !selected.length && !error) error = '没有匹配的有效手牌，请检查范围表达式。';
-    const common = w.allocation[selected[0]] || [], signature = mixSignature(common);
-    const mixed = selected.some(key => mixSignature(w.allocation[key] || []) !== signature);
-    const view = {selected,mixed,error,matrix:rangeView(w,stage,selected),
-      selectedInfo:selected.length === 1 ? handInfo(w.rows.find(r => r.key === selected[0])) : ''};
-    if (!dirty) {
-      // Blank frequencies offer legal choices without implying an assignment.
-      view.mix = !selected.length ? [] : !mixed && common.length
-        ? common.map(m => draftLine(actions,actions.findIndex(a => a.id === m.action),++this.serial,m))
-        : actions.map((_,i) => draftLine(actions,i,++this.serial,{pct:''}));
-    }
-    return view;
+  changePreset(e) {
+    if (this.data.batch) return;
+    const presets = this.data.presets.map(a => {
+      if (a.id !== dataset(e).action || a.min === a.max) return a;
+      const to = e.detail.value, size = Number(to);
+      return {...a,to,invalid:!(size >= a.min && size <= a.max && Number.isInteger(size*10))};
+    });
+    this.setData({presets});
   },
-  select(expr) {
-    this.edit({expr,freshPick:expr.trim() === '*',...this.selectionView({...this.data,expr})});
+  startBatch(e) {
+    const {stage,batch,editing,presets} = this.data;
+    const preset = presets.find(a => a.id === dataset(e).action);
+    if (stage !== 'node' || batch || editing || !preset || preset.invalid) return;
+    this.invalidate();
+    this.setData({...idle,batch:preset,error:'',matrix:rangeView(this.w,stage,[])}, () => {
+      wx.pageScrollTo({selector:'#hand-picker',duration:200});
+    });
+  },
+  selectBatch(keys) {
+    const selected = [], matrix = rangeView(this.w,'node',keys);
+    let total = 0, allSelected = true;
+    for (const cell of matrix) {
+      if (!cell.available) continue;
+      if (!cell.chosen) { allSelected = false; continue; }
+      selected.push(cell.key); total += cell.value;
+    }
+    this.edit({matrix,selected,total,allSelected,dirty:selected.length > 0});
+  },
+  toggleAll() {
+    if (this.data.batch) this.selectBatch(this.data.allSelected ? [] : this.w.targets('*'));
+  },
+  cancelStrategy() {
+    this.setData({...idle,error:'',matrix:rangeView(this.w,this.data.stage,[])});
   },
   loadCell(e) {
     const key = dataset(e).key, row = this.w.rows.find(r => r.key === key);
-    if (!row) return;
+    if (!row || (this.data.batch && !row.weight)) return;
     if (this.data.stage !== 'node' || !(row.weight > 0)) {
       this.edit({selectedInfo:handInfo(row),error:row.weight > 0 ? '' : '这手牌不在节点范围，不能分配。'}); return;
     }
-    const keys = new Set(this.data.freshPick ? [] : this.data.selected);
-    if (keys.has(key)) keys.delete(key); else keys.add(key);
-    this.select([...keys].join(','));
+    if (this.data.batch) {
+      const keys = new Set(this.data.selected);
+      if (keys.has(key)) keys.delete(key); else keys.add(key);
+      this.selectBatch(keys); return;
+    }
+    const w = this.w, rest = w.remainderAction();
+    this.edit({...w.selection(key),editing:true,dirty:false,rest,restLabel:w.scene.actions.find(a => a.id === rest).label,
+      selectedInfo:handInfo(row),matrix:rangeView(w,'node',[key])});
   },
-  randomCell() {
-    const available = this.w.rows.filter(r => r.weight > 0);
-    if (available.length) this.select(available[Math.floor(Math.random()*available.length)].key);
+  chooseStrategy(e) {
+    const {presets,rest,count,defaultCount,spec:old} = this.data;
+    const spec = presets.find(a => a.id === dataset(e).action);
+    if (!spec) return;
+    this.edit({spec,count:spec.id === rest ? '0' : old?.id === rest ? defaultCount : count,
+      to:spec.to,dirty:true});
   },
-  expression(e) { this.select(e.detail.value); },
-  fullRange() { this.select('*'); },
-  addLine() {
-    const actions = this.w.scene.actions, unused = actions.findIndex(a => !this.data.mix.some(m => m.action === a.id));
-    const line = draftLine(actions,Math.max(0,unused),++this.serial);
-    if (this.data.mix.length) line.pct = '';
-    this.edit({mix:[...this.data.mix,line],dirty:true});
+  changeCount(e) { this.edit({count:e.detail.value,dirty:true}); },
+  stepCount(e) {
+    const {count,limit} = this.data;
+    const next = (count === '' ? limit : Number(count)) + Number(dataset(e).delta);
+    this.edit({count:String(Math.max(0,Math.min(limit,next))),dirty:true});
   },
-  changeLine(e) {
-    const {i,field} = dataset(e), mix = this.data.mix.slice(), m = mix[i];
-    if (!m) return;
-    if (field === 'action') mix[i] = draftLine(this.w.scene.actions,Number(e.detail.value),m.id,{pct:m.pct});
-    else if (['pct','to','potPct'].includes(field)) mix[i] = {...m,[field]:e.detail.value};
-    this.edit({mix,dirty:true});
+  changeSize(e) { this.edit({to:e.detail.value,dirty:true}); },
+  presetSize(e) {
+    const to = this.w.presetSize(this.data.spec,Number(dataset(e).fraction));
+    this.edit({to:String(to),dirty:true});
   },
-  removeLine(e) { this.edit({mix:this.data.mix.filter((_,i) => i !== Number(dataset(e).i)),dirty:true}); },
-  onlyLine(e) {
-    const m = this.data.mix[Number(dataset(e).i)];
-    if (m) this.edit({mix:[{...m,pct:'100'}],dirty:true});
-  },
-  convertPot(e) {
-    const i = Number(dataset(e).i), mix = this.data.mix.slice(), m = mix[i];
-    if (!m?.sized) return;
-    const scene = this.w.scene, fraction = Number(m.potPct)/100;
-    if (!Number.isFinite(fraction) || fraction <= 0) { this.setData({error:'请输入正数底池百分比。'}); return; }
-    const afterCheck = /check.*raise/i.test(m.action), facing = afterCheck ? scene.responseBet : scene.toCall;
-    const heroPaid = scene.players.find(p => p.pos === scene.config.hero).paid;
-    // Raise-to = already paid + call + fraction of the pot after calling.
-    const to = Math.round((heroPaid+facing+fraction*(scene.pot+facing+(afterCheck ? scene.responseBet : 0)))*10)/10;
-    mix[i] = {...m,to:String(to)}; this.edit({mix,dirty:true});
-  },
-  applyMix() { this.apply(false); }, clearMix() { this.apply(true); },
+  applyStrategy() { this.apply(false); }, clearStrategy() { this.apply(true); },
   apply(clear) {
     try {
-      const expr = this.data.expr.trim();
-      if (!this.data.selected.length) throw Error('请输入手牌范围，或点选矩阵中的有效格。');
-      const active = this.data.mix.filter(m => m.pct.trim() !== '');
-      if (!clear && !active.length) throw Error('请填写动作频率，或使用「清除所选分配」。');
-      const mix = clear ? [] : active.map(m => {
-        if (!(Number(m.pct) > 0) || (m.sized && !(Number(m.to) > 0))) throw Error('请填写动作百分比和合法尺度。');
-        return {action:m.action,pct:Number(m.pct),...(m.sized && {to:Number(m.to)})};
-      });
-      this.w.apply(expr,mix); this.invalidate(); this.refresh({dirty:false,freshPick:true});
+      const {selected,spec,count,to,stage,batch} = this.data;
+      if (stage !== 'node' || !selected.length) throw Error('请点选节点矩阵中的有效格。');
+      if (batch) {
+        this.w.applyStrategy(selected.join(','),batch.id,null,batch.min != null ? Number(batch.to) : undefined);
+      } else if (clear) this.w.apply(selected[0],[]);
+      else {
+        if (count === '') throw Error('请填写组合数。');
+        this.w.applyStrategy(selected[0],spec?.id,Number(count),spec?.min != null ? Number(to) : undefined);
+      }
+      this.invalidate(); this.refresh();
     } catch (err) { this.setData({error:err.message}); }
   },
   openBoard(e) {

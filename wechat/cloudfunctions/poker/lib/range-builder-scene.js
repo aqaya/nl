@@ -5,6 +5,7 @@ const NINE = ['utg', 'utg1', 'mp', 'lj', 'hj', 'co', 'btn', 'sb', 'bb'];
 const STREETS = ['preflop', 'flop', 'turn', 'river'];
 const DEPTHS = [100, 150, 200, 300];
 const PRE = ['rfi', '3bet', '4bet', '5bet'];
+const OPEN_TICKS = 25; // 2.5 BB
 const POST = ['limp', 'srp', '3bet', '4bet'];
 const DECK = [];
 for (const rank of '23456789TJQKA') for (const suit of 'cdhs') DECK.push(rank + suit);
@@ -127,7 +128,10 @@ function options(s, responseBet) {
   }
   if (p.paid < s.high) {
     fixed('fold', '弃牌'); fixed('call', '跟注');
-    if (cap > s.high) aggression('raise', '加注至', s.high + s.increment, 'allin', '全下');
+    if (s.street === 'preflop' && s.high === 10) {
+      actions.push({id:'raise',label:'加注至',min:OPEN_TICKS/10,max:OPEN_TICKS/10});
+      fixed('allin','全下');
+    } else if (cap > s.high) aggression('raise', '加注至', s.high + s.increment, 'allin', '全下');
   } else {
     if (!responseBet) fixed('check', '过牌到底');
     aggression('bet', '下注至', 10, 'allin', '全下');
@@ -147,7 +151,8 @@ function makeScene(config, seed, boardOverride) {
   const board = boardFor(street, boardOverride, seed);
   const [early, late] = pick(pairs(order, hero, street, kind));
   const s = table(order, depth);
-  const sizes = [pick([20, 25, 30]), pick([70, 80, 100]), pick([180, 210, 230])];
+  // Keep the opening draw in the seeded sequence so later decisions still replay identically.
+  const sizes = [pick([OPEN_TICKS]), pick([70, 80, 100]), pick([180, 210, 230])];
   const targetPre = street === 'preflop';
   const raises = targetPre ? PRE.indexOf(kind) : POST.indexOf(kind);
   let done = 0;

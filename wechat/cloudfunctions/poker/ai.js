@@ -42,6 +42,7 @@ const messages = {
   AI_PENDING: '此请求已提交，请稍后用原请求编号重试，或使用离线模式。', AI_CONFLICT: '请求编号已用于其他内容，请检查请求。',
   AI_UNAVAILABLE: '云端 AI 暂不可用，可使用离线模式。', AI_TIMEOUT: '云端 AI 响应超时，可使用离线模式。',
   AI_OUTPUT: 'AI 未返回有效结果，可使用离线模式。', AI_UNCERTAIN: '模型响应中断，无法确认结果，请勿重复调用。',
+  AI_TOKEN_LIMIT: '模型回复达到长度上限，未能完成。'
 };
 class PublicError extends Error {
   constructor(code) { super(messages[code]); this.code = code; }
@@ -163,8 +164,8 @@ async function callVendor({ provider, model }, { kind, prompt }) {
   try {
     const openai = provider === 'openai', key = process.env[v.key].trim();
     const user = { role: 'user', content: prompt };
-    const flashDecision = kind === 'decision' && provider === 'minimax' && model === 'DeepSeek-Flash';
-    const budget = flashDecision ? 8096 : summaryKind(kind) ? 1200 : 2048;
+    const flash = provider === 'minimax' && model === 'DeepSeek-Flash';
+    const budget = flash && (kind === 'decision' || kind === 'range-builder') ? 8096 : summaryKind(kind) ? 1200 : 2048;
     console.info('POKER_AI_REQUEST',kind,provider,model);
     const {status, length, stream} = await postJson(v.url, {
       signal: ctrl.signal,
@@ -191,7 +192,10 @@ async function callVendor({ provider, model }, { kind, prompt }) {
     }
     let body;
     try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { fail('AI_OUTPUT'); }
-    if (body?.stop_reason === 'max_tokens' || body?.choices?.[0]?.finish_reason === 'length') console.warn('POKER_AI_OUTPUT','TOKEN_LIMIT');
+    if (body?.stop_reason === 'max_tokens' || body?.choices?.[0]?.finish_reason === 'length') {
+      console.warn('POKER_AI_OUTPUT','TOKEN_LIMIT');
+      if (kind === 'range-builder') fail('AI_TOKEN_LIMIT');
+    }
     return parseReply(kind, body, openai);
   } catch (e) {
     if (serverTask(kind) && (ctrl.signal.aborted || !(e instanceof PublicError))) fail('AI_UNCERTAIN');

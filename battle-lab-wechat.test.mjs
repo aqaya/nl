@@ -27,7 +27,7 @@ test('进阶计算室独立于常规工具目录，并打开 tools 分包页面'
   assert.ok(button);
   let url;
   const p = page(entry, createRequire(new URL(entry+'.js', root)), {navigateTo:args => { url = args.url; }});
-  assert.ok(!p.data.tools.some(tool => tool.id === 'lab'));
+  assert.ok(!p.data.groups.some(g=>g.tools.some(tool => tool.id === 'lab')));
   p[button[1]]();
   assert.equal(url, '/'+lab);
 });

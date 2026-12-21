@@ -81,12 +81,24 @@ test('both position layouts, every seat description and all 16 web push/fold cha
   }
 });
 
-test('bet sizing and all six scenarios; eight complete searchable knowledge sections preserve suits',()=>{
+test('bet sizing and all six scenarios',()=>{
   const r=result('betting',{betPot:'20',betPct:'50'}); assert.equal(r.sections.length,6);
   assert.deepEqual(Object.values(metrics(r)),['10.00 BB','40.00 BB','33.3%']);
-  const k=result('knowledge'); assert.equal(k.sections.length,8); assert.equal(k.sections[0].lines.length,10);
-  assert.match(k.sections[4].lines[0],/A♠ 7♦ 2♣/); assert.match(k.sections[7].lines.join(' '),/936/);
-  assert.equal(result('knowledge',{knowledgeSearch:'9♥8♥'}).sections.length,1);
+});
+
+test('基础知识按入门顺序展示，能搜索规则、完整牌例和进阶知识',()=>{
+  const {sections}=result('knowledge');
+  const search=knowledgeSearch=>result('knowledge',{knowledgeSearch}).sections;
+  assert.ok(sections.slice(0,8).every((s,i)=>s.title.startsWith(`${i+1} · `)));
+  assert.match(sections[0].lines.join(' '),/0、1 或 2 张底牌/);
+  assert.match(search('preflop')[0].lines.join(' '),/翻牌.*转牌.*河牌/);
+  assert.match(search('跟注（Call）')[0].lines.join(' '),/再补 4/);
+  assert.equal(search('牌型排名')[0].lines.length,10);
+  assert.match(search('跟着打一手')[0].lines.join(' '),/K 踢脚.*净赢 20/);
+  assert.match(search('边池')[0].lines.join(' '),/主池/);
+  assert.match(search('翻牌：先看')[0].lines[0],/A♠ 7♦ 2♣/);
+  assert.match(search('底牌分布')[0].lines.join(' '),/936/);
+  assert.equal(search('9♥8♥').length,1);
 });
 
 test('EV thresholds, board classes/aggressor, weighted overlap/colors, SPR tiers and streets',()=>{
@@ -190,14 +202,15 @@ test('native controller: all deep links, picker, pagination, random, matrix/seat
   const {p}=pageHarness(t);
   for(const binding of load(pageRoot+'.wxml').matchAll(/bind(?:input|change|tap)="(\w+)"/g)) assert.equal(typeof p[binding[1]],'function',binding[1]);
   for(const {id} of ref.tools.filter(t => !['showdown','builder'].includes(t.id))) { p.onLoad({tool:id}); assert.equal(p.data.tool,id); assert.equal(p.data.error,''); }
-  p.onLoad({tool:'typo'}); assert.equal(p.data.tool,'rankings'); assert.equal(p.data.result.table.rows.length,25);
+  p.onLoad({tool:'typo'}); assert.equal(p.data.tool,'knowledge');
+  p.selectTool('rankings'); assert.equal(p.data.result.table.rows.length,25);
   p.rankPage(ev({delta:1})); assert.equal(p.data.result.table.rows[0].cells[0].value,26);
   p.input(ev({key:'rankRange'},'AA')); assert.equal(p.data.result.table.rows.length,1);
   p.selectTool('position'); p.choice(ev({key:'tableSize'},'1')); p.seat(ev({id:'LJ'})); assert.equal(p.data.result.selectedSeat,'LJ');
   p.selectTool('rangeviz'); p.cell(ev({i:0})); assert.match(p.data.detail,/AA · A/);
   p.selectTool('board'); p.random(ev({key:'boardInput',kind:'board',count:5})); assert.equal(p.data.result.cards.length,5);
   p.selectTool('mev'); p.editStreet(ev({i:1,key:'eq'},'65')); p.removeStreet(ev({i:2})); p.addStreet(); assert.equal(p.data.mev.length,4); assert.equal(p.data.mev[1].eq,'65');
-  p.changeTool(ev({},'0')); assert.equal(p.data.values.rankRange,'AA');
+  p.changeTool(ev({},String(ref.tools.findIndex(t=>t.id==='rankings')))); assert.equal(p.data.values.rankRange,'AA');
 });
 
 test('标准工具切换菜单进入精算页，保留原工具；精算深链直接打开专页',()=>{

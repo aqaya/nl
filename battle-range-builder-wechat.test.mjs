@@ -19,122 +19,216 @@ function harness() {
     h.calls.push({route,payload,account}); assert.equal(account,h.tag); return h.answer(route,payload);
   }};
   h.answer = () => assert.fail('Unexpected model call');
-  const wx = {showModal(opts) { h.dialogs.push(opts.content); opts.success({confirm:h.confirm}); }};
+  const wx = {pageScrollTo(opts) { h.scroll=opts.selector; },showModal(opts) { h.dialogs.push(opts.content); opts.success({confirm:h.confirm}); }};
   const math = Object.create(Math); math.random = () => (h.seed+0.5)/0x80000000;
   new Function('Page','require','wx','Math',read('js'))(def => {p=def;},name => name === '../../../lib/service' ? auth : localRequire(name),wx,math);
-  p.setData = patch => Object.assign(p.data,patch);
+  p.setData = (patch,done) => { Object.assign(p.data,patch); done?.(); };
   p.onLoad(); p.onShow();
   const ids = key => p.data.fields.find(f => f.key === key).ids;
   const choose = (key,value) => { assert.ok(ids(key).includes(value)); return p.configure(event({key},String(ids(key).indexOf(value)))); };
-  const change = (i,field,value) => p.changeLine(event({i,field},String(value)));
-  const action = (i,id) => { const index = p.w.scene.actions.findIndex(a => a.id === id); assert.notEqual(index,-1); change(i,'action',index); };
-  const complete = () => { p.onlyLine(event({i:0})); p.applyMix(); assert.equal(p.data.stats.complete,true); };
-  return Object.assign(h,{p,ids,choose,change,action,complete,auth});
+  const action = action => p.chooseStrategy(event({action}));
+  const count = n => p.changeCount(event({},String(n)));
+  const batch = action => p.startBatch(event({action}));
+  const complete = () => { batch(p.w.scene.actions[0].id); p.toggleAll(); p.applyStrategy(); assert.equal(p.data.stats.complete,true); };
+  return Object.assign(h,{p,ids,choose,count,action,batch,complete,auth});
 }
 
 test('原生模板绑定与控制器一致，矩阵、整桌、行动线及连续选牌均可达', () => {
   const {p} = harness(), xml = read('wxml');
   assert.equal(JSON.parse(read('json')).navigationBarTitleText,'范围构建');
   for (const [,handler] of xml.matchAll(/bind(?:tap|change|input)="(\w+)"/g)) assert.equal(typeof p[handler],'function',handler);
-  for (const handler of ['configure','modelQuestion','localQuestion','openBoard','pickCard','cancelBoard','randomBoard','confirmBoard','switchStage','loadCell','expression','randomCell','addLine','changeLine','onlyLine','convertPot','removeLine','applyMix','clearMix','review']) assert.match(xml,new RegExp(`bind(?:tap|change|input)="${handler}"`));
-  for (const binding of ['players','turns','matrix','mix','stats.byAction','stats.conditional','suit.cards']) assert.ok(xml.includes(`wx:for="{{${binding}}}"`));
+  for (const handler of ['configure','modelQuestion','localQuestion','openBoard','pickCard','cancelBoard','randomBoard','confirmBoard','switchStage','loadCell','startBatch','toggleAll','cancelStrategy','chooseStrategy','changeCount','stepCount','changeSize','presetSize','applyStrategy','clearStrategy','review']) assert.match(xml,new RegExp(`bind(?:tap|change|input)="${handler}"`));
+  for (const binding of ['players','turns','matrix','presets','stats.byAction','stats.conditional','suit.cards']) assert.ok(xml.includes(`wx:for="{{${binding}}}"`));
   assert.match(xml,/disabled="{{!stats\.complete[^}]*dirty}}"/); assert.match(xml,/class="seat [^"]*item.hero/);
-  assert.match(xml,/bindtap="applyMix" disabled="{{!selected.length}}"/);
-  assert.match(xml,/item\.chosen/); assert.match(xml,/{{selected.length}}/); assert.match(xml,/wx:if="{{mixed}}"/); assert.match(xml,/bindtap="fullRange"/);
+  assert.match(xml,/bindtap="applyStrategy" disabled="{{!selected.length \|\| !spec}}"/);
+  assert.match(xml,/item\.chosen/); assert.match(xml,/{{selected.length}}/);
+  assert.doesNotMatch(xml,/范围表达式|bindinput="expression"|多选手牌|随机一手/);
+  assert.match(xml,/class="preset" wx:for="{{presets}}"[\s\S]*data-action="{{item.id}}" bindtap="startBatch"[^>]*>批量分配/);
+  assert.match(xml,/id="hand-picker"/); assert.match(xml,/bindtap="toggleAll"/);
   assert.match(xml,/{{stats.remaining}}/); assert.match(xml,/{{stats.checkWeight}}/); assert.match(xml,/{{comment}}/);
 });
 
-test('级联选择过滤 BB 首开；本地 9 人 300BB 河牌展示所有玩家和已发生行动', async () => {
+test('街初和节点共用一屏宽的 13 列矩阵，不横向滚动',()=>{
+  const css=read('wxss'), xml=read('wxml');
+  assert.doesNotMatch(xml,/scroll-x|横向滚动|matrix-scroll/);
+  const grid=css.match(/\.matrix\{([^}]*grid-template-columns[^}]*)\}/)[1];
+  assert.match(grid,/repeat\(13,minmax\(0,1fr\)\)/);
+  assert.doesNotMatch(grid,/width:\s*\d+r?px/);
+});
+
+test('旧版云函数不认识范围构建路由时提示更新环境，保留原题且不自动重试',async()=>{
+  const h=harness(), {p,choose}=h;
+  await choose('kind','4bet'); await p.localQuestion(); h.complete();
+  const allocation=p.w.allocation;
+  h.answer=()=>{throw Object.assign(Error('不支持的训练操作。'),{status:400});};
+  for (const method of ['modelQuestion','review']) {
+    await p[method]();
+    assert.match(p.data.error,/核对云环境并更新 poker 云函数/);
+    assert.doesNotMatch(p.data.error,/可重试/);
+    assert.equal(p.data.source,'本地示例'); assert.equal(p.w.allocation,allocation); assert.equal(p.data.busy,'');
+  }
+  assert.deepEqual(h.calls.map(c=>c.route),['range-builder-question','range-builder-review']);
+});
+
+test('BTN 4bet 的开池额和范围与范围分析一致，4bet 预设可改',async()=>{
+  const {p,choose}=harness(); await choose('kind','4bet'); await p.localQuestion();
+  const first = p.data.scene.line.find(e=>e.action==='raise');
+  assert.equal(first.pos,'btn'); assert.equal(first.to,2.5);
+  assert.equal(p.data.stats.total,606);
+  const cell = key => p.data.matrix.find(c=>c.key===key);
+  assert.equal(cell('K8o').label,'12'); assert.ok(!cell('92s').available && !cell('J2o').available);
+  p.changePreset(event({action:'raise'},'25'));
+  assert.equal(p.data.presets.find(a=>a.id==='raise').to,'25');
+});
+
+test('BTN 5bet 本地和模型出题：面对前位 4bet，保留四个合法策略和非空整数范围', async () => {
+  for (const seats of [6,9]) for (const depth of [100,150,200,300]) {
+    const h = harness(), {p,choose} = h;
+    await choose('seats',seats); await choose('depth',depth); await choose('kind','5bet');
+    h.answer = (route,request) => {
+      assert.equal(route,'range-builder-question');
+      assert.deepEqual(request.config,{seats,depth,street:'preflop',hero:'btn',kind:'5bet'});
+      return {seed:2147483647,board:[],focus:'面对前位 4bet'};
+    };
+    for (const method of ['localQuestion','modelQuestion']) {
+      await p[method]();
+      assert.equal(p.data.error,''); assert.equal(p.data.scene.seed,method === 'localQuestion' ? h.seed : 2147483647);
+      const raises = p.data.scene.line.filter(x => x.action === 'raise');
+      assert.equal(raises.length,3); assert.equal(raises[1].pos,'btn'); assert.equal(raises[2].pos,raises[0].pos);
+      assert.equal(p.data.scene.toCall,raises[2].to-raises[1].to);
+      assert.deepEqual(p.data.scene.actions.map(a=>a.id),['fold','call','raise','allin']);
+      assert.ok(p.data.stats.total > 0 && Number.isInteger(p.data.stats.total));
+      assert.equal(p.data.matrix.length,169); assert.equal(p.data.boardFaces.length,0);
+      p.loadCell(event({key:'AA'})); assert.equal(p.data.limit,6);
+    }
+  }
+});
+
+test('当前牌桌仅给在局玩家展示座位，分开合并加注前后的弃牌，公共牌及预览单行显示', async () => {
+  const h = harness(), {p,choose} = h;
+  await choose('hero','utg'); await choose('kind','rfi'); await p.localQuestion();
+  assert.equal(p.data.folded,''); assert.equal(p.data.players.length,6);
+  await choose('street','flop'); await choose('kind','4bet');
+  h.seed=11; await p.localQuestion();
+  assert.deepEqual(p.data.players.map(s=>s.label),['UTG','BTN']);
+  assert.equal(p.data.folded,'HJ、CO、SB、BB');
+  assert.deepEqual(p.data.turns[0].turns.slice(3,6),['HJ、CO 弃牌','BTN · 加注 至 8 BB · 池 12 BB','SB、BB 弃牌']);
+  assert.equal(p.data.scene.line.filter(l=>l.action==='fold').length,4);
+  p.openBoard(event({i:2})); assert.equal(p.data.active,2); assert.deepEqual(p.data.draftFaces,p.data.boardFaces);
+  const xml=read('wxml'), css=read('wxss');
+  assert.match(xml,/wx:if="{{folded}}"[^>]*>{{folded}} 已弃牌/);
+  assert.equal(xml.match(/class="board"/g).length,2);
+  assert.match(css,/\.board\{[^}]*display:flex;[^}]*flex-wrap:nowrap/);
+  assert.match(css,/\.board button\.face\{[^}]*min-width:0/);
+});
+
+test('级联选择过滤 BB 首开；9 人 300BB 河牌汇总七个弃牌位置并保留逐街顺序', async () => {
   const h = harness(), {p,choose,ids} = h;
   await choose('hero','bb'); assert.ok(!ids('kind').includes('rfi'));
   await choose('seats',9); assert.equal(ids('hero').length,9);
   await choose('depth',300); await choose('street','river'); await choose('kind','4bet');
   h.seed = 2147483647; await p.localQuestion();
   assert.equal(p.data.scene.seed,h.seed); assert.equal(p.data.source,'本地示例');
-  assert.equal(p.data.boardFaces.length,5); assert.equal(p.data.players.length,9);
-  assert.equal(p.data.players.filter(s => s.folded).length,7);
+  assert.equal(p.data.boardFaces.length,5); assert.equal(p.data.players.length,2);
+  assert.equal(p.data.folded,'UTG、UTG+1、MP、HJ、CO、BTN、SB');
   assert.deepEqual(p.data.players.filter(s => s.hero).map(s => s.pos),['bb']);
   assert.deepEqual(p.data.turns.map(g => g.street),['翻前','翻牌','转牌','河牌']);
-  assert.equal(p.data.turns.flatMap(g => g.turns).length,p.data.scene.line.length);
+  assert.deepEqual(p.data.turns[0].turns.filter(t => t.endsWith('弃牌')),['UTG、UTG+1、MP 弃牌','HJ、CO、BTN、SB 弃牌']);
+  assert.deepEqual(p.data.turns.map(g => g.turns.length),[8,3,3,0]);
   for (const stage of ['entry','node']) {
     p.switchStage(event({stage})); assert.equal(p.data.matrix.length,169);
-    assert.deepEqual(p.data.matrix.map(c => c.value),p.w.rows.map(r => +r[stage === 'entry' ? 'entry' : 'weight'].toFixed(3)));
+    const field = stage === 'entry' ? 'entry' : 'weight';
+    assert.deepEqual(p.data.matrix.map(c => c.value),p.w.rows.map(r => +r[field].toFixed(3)));
+    assert.deepEqual(p.data.matrix.map(c => c.available),p.w.rows.map(r => Math.round(r[field]) > 0));
+    assert.deepEqual(p.data.matrix.map(c => c.label),p.w.rows.map(r => String(Math.round(r[field]) || '')));
   }
   await choose('seats',6); assert.equal(p.data.scene,null); assert.equal(p.data.matrix.length,0); assert.equal(h.calls.length,0);
 });
 
-test('范围表达式和单格多尺度混频，错误尺度不覆盖，清除不算弃牌', async () => {
-  const h=harness(), {p,change,action} = h; await p.localQuestion();
-  p.expression(event({},'22+,AKs')); p.onlyLine(event({i:0})); action(0,'raise'); change(0,'to',3); change(0,'pct',25);
-  p.addLine(); action(1,'raise'); change(1,'to',6); change(1,'pct',30);
-  p.addLine(); action(2,'fold'); change(2,'pct',45); p.applyMix();
-  const expected=[{action:'raise',pct:25,to:3},{action:'raise',pct:30,to:6},{action:'fold',pct:45}];
-  assert.equal(p.data.error,''); assert.deepEqual(p.w.allocation.AA,expected); assert.deepEqual(p.w.allocation.AKs,expected); assert.equal(p.w.allocation.AKo,undefined);
-  assert.equal(p.data.stats.byAction.length,3); assert.ok(!p.data.stats.complete && p.data.stats.remaining > 0);
+test('点单格打开策略弹窗，读取预置加注额，取消不修改已经应用的分配',async()=>{
+  const {p,action,count,choose}=harness(); await choose('kind','3bet'); await p.localQuestion();
+  assert.equal(p.data.editing,false);
+  p.changePreset(event({action:'raise'},'7.5'));
+  p.loadCell(event({key:'AKo'})); assert.equal(p.data.editing,true);
+  action('raise'); assert.equal(p.data.to,'7.5'); count(5); p.applyStrategy();
+  assert.equal(p.data.editing,false); assert.deepEqual(p.w.allocation.AKo,[{action:'raise',count:5,to:7.5},{action:'fold',count:7}]);
+  p.changePreset(event({action:'raise'},'8'));
+  p.loadCell(event({key:'AKo'})); assert.equal(p.data.count,'5'); assert.equal(p.data.to,'7.5');
+  action('raise'); assert.equal(p.data.to,'8'); count(3); p.cancelStrategy();
+  assert.equal(p.data.editing,false); assert.equal(p.data.dirty,false); assert.equal(p.w.allocation.AKo[0].to,7.5);
+  p.loadCell(event({key:'AA'})); action('raise'); assert.equal(p.data.to,'8');
+});
+
+test('选择跟注和继续组合，计数步进、编辑、清除与错误输入', async () => {
+  const h=harness(), {p,count,action} = h; await p.localQuestion();
+  assert.deepEqual(p.data.scene.actions.map(a=>a.label),['弃牌','跟注','加注至','全下']);
+  assert.doesNotMatch(read('wxml'),/频率|item.pct|100%/);
+  p.loadCell(event({key:'AKo'})); action('call'); assert.equal(p.data.count,'12');
+  count(6); p.stepCount(event({delta:-1})); p.applyStrategy();
+  const label = () => p.data.matrix.find(c => c.key === 'AKo').label;
+  assert.equal(label(),'5/12'); assert.deepEqual(p.data.stats.byAction,[{label:'跟注',weight:5},{label:'弃牌',weight:7}]);
+  p.loadCell(event({key:'AKo'})); assert.equal(p.data.count,'5');
+  for (const invalid of ['','-1','3.2','13']) { count(invalid); p.applyStrategy(); assert.ok(p.data.error); assert.equal(label(),'5/12'); }
+  count(5); p.stepCount(event({delta:1})); action('allin'); p.applyStrategy(); assert.equal(label(),'6/12');
+  p.loadCell(event({key:'AKo'})); action('fold'); assert.equal(p.data.count,'0'); p.applyStrategy(); assert.equal(label(),'0/12');
+  p.loadCell(event({key:'AKo'})); p.clearStrategy(); assert.equal(label(),'12'); assert.equal(p.w.allocation.AKo,undefined);
   await p.review(); assert.equal(h.calls.length,0);
-  p.loadCell(event({key:'AA'})); assert.equal(p.data.expr,'AA'); assert.deepEqual(p.data.mix.map(m => m.pct),['25','30','45']);
-  p.onlyLine(event({i:0})); change(0,'to',10000); p.applyMix(); assert.ok(p.data.error); assert.deepEqual(p.w.allocation.AA,expected);
-  p.convertPot(event({i:0})); assert.equal(+p.data.mix[0].to,2.3); p.applyMix(); assert.deepEqual(p.w.allocation.AA,[{action:'raise',to:2.3,pct:100}]);
-  p.removeLine(event({i:0})); assert.equal(p.data.mix.length,0); p.clearMix(); assert.equal(p.w.allocation.AA,undefined); assert.deepEqual(p.w.allocation.KK,expected);
-  p.randomCell(); assert.ok(p.w.rows.some(r => r.key === p.data.expr && r.weight > 0));
 });
 
-test('逐组点选：两手共用策略，下一手混频，跨组不继承、不误覆盖', async () => {
-  const {p,change} = harness(); await p.localQuestion();
+test('从预置策略进入矩阵，点选和反选不写入，确认按每手全部组合分配并恢复单击弹窗', async () => {
+  const h = harness(), {p,batch,choose} = h;
+  await choose('kind','4bet'); await p.localQuestion();
   const click = key => p.loadCell(event({key}));
-  const chosen = () => p.data.matrix.filter(c => c.chosen).map(c => c.key);
-  const row = id => p.data.mix.findIndex(m => m.action === id);
-  const pure = [{action:'fold',pct:100}];
-  assert.equal(p.data.expr,'*'); assert.deepEqual(chosen(),p.w.rows.filter(r => r.weight > 0).map(r => r.key));
-  assert.deepEqual(p.data.mix.map(m => m.action),p.w.scene.actions.map(a => a.id));
-  click('AA'); click('KK'); assert.deepEqual(chosen(),['AA','KK']);
-  p.onlyLine(event({i:row('fold')})); p.applyMix();
-  assert.deepEqual(p.w.allocation,{AA:pure,KK:pure}); assert.deepEqual(chosen(),['AA','KK']);
-  click('QQ'); assert.deepEqual(chosen(),['QQ']); assert.ok(p.data.mix.every(m => m.pct === ''));
-  change(row('fold'),'pct',35); change(row('raise'),'pct',65); change(row('raise'),'to',3); p.applyMix();
-  const split = p.w.allocation.QQ; assert.equal(split.length,2); assert.ok(split.some(m => m.action === 'raise' && m.to === 3 && m.pct === 65));
-  click('AA'); click('KK'); assert.equal(p.data.mixed,false); assert.deepEqual(p.data.mix.map(m => [m.action,m.pct]),[['fold','100']]);
-  click('QQ'); assert.equal(p.data.mixed,true); assert.ok(p.data.mix.every(m => m.pct === '')); p.applyMix(); assert.ok(p.data.error);
-  click('AA'); click('KK'); assert.deepEqual(chosen(),['QQ']); assert.equal(p.data.mixed,false); assert.deepEqual(p.data.mix.map(m => [m.action,+m.pct]),split.map(m => [m.action,m.pct]));
-  click('QQ'); assert.equal(p.data.expr,''); assert.deepEqual(chosen(),[]); p.clearMix(); assert.ok(p.data.error);
-  assert.deepEqual(p.w.allocation,{AA:pure,KK:pure,QQ:split});
+  p.changePreset(event({action:'raise'},'2.55')); batch('raise'); assert.equal(p.data.batch,null);
+  p.changePreset(event({action:'raise'},'25')); batch('raise');
+  assert.equal(h.scroll,'#hand-picker'); assert.equal(p.data.batch.to,'25');
+  click('AA'); click('AKs'); click('AKo'); click('KK'); click('KK'); click('J2o');
+  assert.equal(p.data.editing,false); assert.equal(p.data.total,22);
+  assert.deepEqual(p.data.matrix.filter(c => c.chosen).map(c => c.key),['AA','AKs','AKo']);
+  assert.deepEqual(p.w.allocation,{}); p.applyStrategy();
+  assert.deepEqual(p.w.allocation,{AA:[{action:'raise',count:6,to:25}],AKs:[{action:'raise',count:4,to:25}],AKo:[{action:'raise',count:12,to:25}]});
+  assert.equal(p.data.stats.assigned,22); assert.equal(p.data.batch,null); assert.deepEqual(p.data.selected,[]);
+  assert.deepEqual(p.data.matrix.filter(c => c.assigned).map(c => c.label),['6/6','4/4','12/12']);
+  batch('fold'); click('AA'); p.cancelStrategy(); assert.equal(p.w.allocation.AA[0].action,'raise');
+  batch('call'); click('AKs'); p.applyStrategy(); assert.deepEqual(p.w.allocation.AKs,[{action:'call',count:4}]);
+  batch('allin'); click('AA'); p.applyStrategy(); assert.deepEqual(p.w.allocation.AA,[{action:'allin',count:6}]);
+  click('AKo'); assert.equal(p.data.editing,true); assert.equal(p.data.spec.id,'raise'); assert.equal(p.data.to,'25');
 });
 
-test('动作草稿跨表达式、增减手牌、随机单选及空选区保留，应用只影响最终选区', async () => {
-  const {p,change} = harness(); await p.localQuestion();
-  const click = key => p.loadCell(event({key}));
-  click('KK'); p.onlyLine(event({i:p.data.mix.findIndex(m => m.action === 'raise')})); change(0,'to',4);
-  const draft = structuredClone(p.data.mix);
-  p.expression(event({},'QQ+')); assert.deepEqual(p.data.selected,['AA','KK','QQ']);
-  click('KK'); assert.deepEqual(p.data.selected,['AA','QQ']);
-  p.expression(event({},'invalid')); assert.ok(p.data.error); assert.equal(p.data.selected.length,0);
-  p.fullRange(); assert.equal(p.data.expr,'*'); click('QQ'); click('QQ'); assert.equal(p.data.selected.length,0);
-  p.applyMix(); assert.ok(p.data.error); assert.deepEqual(p.w.allocation,{});
-  p.randomCell(); p.randomCell(); assert.deepEqual(p.data.selected,['AA']); assert.deepEqual(p.data.mix,draft); assert.equal(p.data.dirty,true);
-  p.applyMix(); assert.deepEqual(p.w.allocation,{AA:[{action:'raise',to:4,pct:100}]}); assert.equal(p.data.dirty,false);
-  click('AA'); assert.deepEqual(p.data.selected,['AA']); click('KK'); assert.equal(p.data.mixed,true);
+test('批量全选只勾选有效格，可反选一手、取消全选和退出，重新出题清除未提交选区', async () => {
+  const {p,batch,choose} = harness(); await choose('kind','4bet'); await p.localQuestion();
+  p.switchStage(event({stage:'entry'})); batch('fold'); assert.equal(p.data.batch,null);
+  p.switchStage(event({stage:'node'})); batch('fold'); p.toggleAll();
+  assert.equal(p.data.selected.length,93); assert.equal(p.data.total,606); assert.ok(p.data.allSelected);
+  p.toggleAll(); assert.equal(p.data.total,0); assert.equal(p.data.dirty,false);
+  p.toggleAll(); p.loadCell(event({key:'AKo'})); assert.equal(p.data.total,594); assert.ok(!p.data.allSelected);
+  p.applyStrategy(); assert.equal(p.data.stats.remaining,12); assert.equal(p.w.allocation.AKo,undefined);
+  assert.deepEqual(p.w.allocation.AA,[{action:'fold',count:6}]);
+  batch('call'); p.toggleAll(); await p.localQuestion(); assert.equal(p.data.batch,null);
+  assert.deepEqual(p.data.selected,[]); assert.deepEqual(p.w.allocation,{});
 });
 
 test('街初查看及无权重格不改变节点选区或动作草稿', async () => {
-  const {p,choose} = harness(); await choose('street','flop'); await p.localQuestion();
+  const {p,choose,action} = harness(); await choose('street','flop'); await p.localQuestion();
   const key = p.w.rows.find(r => r.weight > 0).key, blocked = p.w.rows.find(r => !r.weight).key;
-  p.loadCell(event({key})); p.onlyLine(event({i:0})); const draft = structuredClone(p.data.mix);
+  p.loadCell(event({key})); action(p.data.scene.actions[0].id); const draft = p.data.spec;
   p.loadCell(event({key:blocked})); assert.ok(p.data.error); assert.deepEqual(p.data.selected,[key]);
-  p.switchStage(event({stage:'entry'})); p.loadCell(event({key}));
+  p.switchStage(event({stage:'entry'})); p.loadCell(event({key})); p.applyStrategy(); assert.ok(p.data.error);
   p.switchStage(event({stage:'node'})); assert.deepEqual(p.data.matrix.filter(c => c.chosen).map(c => c.key),[key]);
-  assert.deepEqual(p.data.mix,draft); assert.equal(p.data.dirty,true); assert.deepEqual(p.w.allocation,{});
+  assert.deepEqual(p.data.spec,draft); assert.equal(p.data.dirty,true); assert.deepEqual(p.w.allocation,{});
 });
 
-test('过牌后应对以过牌范围为分母，加注比例按应对下注后的底池换算', async () => {
-  const h=harness(), {p,choose,change} = h;
+test('过牌后加注按应对下注后的底池换算，剩余组合过牌后弃牌', async () => {
+  const h=harness(), {p,choose,action,count} = h;
   await choose('street','flop'); await choose('hero','bb'); await choose('kind','srp');
   for (h.seed=0;h.seed<100;h.seed++) if (makeScene(p.w.config,h.seed).actions.some(a => a.id === 'check-raise')) break;
   await p.localQuestion(); const {pot,responseBet} = p.data.scene;
-  for (const [id,pct] of [['bet',40],['check-call',30],['check-raise',30]]) change(p.data.mix.findIndex(m => m.action === id),'pct',pct);
-  const raiseIndex = p.data.mix.findIndex(m => m.action === 'check-raise');
-  p.convertPot(event({i:raiseIndex})); assert.equal(+p.data.mix[raiseIndex].to,Math.round(10*(responseBet+0.5*(pot+2*responseBet)))/10);
-  p.applyMix(); assert.equal(p.data.stats.complete,true); assert.ok(p.data.stats.checkWeight < p.data.stats.total);
-  assert.deepEqual(p.data.stats.byAction.map(r => r.pct),[40,60]); assert.deepEqual(p.data.stats.conditional.map(r => r.pct),[50,50]);
+  const row = p.w.rows.find(r => Math.round(r.weight)>1);
+  p.loadCell(event({key:row.key})); action('check-raise'); count(1);
+  p.changeSize(event({},'0.5')); p.applyStrategy(); assert.ok(p.data.error); assert.deepEqual(p.w.allocation,{});
+  p.presetSize(event({fraction:0.5})); assert.equal(+p.data.to,Math.round(10*(responseBet+0.5*(pot+2*responseBet)))/10);
+  p.applyStrategy(); assert.equal(p.data.stats.checkWeight,Math.round(row.weight));
+  assert.deepEqual(p.data.stats.conditional.map(r=>r.weight),[1,Math.round(row.weight)-1]);
 });
 
 test('连选、取消、随机及确认改牌：只改本街可见牌，保留行动线，作废旧分配和点评', async () => {
@@ -161,7 +255,7 @@ test('模型请求经过账号校验；失败保留作答，重试复用 ID，�
   assert.deepEqual(h.calls.map(c => c.route),['range-builder-question','range-builder-review','range-builder-review']);
   h.confirm=false; await p.modelQuestion(); assert.equal(h.calls.length,3);
   h.confirm=true; h.answer=() => ({seed:-1,board:[],focus:'坏题'}); await p.modelQuestion(); assert.equal(p.data.scene.seed,23); assert.equal(p.w.allocation,mix); assert.match(p.data.comment,/AKs/); assert.ok(p.data.error);
-  p.loadCell(event({key:'AA'})); p.clearMix(); assert.equal(p.data.comment,'');
+  p.loadCell(event({key:'AA'})); p.clearStrategy(); assert.equal(p.data.comment,'');
   h.auth.session=async () => {throw Error('请先登录');}; await p.modelQuestion(); assert.match(p.data.error,/登录/); assert.equal(h.calls.length,4);
 });
 
@@ -179,7 +273,7 @@ test('编辑、切账号、离页、换题均丢弃晚到的成功或失败响�
     const pending=p.review(); await tick(); assert.equal(h.calls.length,1);
     await p.review(); assert.equal(h.calls.length,1,'防止重复点击');
     if (scenario === 'account') h.tag='account-b';
-    if (scenario === 'edit') p.expression(event({},'AKs'));
+    if (scenario === 'edit') { h.batch('call'); p.loadCell(event({key:'AKs'})); }
     if (scenario === 'hide') {p.onHide(); p.onShow();}
     if (scenario === 'unload') p.onUnload();
     if (scenario === 'configure') await h.choose('depth',200);

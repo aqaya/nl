@@ -252,9 +252,21 @@ test('顺序模式从随机位置开始，逐手轮过六席，切换模式后�
   await evaluate('Math.random = () => 0.4');
   await click('#abStartBtn');
   assert.equal(await seat(), 'co');
-  for (const pos of ['hj', 'utg', 'bb', 'sb', 'btn', 'co']) {
-    await click('#abResignBtn');
-    assert.equal(await seat(), pos);
+  // 屏幕上从正下方顺时针走一圈：人不换座，按钮和盲注每手前进一格。
+  const ring = () => evaluate(`Array.from(abStage.querySelectorAll('.battle-seat'), el => {
+    const [name,pos] = el.querySelector('.seat-name').textContent.split(' · ');
+    return [name,pos,el.style.left,el.style.top];
+  }).sort(([a],[b]) => abNames.indexOf(a)-abNames.indexOf(b))`);
+  const slots = [['50%','90%'],['11%','70%'],['11%','30%'],['50%','10%'],['89%','30%'],['89%','70%']];
+  let button = 1;
+  for (const pos of ['co','hj','utg','bb','sb','btn','co']) {
+    if (button !== 1) await click('#abResignBtn');
+    assert.equal(await seat(),pos);
+    const players = await ring();
+    assert.deepEqual(players.map(p=>p[0]),['你','AI 1','AI 2','AI 3','AI 4','AI 5']);
+    assert.deepEqual(players.map(p=>p.slice(2)),slots);
+    assert.deepEqual([0,1,2].map(offset=>players[(button+offset)%6][1]),['BTN','SB','BB']);
+    button++;
   }
   await click('#abStopBtn'); await click('#abAgainBtn');
   assert.equal(await seat(), 'hj');

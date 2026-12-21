@@ -1,4 +1,6 @@
 import {readFileSync,writeFileSync,existsSync} from 'node:fs';
+import {OPEN_RANGES} from './miniprogram/lib/range-charts.js';
+import {parseRangeString} from './miniprogram/lib/range.js';
 const url = path => new URL(path,import.meta.url);
 const read = path => readFileSync(url(path),'utf8');
 function sync(path,text) {
@@ -6,8 +8,15 @@ function sync(path,text) {
   if (process.argv.includes('--check')) throw Error('Stale range builder: '+path);
   writeFileSync(url(path),text);
 }
+// Expand the range-analysis charts once, without shipping the whole analysis database to the cloud function.
+const opens = {};
+for (const seats of [6,9]) {
+  const chart = OPEN_RANGES[`${seats}max-100bb`];
+  opens[seats] = Object.fromEntries(Object.entries(chart).map(([pos,text]) => [pos,[...parseRangeString(text).keys()]]));
+}
+sync('cloudfunctions/poker/lib/range-builder-open.js',`// Generated from the range-analysis OPEN_RANGES by wechat/build-range-builder.mjs.\nmodule.exports = ${JSON.stringify(opens)};\n`);
 const dir = 'miniprogram/tools/', parts = [];
-for (const name of ['range-builder-scene','range-builder-strategy','range-builder-workbench']) {
+for (const name of ['range-builder-open','range-builder-scene','range-builder-strategy','range-builder-workbench']) {
   const shared = name !== 'range-builder-workbench';
   const src = read((shared ? 'cloudfunctions/poker/lib/' : dir)+name+'.js');
   if (/<\/script/i.test(src)) throw Error('Non-embeddable source: '+name);

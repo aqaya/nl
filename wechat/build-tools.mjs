@@ -9,7 +9,10 @@ function extract(re) {
 const fn = name => extract(new RegExp(`^function\\*? ${name}\\([^\\n]*\\) \\{[\\s\\S]*?^\\}`, 'm'));
 const decl = name => extract(new RegExp(`^const ${name}\\s*= [\\s\\S]*?;[ \\t]*$`, 'm'));
 const text = str => str.replace(/<[^>]*>/g, '').replace(/^\s*[\p{Extended_Pictographic}️]+\s*/u, '').replace(/\s+/g, ' ').trim();
-const tools = [...html.matchAll(/<button[^>]* data-tool="([^"]+)">([^<]+)</g)].map(([,id,title]) => ({ id, title: text(title) }));
+const groups = [...html.matchAll(/<div class="tool-group"[^>]*>\s*<span[^>]*>([^<]+)<\/span>([\s\S]*?)<\/div>/g)];
+const tools = groups.flatMap(([,group,body]) => [...body.matchAll(/<button[^>]* data-tool="([^"]+)">([^<]+)</g)]
+  .map(([,id,title]) => ({id,title:text(title),group:text(group)})));
+if (!tools.length || new Set(tools.map(t=>t.id)).size !== (html.match(/<button[^>]* data-tool="/g) || []).length) throw Error('Tool missing from groups or duplicated');
 const sections = {}, fields = {}, notes = {};
 for (const {id} of tools) {
   const panel = html.split(`id="tool-${id}">`)[1].split('<!--')[0];

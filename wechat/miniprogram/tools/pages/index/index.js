@@ -27,7 +27,7 @@ function displayResult(id, result) {
   return result;
 }
 Page({
-  data:{tools,actions:model.actions,tool:'rankings',toolIndex:0,values:{},form:[],choices:[],mev:[],result:{},busy:false,error:'',detail:'',pageNo:0,pageCount:0},
+  data:{tools,actions:model.actions,tool:tools[0].id,toolIndex:0,values:{},form:[],choices:[],mev:[],result:{},busy:false,error:'',detail:'',pageNo:0,pageCount:0},
   onLoad(options) {
     this.forms={}; this.generation=0; this.streets=model.streets.map((_,i)=>newStreet(i));
     if (['showdown','builder'].includes(options?.tool)) return wx.redirectTo({url:`/tools/pages/${options.tool}/index`});
