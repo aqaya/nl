@@ -56,6 +56,27 @@ test('explicit wx.login, account page, nickname, check-in and revoked logout; no
   await ui.logout(); assert.equal(ui.data.hasSession,false); assert.equal(ui.data.account,''); assert.equal(ui.data.wallet,null);
   await assert.rejects(call(credential),unauthorized); await assert.rejects(restart().session(),unauthorized);
 });
+test('我的只汇总账号近 30 天战绩；访客、失败和切号不会显示旧数据', async () => {
+  const {service,page,env} = setup(), ui = page('pages/data/index');
+  ui.onLoad(); await ui.onShow();
+  assert.equal(ui.data.phase,'guest'); assert.equal(ui.data.hands,null); assert.deepEqual(env.calls,[]);
+  await service.login({nickname:'阿青'});
+  const {last30} = createRequire(import.meta.url)('./wechat/miniprogram/pages/data/period.js');
+  const tag = service.currentTag();
+  service.api = async (route,input,owner) => {
+    assert.equal(owner,tag);
+    if (route === 'account') return {profile:{nickname:'阿青'}};
+    assert.equal(route,'stats'); const {from,to} = last30(input.timeZone);
+    return {...input,rows:[{period:from,hands:2,net:-3.4},{period:to,hands:1,net:4.5},{period:'1999-01-01',hands:200,net:999}]};
+  };
+  await ui.refresh(); assert.deepEqual(ui.data,{phase:'ready',nickname:'阿青',hands:3,net:'+1.1'});
+  service.api = async () => { throw Error('offline'); };
+  await ui.refresh(); assert.equal(ui.data.phase,'error'); assert.equal(ui.data.hands,null);
+  let release; const gate = new Promise(ok => {release=ok;});
+  service.api = async (route,input) => { await gate; return route==='account' ? {profile:{nickname:'旧账号'}} : {...input,rows:[]}; };
+  const stale=ui.refresh(); await new Promise(ok=>setImmediate(ok)); ui.onHide(); await service.logout();
+  await ui.onShow(); release(); await stale; assert.deepEqual(ui.data,{phase:'guest',nickname:'',hands:null,net:''});
+});
 test('guest local training works offline without cloud calls or a settlement queue',async () => {
   const {env,service,storage}=setup(), hand=settlement(), tag='a'.repeat(32);
   env.online=false;
@@ -100,7 +121,7 @@ test('account changes discard the matrix, including writes by an obsolete analys
 
 test('cloud archive entry offers no model settings and never requests preferences across account switches',async () => {
   const {env,service,page,call,rows}=setup(), settings=page('pages/settings/index');
-  assert.match(source('pages/data/index.wxml'),/<navigator\b[^>]*url="\/pages\/settings\/index"[^>]*>\s*牌局记录/);
+  assert.match(source('pages/data/index.wxml'),/<navigator\b[^>]*url="\/pages\/settings\/index"[^>]*>\s*<text>牌局记录<\/text>/);
   assert.doesNotMatch(source('pages/settings/index.wxml'),/<picker\b|模型设置/);
   const a=await service.login(); await settings.onShow(); await settings.retry();
   env.owner='B'; await assert.rejects(service.session(true),unauthorized); assert.equal(env.relaunches,1); assert.equal(service.currentTag(),'');
@@ -358,9 +379,10 @@ test('all registered native pages load and expose their WXML event handlers',() 
   const paths=[...app.pages,...app.subpackages.flatMap(({root,pages})=>pages.map(p=>`${root}/${p}`))];
   assert.deepEqual(app.tabBar.list.map(({pagePath,text})=>[pagePath,text]),[
     ['pages/analysis/index','范围分析'],['pages/toolbox/index','工具箱'],['pages/arena/index','牌桌对战'],
-    ['pages/exercise/index','专项练习'],['pages/data/index','我的数据']
+    ['pages/exercise/index','专项练习'],['pages/data/index','我的']
   ]);
-  assert.equal(app.pages[0],'pages/analysis/index'); assert.equal(paths.length,17);
+  assert.equal(app.pages[0],'pages/analysis/index'); assert.equal(paths.length,19);
+  for (const detail of ['pages/data/stats','pages/data/faq']) assert.ok(app.pages.includes(detail));
   for (const {pagePath} of app.tabBar.list) assert.ok(app.pages.includes(pagePath));
   for (const path of paths) {
     let page; const req=createRequire(new URL(path+'.js',root));

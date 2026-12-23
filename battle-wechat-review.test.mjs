@@ -15,7 +15,8 @@ const tap=(dataset={})=>({currentTarget:{dataset}}), value=value=>({detail:{valu
 const id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', endedAt='2026-11-30T18:00:00.000Z';
 // Run actual Page handlers with the native page/view boundary and deferred service replies.
 function page(name) {
-  const file=new URL((name==='data'?'pages/':'review/pages/')+name+'/index.js',base), local=createRequire(file);
+  const path=name==='stats'?'pages/data/stats':`review/pages/${name}/index`;
+  const file=new URL(path+'.js',base), local=createRequire(file);
   const calls=[], nav=[], alerts=[], modals=[], timers=new Map(), draw=[];
   const api=(route,body)=>new Promise((resolve,reject)=>calls.push({route,body,resolve,reject}));
   const wx={navigateTo:v=>nav.push(v.url),showModal:v=>modals.push(v),enableAlertBeforeUnload:()=>alerts.push(true),disableAlertBeforeUnload:()=>alerts.push(false),
@@ -24,7 +25,7 @@ function page(name) {
   new Function('require','Page','wx','setInterval','clearInterval',readFileSync(file,'utf8'))(s=>s.endsWith('/lib/service')?{api}:local(s),o=>{p=o;},wx,fn=>{timers.set(++nextTimer,fn);return nextTimer;},id=>timers.delete(id));
   p.setData=function(patch,cb) { Object.assign(this.data,structuredClone(patch)); cb?.(); };
   p.createSelectorQuery=()=>({select(){return this;},boundingClientRect(cb){cb({width:120,height:70});return this;},exec(){}});
-  const wxml=readFileSync(new URL('index.wxml',file),'utf8');
+  const wxml=readFileSync(new URL(path+'.wxml',base),'utf8');
   for (const [,fn] of wxml.matchAll(/bind(?:tap|change|input)="(\w+)"/g)) assert.equal(typeof p[fn],'function',`missing ${name}.${fn}`);
   function take(route,body) { const c=calls.shift();assert.equal(c?.route,route);assert.deepEqual(c.body,body);return c; }
   async function reply(route,body,response) {take(route,body).resolve(response);await tick();}
@@ -65,7 +66,7 @@ test('equity enumerates weighted unblocked combos including chops and explicit c
   assert.ok(abRiverCallEquity(s,randomRange(s)).combos>0);
 });
 test('overview consumes grouped stats, pools hits/opps, chronological trend, last30 daily query, stale responses and query filter',async()=>{
-  const {p,reply,take,nav,draw}=page('data');p.onLoad();p.onShow();const timeZone=p.data.timeZone;
+  const {p,reply,take,nav,draw}=page('stats');p.onLoad();p.onShow();const timeZone=p.data.timeZone;
   const first=take('stats',{period:'day',timeZone});p.changePeriod(value(1));
   const row=(period,hits,opportunities,net)=>({period,hands:4,net,bb100:25*net,profitRate:{hits:1,opportunities:4},...Object.fromEntries(metrics.map(k=>[k,{hits,opportunities}]))});
   const rows=[row('2026-W45',1,2,-1),row('2026-W46',0,8,3)];

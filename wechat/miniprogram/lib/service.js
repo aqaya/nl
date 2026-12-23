@@ -3,7 +3,7 @@ const AUTH = 'poker:auth:v1';
 // Only player-facing copy may cross into a page; diagnostics are separate from message.
 const publicError = (message,fields) => Object.assign(Error(message),{userMessage:message},fields);
 const unavailable = () => publicError('暂时无法连接，仍可使用离线练习。请稍后再试。');
-const unauthorized = () => publicError('请先在「我的数据 → 微信账号」登录。', {status:401});
+const unauthorized = () => publicError('请先在「我的 → 登录微信账号」登录。', {status:401});
 const changed = () => publicError('微信账号已变更，请重新登录。', {status:401});
 let auth, verified = false, needsCheck = true, checking, generation = 0;
 // Ephemeral state shared across native tabs. Old pages keep only their old scope.

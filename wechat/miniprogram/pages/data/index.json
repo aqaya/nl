@@ -1,1 +1,7 @@
-{"navigationBarTitleText":"我的数据","navigationBarBackgroundColor":"#0c1118","navigationBarTextStyle":"white","backgroundColor":"#0c1118","backgroundTextStyle":"light"}
+{
+  "navigationBarTitleText": "我的",
+  "navigationBarBackgroundColor": "#101415",
+  "navigationBarTextStyle": "white",
+  "backgroundColor": "#101415",
+  "backgroundTextStyle": "light"
+}

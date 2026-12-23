@@ -1,0 +1,13 @@
+page { background: #101415; color: #f0f3f1; }
+.help { max-width: 720px; margin: 0 auto; padding: 40rpx 32rpx; }
+.brand-label { color: #99c8b7; font-size: 24rpx; letter-spacing: 3rpx; }
+.help-title { margin-top: 12rpx; font-size: 48rpx; font-weight: 650; }
+.intro { margin: 8rpx 0 32rpx; font-size: 26rpx; color: #acb7b2; }
+.questions { overflow: hidden; background: #202627; border: 1px solid #303738; border-radius: 24rpx; }
+.item + .item { border-top: 1px solid #343b3c; }
+.question { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 102rpx; margin: 0; padding: 22rpx 28rpx; border-radius: 0; background: transparent; color: #f0f3f1; font-size: 29rpx; font-weight: 550; line-height: 1.5; text-align: left; }
+.question::after { border: 0; }
+.pressed { background: #2b3332; }
+.arrow { flex: none; width: 12rpx; height: 12rpx; margin: 0 4rpx 4rpx 24rpx; border: solid #99c8b7; border-width: 0 3rpx 3rpx 0; transform: rotate(45deg); }
+.arrow.open { transform: rotate(225deg); }
+.answer { padding: 0 28rpx 28rpx; color: #c0cec7; font-size: 27rpx; line-height: 1.75; }

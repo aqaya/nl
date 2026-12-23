@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">方寸牌谱</title>
+  <desc id="desc">深松绿色底，两张牌像书页般展开。象牙白左页印着黑桃，薄荷绿右页夹着一枚金色书签。</desc>
+  <defs>
+    <linearGradient id="felt" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#19574d"/><stop offset="1" stop-color="#0c3535"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#felt)" d="M0 0h512v512H0z"/>
+  <!-- The narrow gutter stays open at small sizes; the silhouette fits a circular crop. -->
+  <path fill="#fff3d9" d="M94 139q0-13 13-13 70 0 133 40 8 5 8 15v199q-72-43-143-43-11 0-11-12z"/>
+  <path fill="#a8dfca" d="M264 181q0-10 8-15 63-40 133-40 13 0 13 13v186q0 12-11 12-71 0-143 43z"/>
+  <path fill="#f5bd68" d="M339 137q15-5 31-8v83l-16-8-15 15z"/>
+  <path fill="#16483f" transform="translate(172 243) skewY(10)" d="M0-48C-9-36-39-18-39 1c0 20 24 28 36 13-1 10-6 19-14 27h34C9 33 4 24 3 14 15 29 39 21 39 1 39-18 9-36 0-48Z"/>
+</svg>

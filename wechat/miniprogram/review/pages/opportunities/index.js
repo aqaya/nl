@@ -8,7 +8,7 @@ Page({
       const {metric,label,hits,ops,timeZone,period,from,to} = JSON.parse(decodeURIComponent(options.q));
       this.query = {metric,timeZone,period,from,to}; this.expected = {hits,ops};
       this.setData({title:`${label} · ${hits}/${ops}`}); return this.reset();
-    } catch (_) { this.setData({status:'无效的机会范围。请返回「我的数据」选择指标。'}); }
+    } catch (_) { this.setData({status:'无效的机会范围。请返回「数据统计」选择指标。'}); }
   },
   onUnload() { ++this.version; },
   reset() {

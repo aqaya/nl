@@ -1,0 +1,13 @@
+<view class="help">
+  <view class="brand-label">方寸牌谱 · 使用帮助</view>
+  <view class="help-title">常见问题</view>
+  <view class="intro">点开问题，查看说明。</view>
+  <view class="questions">
+    <view class="item" wx:for="{{questions}}" wx:key="id">
+      <button class="question" hover-class="pressed" data-id="{{item.id}}" bindtap="toggle" aria-expanded="{{openId === item.id}}">
+        <text>{{item.title}}</text><view class="arrow {{openId === item.id ? 'open' : ''}}" aria-hidden="true"></view>
+      </button>
+      <view class="answer" wx:if="{{openId === item.id}}">{{item.answer}}</view>
+    </view>
+  </view>
+</view>
