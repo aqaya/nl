@@ -64,7 +64,7 @@ test('native: guests stay offline; returning from login auto-starts once and a f
   assert.equal(sessions,0);assert.deepEqual(calls,[]);tag='alice';await p.onShow();
   assert.equal(p.data.guest,false);assert.equal(calls.length,1);const first=calls[0];
   assert.equal(first.route,'exercise-start');assert.equal(first.owner,tag);assert.deepEqual(first.b.config,{stage:3});
-  assert.match(first.b.id,uuid);assert.match(first.b.requestId,uuid);assert.ok(p.data.retry);assert.match(p.data.error,/连接中断/);
+  assert.match(first.b.id,uuid);assert.match(first.b.requestId,uuid);assert.ok(p.data.retry);assert.match(p.data.error,/稍后重试/);
   fail=false;p.onHide();await p.onShow();assert.equal(calls.length,1);await p.retry();
   assert.deepEqual(calls,[first,first]);assert.equal(p.data.hand.id,first.b.id);
 });

@@ -5,10 +5,11 @@ const key = tag => `poker:exercise:v1:${tag}`;
 const setup = config => ({config,groups:options(config),table:table(config,null)});
 const initial = () => ({...setup({...defaults}),hand:null,active:false,more:false,history:false,amount:'',busy:'',error:'',retryKind:'',guest:false});
 function message(e) {
-  const text = e.message || '请求未完成。';
-  if (e.status === 429 || /AI_QUOTA/.test(text)) return `练习额度受限，请稍后重试。${text}`;
-  if (e.status === 504 || /timeout|timed out/i.test(text)) return `请求超时，可重试同一步。${text}`;
-  return text;
+  if (e.userMessage) return e.userMessage;
+  if (e.status === 429) return '练习额度暂不可用，请稍后再试。';
+  if (e.status === 504 || /timeout|timed out/i.test(e.message)) return '等待超时，请稍后重试这一步。';
+  if (e.status === 409) return '局面已变化，请重新读取进度。';
+  return '暂时无法继续练习，请稍后重试。';
 }
 Page({
   data:initial(),
@@ -73,7 +74,7 @@ Page({
   issue(verb,body) {
     const pending = {verb,body:{...body,requestId:uuid()}};
     try { this.save({...this.record,id:body.id,config:this.data.config,pending}); }
-    catch { this.setData({error:'无法保存练习进度，未发送请求。请检查本机存储。'}); return; }
+    catch { this.setData({error:'无法保存练习进度，请检查设备存储空间后重试。'}); return; }
     this.setData({active:true,more:false});
     return this.send(verb,pending.body);
   },
@@ -117,7 +118,7 @@ Page({
       const pending = verb === 'get' && intent && intent.verb !== 'start' && intent.body.version === h.version ? intent : null;
       this.save(h.phase === 'done' ? null : {...this.record,version:h.version,pending}); this.state = h;
       this.setData({hand,table:seats,active:h.phase !== 'done',amount:String(hand.min),busy:'',
-        retryKind:pending ? 'pending' : '',error:pending ? '上一步尚未确认，可重试原请求。' : ''});
+        retryKind:pending ? 'pending' : '',error:pending ? '上一步尚未确认，请稍后重试这一步。' : ''});
     } catch (e) {
       if (!current()) return;
       const p = this.record.pending;
@@ -129,7 +130,7 @@ Page({
         retryKind = 'abandon';
         if (e.retry === 'change' && p?.verb === 'act' && this.state?.phase === 'hero') retryKind = '';
       }
-      this.setData({busy:'',error:notStarted ? '上次出题尚未确认，可重试原请求。' : message(e),retryKind});
+      this.setData({busy:'',error:notStarted ? '上次出题尚未确认，请稍后重试。' : message(e),retryKind});
     }
   },
   retry() {
@@ -149,7 +150,7 @@ Page({
   abandon() {
     if (!this.record || !this.owner()) return;
     const epoch = this.epoch, id = this.record.id;
-    wx.showModal({title:'放弃本题？',content:'放弃后不会再恢复这道题；已发出的请求无法撤回。',confirmText:'放弃本题',
+    wx.showModal({title:'放弃本题？',content:'放弃后将无法继续这道题。',confirmText:'放弃本题',
       success:({confirm}) => {
         if (!confirm || epoch !== this.epoch || this.record?.id !== id || !this.owner()) return;
         try { this.save(null); } catch { this.setData({error:'无法清除进度，请重试。'}); return; }

@@ -278,7 +278,7 @@ test('legacy presets read-only projection, owner read/merge/write, empty save, r
   p.onHide();owner='b';await p.onShow();assert.equal(p.data.presets[0].custom,false);p.resetPresets();app.confirm();await new Promise(r=>setImmediate(r));
   assert.deepEqual(store.b,{});assert.equal(store.a.utg,'');
   const late=deferredReply();intercept=()=>late.promise;const pending=p.readPrefs();p.onHide();intercept=()=>{throw Error('offline');};await p.onShow();
-  late.resolve({presets:{utg:'AA'}});await pending;assert.equal(p.data.prefReady,false);assert.equal(p.data.presets[0].custom,false);assert.match(p.data.prefStatus,/offline/);
+  late.resolve({presets:{utg:'AA'}});await pending;assert.equal(p.data.prefReady,false);assert.equal(p.data.presets[0].custom,false);assert.match(p.data.prefStatus,/默认开池表.*重试/);assert.doesNotMatch(p.data.prefStatus,/offline/);
 });
 
 test('breakdown top-70 validates weighted recommendations and ignores late replies after edits', async () => {

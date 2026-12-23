@@ -3,6 +3,7 @@
     <view class="toolbar">
       <button class="icon" bindtap="leaveTable" aria-label="{{active ? '停止本手' : '离开牌桌'}}">×</button>
       <button wx:if="{{active}}" class="quick-fold" disabled="{{quickGuard || (busy && !polling)}}" data-hand="{{handId}}" bindtap="quickFold">弃牌并开始下一局</button>
+      <button wx:if="{{autoNext}}" class="pause" data-hand="{{handId}}" bindtap="cancelNext">停在本手</button>
       <button class="icon" bindtap="toggleSettings" aria-label="牌桌设置">⚙</button>
     </view>
     <view wx:if="{{settingsOpen}}" class="settings">
@@ -22,7 +23,7 @@
         </block>
         <button wx:if="{{mode === 'guest'}}" class="deal" bindtap="useOffline">进入离线练习</button>
         <button wx:if="{{mode === 'guest' || mode === 'blocked'}}" class="reconnect" bindtap="connect">重新连接</button>
-        <button wx:if="{{!active && (mode === 'online' || mode === 'offline')}}" class="deal" disabled="{{busy}}" bindtap="start">{{settled ? '下一手' : '开 始'}}</button>
+        <button wx:if="{{!active && (mode === 'online' || mode === 'offline')}}" class="deal" disabled="{{busy}}" data-turn="{{turn}}" bindtap="start">{{settled ? '下一手' : '开 始'}}</button>
         <view wx:if="{{mode === 'loading'}}" class="pot">正在连接…</view>
       </view>
       <view wx:for="{{hasHand ? table : previewSeats}}" wx:key="pos" class="seat seat-{{item.slot}} {{active && item.actor ? 'acting' : ''}} {{item.winner ? 'won' : ''}} {{item.mark === '弃牌' ? 'folded' : ''}}">
@@ -34,7 +35,7 @@
           <block wx:if="{{item.paid > 0}}"><view class="chip"></view><text aria-label="{{item.slot === 0 ? '你' : (item.badge || '对手')}}本街累计 {{item.paid}} BB">{{item.paid}} BB</text></block>
         </view>
         <view wx:if="{{item.cards.length}}" class="hole"><text wx:for="{{item.cards}}" wx:for-item="card" wx:key="text" class="playing-card ink-{{card.tone}}">{{card.text}}</text></view>
-        <text wx:if="{{active && item.actor}}" class="clock">{{busy ? '行动中 · 待确认' : '行动中 · ' + seconds + 's'}}</text><text wx:elif="{{item.mark && item.mark !== '弃牌'}}" class="mark">{{item.mark}}</text>
+        <text wx:if="{{active && item.actor}}" class="clock">{{busy ? '行动中…' : '行动中 · ' + seconds + 's'}}</text><text wx:elif="{{item.mark && item.mark !== '弃牌'}}" class="mark">{{item.mark}}</text>
       </view>
     </view>
     <view class="dock">
@@ -49,13 +50,13 @@
     </view>
   </view>
   <view class="details">
-    <view wx:if="{{mode === 'online' && !active}}" class="panel muted">在线对战可能将行动者可见的牌面和行动记录发给模型服务商，用于对手决策与教练点评。离线练习不调用模型。</view>
+    <view wx:if="{{mode === 'online' && !active}}" class="panel muted">在线对战可能与提供对战和点评的服务方分享行动者可见的牌面和行动记录。离线练习不会分享。</view>
     <view wx:if="{{mine}}" class="panel"><view class="sub">轮到你之前</view>{{publicLine}}</view>
     <view wx:if="{{settled}}" class="panel"><view class="sub">{{result}}</view><view wx:for="{{potLines}}" wx:key="*this">{{item}}</view><view wx:for="{{table}}" wx:key="pos">{{item.name}} · {{item.strength ? item.strength + ' · ' : ''}}收回 {{item.payout}} BB</view></view>
     <block wx:if="{{hasHand}}">
-      <view class="panel"><view class="sub">公开行动线</view><text wx:if="{{!rows.length}}" class="muted">等待首位行动</text><view wx:for="{{rows}}" wx:key="seq" class="row"><view>{{item.seq}}. {{item.text}} · {{item.source}}</view><button wx:if="{{item.hasNote}}" size="mini" data-hand="{{handId}}" data-seq="{{item.seq}}" bindtap="toggle">{{item.note ? '收起依据' : '查看依据（可能透露底牌）'}}</button><view wx:if="{{item.note}}" class="note">{{item.note}}</view></view></view>
+      <view class="panel"><view class="sub">公开行动线</view><text wx:if="{{!rows.length}}" class="muted">等待首位行动</text><view wx:for="{{rows}}" wx:key="seq" class="row"><view>{{item.seq}}. {{item.text}}</view><button wx:if="{{item.hasNote}}" size="mini" data-hand="{{handId}}" data-seq="{{item.seq}}" bindtap="toggle">{{item.note ? '收起依据' : '查看依据（可能透露底牌）'}}</button><view wx:if="{{item.note}}" class="note">{{item.note}}</view></view></view>
       <view wx:if="{{mode === 'offline'}}" class="panel"><view class="sub">离线教练</view><text wx:if="{{!coachRows.length}}" class="muted">在你行动后点评，不影响牌局进度。</text><view wx:for="{{coachRows}}" wx:key="seq" class="row">{{item.seq}}. {{item.label}} · {{item.text}}</view></view>
-      <view wx:else class="panel"><view class="sub">本手复盘</view><navigator wx:if="{{settled && replayUrl}}" class="history" url="{{replayUrl}}">查看我的行动点评与对手决策依据 →</navigator><text wx:else class="muted">结算后可逐步复盘：看自己的行动点评，或展开对手当时的模型或规则依据。</text></view>
+      <view wx:else class="panel"><view class="sub">本手复盘</view><navigator wx:if="{{settled && replayUrl}}" class="history" url="{{replayUrl}}">查看我的行动点评与对手决策依据 →</navigator><text wx:else class="muted">结算后可逐步查看自己的行动点评和对手的行动理由。</text></view>
     </block>
     <view class="panel"><view class="sub">{{mode === 'offline' ? '本次离线练习（不计战绩）' : '本次对战'}}</view>{{stats.hands}} 手 · 胜 {{stats.wins}} 手 · 胜率 {{stats.rate}} · 净收益 {{stats.net}} BB<view wx:if="{{lastSave}}">{{lastSave}}</view><navigator class="history" url="/review/pages/replay/index">查看已结算牌局回放 →</navigator></view>
   </view>

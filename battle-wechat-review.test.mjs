@@ -130,9 +130,10 @@ test('quick fold before the first action marks the hero only at settlement witho
   assert.equal(hero().folded,false);p.next();assert.equal(hero().folded,true);assert.equal(p.data.view.final,true);
   assert.match(p.data.view.summary,/快捷弃牌并开始下一局/);assert.equal(p.data.view.canSave,false);assert.deepEqual(p.data.heroNotes,[]);
 });
-test('replay discloses only linked public notes, distinguishes historical rules, and refreshes the current step',async()=>{
+test('replay discloses only linked public notes, hides historical source tags, and refreshes the current step',async()=>{
   const {p,reply,calls}=page('replay'), h=hand();
   const sources=['云端模型','云端策略','本地策略（模型不可用）','未知旧来源','云端模型','玩家','云端模型','玩家超时'];
+  h.reason='云端已结算';
   sources.forEach((source,i)=>h.actions[i].source=source);delete h.actions[2].requestId;
   const row=(seq,kind,fields)=>({handId:id,seq,requestId:h.actions[seq-1].requestId,kind,status:'ok',...fields});
   const notes=[row(1,'decision',{rationale:'MODEL',comment:'BAD'}),row(1,'coach',{comment:'BAD'}),
@@ -141,19 +142,20 @@ test('replay discloses only linked public notes, distinguishes historical rules,
     row(6,'coach',{requestId:'other',comment:'BAD'}),row(7,'coach',{requestId:h.actions[5].requestId,comment:'BAD'}),
     row(6,'decision',{rationale:'BAD'}),row(8,'coach',{comment:'BAD'})];
   const refresh=()=>reply('get',{handId:id},{hand:h,feedback:notes});
-  const hidden=()=>assert.doesNotMatch(JSON.stringify(p.data),/MODEL|RULE|OLD|BAD/);
-  p.onLoad({handId:id,step:1});await refresh();hidden();assert.equal(p.data.noteTitle,'模型决策依据');
+  const hidden=()=>assert.doesNotMatch(JSON.stringify(p.data),/MODEL|RULE|OLD|BAD|云端|本地策略|未知旧来源|来源：/);
+  p.onLoad({handId:id,step:1});await refresh();hidden();assert.equal(p.data.noteTitle,'决策依据');
   p.toggleNote();assert.equal(p.data.note,'MODEL');p.toggleNote();hidden();
-  p.next();hidden();assert.equal(p.data.noteTitle,'规则依据');p.toggleNote();assert.equal(p.data.note,'RULE');
-  p.next();hidden();assert.equal(p.data.emptyNote,'本步未记录规则依据。');assert.equal(p.data.gated,false);
-  p.next();assert.equal(p.data.noteTitle,'决策依据');p.toggleNote();assert.equal(p.data.note,'OLD');
+  p.next();hidden();assert.equal(p.data.noteTitle,'决策依据');p.toggleNote();assert.equal(p.data.note,'RULE');
+  p.next();hidden();assert.equal(p.data.emptyNote,'本步未记录决策依据。');assert.equal(p.data.gated,false);
+  p.next();hidden();assert.equal(p.data.noteTitle,'决策依据');p.toggleNote();assert.equal(p.data.note,'OLD');
   p.next();assert.match(p.data.emptyNote,/不可用/);hidden();p.next();assert.equal(p.data.noteTitle,'我的行动点评');assert.match(p.data.emptyNote,/刷新/);hidden();
   notes.push(row(6,'coach',{comment:'LATE',rationale:'PRICE'}));p.readHand();await refresh();
   assert.equal(p.data.view.step,6);assert.equal(p.data.note,'LATE\n点评依据：PRICE');hidden();
-  p.next();assert.equal(p.data.emptyNote,'本步未记录模型决策依据。');p.next();assert.equal(p.data.noteTitle,'超时自动行动');hidden();
+  p.next();assert.equal(p.data.emptyNote,'本步未记录决策依据。');p.next();assert.equal(p.data.noteTitle,'超时自动行动');hidden();
+  assert.deepEqual(h.actions.slice(0,sources.length).map(a=>a.source),sources);
   p.fullRecord();hidden();assert.equal(p.data.heroNotes.find(n=>n.seq===6).text,'LATE\n点评依据：PRICE');
   assert.match(p.data.heroNotes.find(n=>n.seq===8).empty,/不是玩家主动操作/);
-  p.toggleNote();assert.match(p.data.note,/规则依据：RULE/);assert.doesNotMatch(p.data.note,/BAD|LATE/);p.toggleNote();hidden();
+  p.toggleNote();assert.match(p.data.note,/决策依据：RULE/);assert.doesNotMatch(p.data.note,/BAD|LATE/);p.toggleNote();hidden();
   notes.pop();p.readHand();await refresh();assert.match(p.data.heroNotes.find(n=>n.seq===6).empty,/刷新/);
   notes.push(row(6,'coach',{status:'unavailable'}));p.readHand();await refresh();assert.match(p.data.heroNotes.find(n=>n.seq===6).empty,/不可用/);
   p.previous();assert.equal(p.data.heroNotes.length,0);assert.equal(calls.length,0);

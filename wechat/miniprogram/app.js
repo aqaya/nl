@@ -23,14 +23,14 @@ App({
     return this.retryPending();
   },
   promptLogin() {
-    const guestNotice = () => wx.showToast({title:'未登录，部分功能不可使用',icon:'none',duration:2500});
+    const guestNotice = () => wx.showToast({title:'暂未登录，可继续离线练习',icon:'none',duration:2500});
     if (!service.ready()) {
-      wx.showToast({title:'云服务未配置，仅可使用本地功能',icon:'none',duration:2500});
+      wx.showToast({title:'暂时无法登录，可先离线练习',icon:'none',duration:2500});
       return;
     }
     wx.showModal({
       title:'登录微信账号',
-      content:'云端对战、战绩同步、模型出题和点评需要登录。暂不登录也可以使用范围分析和本地训练工具。',
+      content:'牌桌对战、保存战绩、在线出题和点评需要登录。暂不登录也可以使用范围分析和离线练习。',
       confirmText:'去登录',cancelText:'暂不登录',
       success:({confirm}) => {
         if (service.hasSession()) return;

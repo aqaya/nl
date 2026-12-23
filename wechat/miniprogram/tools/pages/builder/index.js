@@ -90,10 +90,10 @@ Page({
   },
   async localQuestion() {
     this.invalidate();
-    if (!await this.canReplace('生成本地新题后，原有分配及点评将被清除。')) return;
+    if (!await this.canReplace('换一道离线示例后，原有分配及点评将被清除。')) return;
     try {
       this.w.start(Math.floor(Math.random()*0x80000000));
-      this.refresh({...editor,...closed,stage:'node',source:'本地示例'});
+      this.refresh({...editor,...closed,stage:'node',source:'离线示例'});
     } catch (err) { this.setData({error:err.message}); }
   },
   async checkCloud() {
@@ -103,11 +103,11 @@ Page({
     try {
       const account = await service.checkConnection();
       if (live() && service.currentTag() === account) this.setData({
-        cloudCheck:account ? 'poker 云函数连接正常，登录校验通过。未调用模型。' : 'poker 云函数连接正常。当前未登录，模型出题和点评需登录。',
+        cloudCheck:account ? '连接正常，已登录。本次检查不消耗练习额度。' : '连接正常。当前未登录，登录后可在线出题和查看点评。',
         cloudGuest:!account
       });
     } catch (err) {
-      if (live()) this.setData({error:err.message || '云连接检查失败。'});
+      if (live()) this.setData({error:err.userMessage || '暂时无法连接，请稍后重试。'});
     } finally { if (live()) this.setData({busy:''}); }
   },
   modelQuestion() { return this.model('question'); },
@@ -116,7 +116,7 @@ Page({
     if (this.data.busy || !this.visible) return;
     if (kind === 'review' && (!this.data.stats?.complete || this.data.batch || this.data.dirty)) { this.setData({error:'请先应用草稿，并为每个有效格选择策略。'}); return; }
     const version = ++this.version, initialTag = service.currentTag(), live = () => this.visible && this.version === version;
-    if (kind === 'question' && (!await this.canReplace('模型出题成功后将覆盖本题、分配及点评。失败时保留。') || !live())) return;
+    if (kind === 'question' && (!await this.canReplace('换题成功后，当前题目、分配及点评将被替换。未能换题时会保留原内容。') || !live())) return;
     this.setData({busy:kind,error:'',cloudCheck:''});
     let account, request;
     try {
@@ -125,20 +125,12 @@ Page({
       if (!live() || (initialTag && initialTag !== account) || service.currentTag() !== account) return;
       const response = await service.api('range-builder-'+kind,request.payload,account);
       if (!live() || service.currentTag() !== account) return;
-      if (!request.accept(response)) throw Error('模型结果未通过当前题目校验。');
-      this.refresh(kind === 'question' ? {...editor,...closed,stage:'node',source:'模型出题'} : {});
+      if (!request.accept(response)) throw Error('未能取得本题结果，请重试。');
+      this.refresh(kind === 'question' ? {...editor,...closed,stage:'node',source:'在线练习'} : {});
     } catch (err) {
       if (live() && (!account || account === service.currentTag())) {
         request?.failed(err.retry);
-        // 旧版 poker 路由只返回这条错误文案，请求尚未到达模型。
-        let error = err.message || '模型服务暂不可用。';
-        if (error === '不支持的训练操作。') {
-          error = '当前云环境尚不支持范围构建的模型出题和点评。请联系管理员核对云环境并更新 poker 云函数。仍可使用本地示例。';
-        } else if (err.cloudFailure) {
-          error += ' 请先检查云连接，不要连续提交。';
-        } else if (err.retry === 'restart') error += '请勿重复调用。';
-        else if (!err.status || err.retry === 'new') error += '可重试或使用本地示例。';
-        this.setData({error});
+        this.setData({error:err.userMessage || '在线练习暂不可用，可稍后重试或先做离线示例。'});
       }
     } finally { if (live()) this.setData({busy:''}); }
   },

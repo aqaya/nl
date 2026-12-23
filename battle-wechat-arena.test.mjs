@@ -192,7 +192,7 @@ const view = (version,h,deadline=40000) => {
   if(hand.result) for(const key of ['actions','seats','initial']) delete hand.result[key];
   hand.deadline=deadline; return {version,hand};
 };
-const fields = {'table-get':[], 'table-start':['stack','seatMode'], 'table-act':['handId','action','amount'], 'table-end':['handId'], 'table-next':['handId'], 'table-quick-fold':['handId']};
+const fields = {'table-get':[], 'table-resume':['handId'], 'table-start':['stack','seatMode'], 'table-act':['handId','action','amount'], 'table-end':['handId'], 'table-next':['handId'], 'table-quick-fold':['handId']};
 function mount(tag='owner-a',onDeal=()=>{}) {
   let p, network, modal, id=0; const calls=[],timers=new Map(),intervals=new Map(),ids=new Set(), state={now:10000,tag};
   const schedule = bucket => (fn,delay) => {bucket.set(++id,{fn,delay});return id;};
@@ -204,7 +204,7 @@ function mount(tag='owner-a',onDeal=()=>{}) {
       if(route!=='table-get') {assert.ok(isHistoryId(input.requestId));assert.ok(!ids.has(input.requestId));ids.add(input.requestId);}
       return new Promise((resolve,reject)=>calls.push({route,input,owner,resolve,reject}));
     }};
-  vm.runInNewContext(pageCode,{Page:obj=>{p=obj;},wx:{onNetworkStatusChange:fn=>{network=fn;},offNetworkStatusChange:()=>{network=null;},showModal:opts=>{modal=opts;}},Date:{now:()=>state.now},
+  vm.runInNewContext(pageCode,{Page:obj=>{p=obj;},wx:{onNetworkStatusChange:fn=>{network=fn;},offNetworkStatusChange:()=>{network=null;},showModal:opts=>{modal=opts;}},Date:{now:()=>state.now,parse:Date.parse},
     require:path=>{ if(path.endsWith('/service')) return service;
       if(path.endsWith('/table') || path.endsWith('/suit-text')) return nativeRequire(path);
       assert.equal(p.data.mode,'offline',`online page loaded ${path}`);
@@ -213,7 +213,18 @@ function mount(tag='owner-a',onDeal=()=>{}) {
     setTimeout:schedule(timers),clearTimeout:i=>timers.delete(i),setInterval:schedule(intervals),clearInterval:i=>intervals.delete(i)});
   p.setData=function(data){Object.assign(this.data,structuredClone(data));};p.onLoad();
   return {p,state,calls,timers,intervals,network:b=>network({isConnected:b}),modal:()=>modal,
-    async show(baseline){const connect=p.onShow();await flush();if(state.tag){assert.equal(calls.at(-1).route,'table-get');calls.at(-1).resolve(baseline);}await connect;},
+    async show(baseline){
+      const connect=p.onShow();await flush();
+      if(state.tag){
+        assert.equal(calls.at(-1).route,'table-get');assert.equal(calls.at(-1).input.activeOnly,true);calls.at(-1).resolve(baseline);
+        if (baseline.hand && !baseline.hand.result) {
+          await flush();const resume=calls.at(-1);
+          assert.equal(resume.route,'table-resume');assert.equal(resume.input.version,baseline.version);assert.equal(resume.input.handId,baseline.hand.handId);
+          assert.equal(p.data.active,false);assert.equal(timers.size+intervals.size,0);resume.resolve(baseline);
+        }
+      }
+      await connect;
+    },
     respond:async(route,response)=>{assert.equal(calls.at(-1).route,route);calls.at(-1).resolve(response);await flush();},
     quick:(hand=p.data.handId)=>p.quickFold(tap({hand})),routes:()=>calls.map(c=>c.route),
     play:action=>p.play(tap({turn:p.data.turn,action})),end:()=>p.earlyExit(tap({hand:p.data.handId})),stop:()=>p.stop(tap({hand:p.data.handId})),
@@ -283,13 +294,13 @@ test('online sizing follows the hero turn, not clock ticks or cancelled stop dia
   m.play('call');move(h);await m.respond('table-act',view('c',h));assertSizing(p,0);
   move(h,'check');m.think();await m.respond('table-next',view('d',h));
   assert.equal(h.street,'flop');assert.ok(sizes(h).some(s=>s.amount===2.5));assertSizing(p,0);
-  m.play('size');assert.equal(calls.length,4);p.onUnload();
+  m.play('size');assert.equal(calls.length,5);p.onUnload();
 });
 
 test('facing an open leaves sizing unset rather than selecting a higher legal raise',async()=>{
   const m=mount(),{p}=m,h=rig({heroPos:'hj'});move(h,'raise',3);
   await m.show(view('a',h));assert.ok(p.data.sizeChoices[0].amount>2.5);assertSizing(p,0);
-  m.play('size');assert.equal(m.calls.length,1);p.onUnload();
+  m.play('size');assert.equal(m.calls.length,2);p.onUnload();
 });
 
 test('offline open preselects the legal total without acting and clears on settlement',async()=>{
@@ -326,18 +337,18 @@ test('online start and size use only commands, public limits, deadlines and serv
 
 test('one next per bot/expired hero; no local time card, timeout, opponent rationale or showdown fabrication',async()=>{
   const m=mount(),{p,calls}=m,h=rig();await m.show(view('a',h));m.tick(30000);m.play('call');
-  assert.equal(calls.length,2);assert.equal(p.hand.timeCardUsed,false);assert.equal(p.hand.actions.length,0);
+  assert.equal(calls.length,3);assert.equal(p.hand.timeCardUsed,false);assert.equal(p.hand.actions.length,0);
   h.timeCardUsed=true;await m.respond('table-next',view('b',h,100000));assert.equal(p.data.seconds,60);
   m.state.now=100001;m.play('call');assert.equal(calls.at(-1).input.version,'b');assert.equal(calls.at(-1).route,'table-next');
   move(h,'fold');await m.respond('table-next',view('c',h,130000));assert.equal(p.data.status,'你已弃牌，旁观中。对手行动中…');
-  const stale=[...m.intervals.values()][0].fn;m.think();assert.equal(p.data.status,'对手行动中…');stale();assert.equal(calls.length,4);assert.equal(calls.at(-1).input.handId,h.handId);
+  const stale=[...m.intervals.values()][0].fn;m.think();assert.equal(p.data.status,'对手行动中…');stale();assert.equal(calls.length,5);assert.equal(calls.at(-1).input.handId,h.handId);
   move(h,'fold').rationale='PRIVATE';await m.respond('table-next',view('d',h,130000));p.toggle(tap({hand:h.handId,seq:2}));
   assert.ok(!p.data.rows[1].hasNote);assert.ok(!JSON.stringify(p.data).includes('PRIVATE'));
   m.think();while(!h.result)move(h,'fold');await m.respond('table-next',view('e',h));
-  assert.equal(m.timers.size+m.intervals.size,0);assert.equal(p.data.settled,true);assert.deepEqual(p.data.table.filter(s=>s.cards.length).map(s=>s.pos),[h.heroPos]);
+  assert.equal(m.timers.size,1);assert.equal(m.intervals.size,0);assert.equal(p.data.settled,true);assert.deepEqual(p.data.table.filter(s=>s.cards.length).map(s=>s.pos),[h.heroPos]);
   assert.equal(p.data.stats.hands,1);assert.ok(p.data.replayUrl.includes(h.handId));
-  p.onHide();const entry=p.onShow();await flush();await m.respond('table-get',view('e',null));
-  assert.equal(p.onShow(),entry);p.start();assert.equal(calls.at(-1).input.version,'e');
+  const oldTap=tap({turn:p.data.turn});p.onHide();const entry=p.onShow();await flush();await m.respond('table-get',view('e',null));
+  await entry;p.start(oldTap);assert.equal(calls.at(-1).route,'table-get');p.start(tap({turn:p.data.turn}));assert.equal(calls.at(-1).input.version,'e');
   await m.respond('table-start',view('f',rig()));await entry;
   assert.equal(p.data.stats.hands,1);assert.equal(p.data.active,true);assert.notEqual(p.hand.handId,h.handId);p.onUnload();
 });
@@ -354,28 +365,28 @@ for(const terminal of [false,true]) test(`normal online fold stays on the ${term
   for(let i=0;i<4;i++) move(h,i===0 && !terminal?'call':'fold');
   await m.show(view('active',h));const turn=p.data.turn;
   const playing=m.play('fold');m.play('fold');
-  assert.deepEqual(m.routes(),['table-get','table-act']);
-  const {input}=calls[1];assert.equal(input.version,'active');assert.equal(input.handId,h.handId);assert.equal(input.action,'fold');
+  assert.deepEqual(m.routes(),['table-get','table-resume','table-act']);
+  const {input}=calls.at(-1);assert.equal(input.version,'active');assert.equal(input.handId,h.handId);assert.equal(input.action,'fold');
   act(h,h.heroPos,{action:'fold'},'玩家');await m.respond('table-act',view('folded',h));
-  p.play(tap({turn,action:'fold'}));assert.deepEqual(m.routes(),['table-get','table-act']);await playing;
+  p.play(tap({turn,action:'fold'}));assert.deepEqual(m.routes(),['table-get','table-resume','table-act']);await playing;
   assert.equal(p.data.handId,h.handId);assert.equal(p.data.settled,terminal);assert.equal(p.data.stats.hands,Number(terminal));
-  assert.equal(p.hand.actions.at(-1).source,'玩家');assert.equal(m.timers.size,terminal?0:1);p.onUnload();
+  assert.equal(p.hand.actions.at(-1).source,'玩家');assert.equal(m.timers.size,1);assert.equal(p.data.autoNext,terminal);p.onUnload();
 });
 
 for(const late of ['success','409']) test(`quick fold bypasses an in-flight next; late poll ${late} cannot take over`,async()=>{
   const m=mount(),{p,calls}=m,h=rig({heroPos:'sb'});await m.show(view('a',h));
   const active=view('stale',h);m.think();const poll=calls.at(-1);
-  m.quick('obsolete');assert.deepEqual(m.routes(),['table-get','table-next']);
+  m.quick('obsolete');assert.deepEqual(m.routes(),['table-get','table-resume','table-next']);
   const playing=m.quick();m.quick();await flush();
-  assert.deepEqual(m.routes(),['table-get','table-next','table-quick-fold']);
+  assert.deepEqual(m.routes(),['table-get','table-resume','table-next','table-quick-fold']);
   const {input}=calls.at(-1);assert.equal(input.handId,h.handId);assert.equal(input.version,'a');
   assert.equal(p.data.stats.hands,0);assert.equal(p.hand.result,null);
   quickFold(h);await m.respond('table-quick-fold',view('settled',h));m.quick(h.handId);
-  assert.deepEqual(m.routes(),['table-get','table-next','table-quick-fold','table-start']);
+  assert.deepEqual(m.routes(),['table-get','table-resume','table-next','table-quick-fold','table-start']);
   assert.equal(calls.at(-1).input.version,'settled');const next=rig();await m.respond('table-start',view('b',next));
   if(late==='success') poll.resolve(active);else poll.reject(Object.assign(Error('stale poll'),{status:409}));
   await flush();m.quick(h.handId);await playing;
-  assert.equal(calls.length,4);assert.equal(p.data.mode,'online');assert.equal(p.data.active,true);
+  assert.equal(calls.length,5);assert.equal(p.data.mode,'online');assert.equal(p.data.active,true);
   assert.equal(p.hand.handId,next.handId);assert.equal(p.version,'b');assert.equal(p.data.stats.hands,1);assert.equal(p.data.stats.net,-0.5);p.onUnload();
 });
 
@@ -385,7 +396,7 @@ for(const reply of ['active','other reason','other hand','hidden']) test(`quick 
   if(reply==='hidden') p.onHide();
   if(reply==='other reason') resign(confirmed);else if(reply!=='active') quickFold(confirmed);
   await m.respond('table-quick-fold',view('ack',confirmed));
-  assert.deepEqual(m.routes(),['table-get','table-quick-fold']);await playing;p.onUnload();
+  assert.deepEqual(m.routes(),['table-get','table-resume','table-quick-fold']);await playing;p.onUnload();
 });
 
 for(const same of [true,false]) test(`409 on quick fold refreshes and ${same?'retries the same hand':'leaves a newer hand alone'}`,async()=>{
@@ -396,7 +407,7 @@ for(const same of [true,false]) test(`409 on quick fold refreshes and ${same?'re
   assert.equal(calls.at(-1).route,'table-get');assert.deepEqual(Object.keys(calls.at(-1).input),[]);
   move(h,'raise',3);poll.resolve(view('b',h));await flush();m.quick(h.handId);
   const current=same?h:rig();await m.respond('table-get',view('fresh',current));
-  const expected=['table-get','table-next','table-quick-fold','table-get'];
+  const expected=['table-get','table-resume','table-next','table-quick-fold','table-get'];
   if(same) {
     assert.deepEqual(m.routes(),[...expected,'table-quick-fold']);const {input}=calls.at(-1);
     assert.equal(input.version,'fresh');assert.equal(input.handId,h.handId);
@@ -414,7 +425,8 @@ test('offline normal fold gets the real local coach and stays to watch through s
   assert.equal(p.data.coachRows[0].seq,1);assert.ok(p.data.coachRows[0].text.includes(advice.rationale));
   for(let i=0;i<200 && !h.result;i++) m.think();
   assert.equal(p.hand,h);assert.equal(p.data.settled,true);assert.equal(p.data.stats.hands,1);
-  assert.equal(p.data.coachRows.length,1);assert.deepEqual(m.calls,[]);p.onUnload();
+  assert.equal(p.data.coachRows.length,1);assert.deepEqual(m.calls,[]);assert.ok(p.data.autoNext);
+  const [timer]=m.timers.values();m.think();timer.fn();assert.notEqual(p.hand,h);assert.equal(p.data.stats.hands,1);p.onUnload();
 });
 
 test('offline quick fold ignores rapid taps even after the next hand is displayed',async()=>{
@@ -429,75 +441,132 @@ test('offline quick fold ignores rapid taps even after the next hand is displaye
 
 test('stop requires scoring confirmation; early exit waits for end acknowledgement before starting once',async()=>{
   const m=mount(),{p,calls}=m,h=rig();await m.show(view('a',h));m.stop();assert.match(m.modal().content,/计入战绩/);m.end();m.stop();
-  m.modal().success({confirm:false});assert.equal(calls.length,1);m.stop();m.modal().success({confirm:true});assert.equal(calls.at(-1).input.version,'a');
-  resign(h);await m.respond('table-end',view('b',h));assert.equal(p.data.settled,true);assert.equal(calls.length,2);
+  m.modal().success({confirm:false});assert.equal(calls.length,2);m.stop();m.modal().success({confirm:true});assert.equal(calls.at(-1).input.version,'a');
+  resign(h);await m.respond('table-end',view('b',h));assert.equal(p.data.settled,true);assert.equal(calls.length,3);assert.equal(m.timers.size,0);
   p.start();const second=rig();await m.respond('table-start',view('c',second));m.end();m.end();assert.equal(calls.at(-1).input.handId,second.handId);
   resign(second);await m.respond('table-end',view('d',second));assert.equal(calls.at(-1).route,'table-start');assert.equal(calls.at(-1).input.version,'d');
-  await m.respond('table-start',view('e',rig()));assert.equal(p.data.stats.hands,2);assert.equal(calls.length,5);p.onUnload();
+  await m.respond('table-start',view('e',rig()));assert.equal(p.data.stats.hands,2);assert.equal(calls.length,6);p.onUnload();
 });
 
 test('hidden mutations are fenced; reconnect waits for same-owner command then reads once',async()=>{
   const m=mount(),{p,calls}=m,h=rig({heroPos:'bb'});await m.show(view('a',h));const stale=[...m.timers.values()][0].fn;m.think();const next=calls.at(-1);
   p.onHide();assert.equal(p.hand,null);assert.equal(p.data.table.length,0);assert.equal(m.timers.size+m.intervals.size,0);
-  p.onShow();p.connect();stale();await flush();assert.equal(calls.length,2);
-  move(h);next.resolve(view('b',h));await flush();assert.equal(calls.length,3);assert.equal(p.data.hasHand,false);
-  await m.respond('table-get',view('b',h));assert.equal(p.hand.actions.length,1);p.onUnload();
+  const returning=p.onShow();p.connect();stale();await flush();assert.equal(calls.length,3);
+  move(h);next.resolve(view('b',h));await flush();assert.equal(calls.length,4);assert.equal(p.data.hasHand,false);
+  await m.respond('table-get',view('b',h));await m.respond('table-resume',view('b',h));await returning;
+  assert.equal(p.hand.actions.length,1);p.onUnload();
 });
 
 test('a stale entry read cannot deal; a hidden automatic start is reconciled before the next entry',async()=>{
   const m=mount(),{p,calls}=m;const stale=p.onShow();await flush();p.onHide();
   await m.respond('table-get',view('ended',null));await stale;assert.equal(calls.length,1);
-  const opening=p.onShow();await flush();await m.respond('table-get',view('ended',null));
-  assert.equal(calls.at(-1).route,'table-start');p.onHide();const returning=p.onShow();await flush();assert.equal(calls.length,3);
+  const old=rig(),opening=p.onShow();await flush();await m.respond('table-get',view('old',old));
+  resign(old);await m.respond('table-resume',view('ended',old));
+  assert.equal(calls.at(-1).route,'table-start');p.onHide();const returning=p.onShow();await flush();assert.equal(calls.length,4);
   const h=rig();await m.respond('table-start',view('new',h));await opening;
-  assert.equal(p.data.hasHand,false);await m.respond('table-get',view('new',h));await returning;
-  assert.equal(p.hand.handId,h.handId);assert.equal(calls.length,4);p.onUnload();
+  assert.equal(p.data.hasHand,false);await m.respond('table-get',view('new',h));await m.respond('table-resume',view('new',h));await returning;
+  assert.equal(p.hand.handId,h.handId);assert.equal(calls.length,6);p.onUnload();
 });
 
 test('conflicting entry start refreshes even while onShow awaits it; never retries the start',async()=>{
-  const m=mount(),{p,calls}=m;const entry=p.onShow();await flush();await m.respond('table-get',view('archiving',null));
+  const m=mount(),{p,calls}=m,h=rig();const entry=p.onShow();await flush();await m.respond('table-get',view('old',h));
+  resign(h);await m.respond('table-resume',view('archiving',h));
   assert.equal(calls.at(-1).route,'table-start');calls.at(-1).reject(Object.assign(Error('版本冲突'),{status:409}));await flush();
   assert.equal(calls.at(-1).route,'table-get');assert.deepEqual(Object.keys(calls.at(-1).input),[]);
-  const h=rig();resign(h);await m.respond('table-get',view('archiving',h));await entry;
-  assert.equal(calls.length,3);assert.equal(p.connecting,null);assert.equal(p.data.settled,true);p.onUnload();
+  await m.respond('table-get',view('archiving',h));await entry;
+  assert.equal(calls.length,4);assert.equal(p.connecting,null);assert.equal(p.data.settled,true);assert.equal(m.timers.size,0);p.onUnload();
 });
 
-test('manual reconnection can still confirm a settlement after losing the command response',async()=>{
+test('manual reconnection after a lost end response reads only active hands and cannot deal',async()=>{
   const m=mount(),{p,calls}=m,h=rig();await m.show(view('a',h));m.stop();m.modal().success({confirm:true});
-  calls.at(-1).reject(Error('回包丢失'));await flush();assert.equal(p.data.mode,'blocked');
-  const read=p.connect(tap({}));await flush();assert.deepEqual(Object.keys(calls.at(-1).input),[]);
-  resign(h);await m.respond('table-get',view('b',h));await read;assert.equal(p.data.settled,true);p.onUnload();
+  calls.at(-1).reject(Error('cloud.callFunction: private details'));await flush();assert.equal(p.data.mode,'blocked');assert.doesNotMatch(p.data.status,/cloud|private/);
+  const read=p.connect(tap({}));await flush();assert.equal(calls.at(-1).input.activeOnly,true);
+  await m.respond('table-get',view('b',null));await read;assert.equal(p.hand,null);assert.equal(m.timers.size,0);p.onUnload();
 });
 
 test('409 refreshes without replay; disconnect clears controls and never takes over play',async()=>{
   const m=mount(),{p,calls}=m,h=rig();await m.show(view('a',h));m.play('fold');calls.at(-1).reject(Object.assign(Error('版本冲突'),{status:409}));
   await flush();move(h,'raise',3);await m.respond('table-get',view('b',h));assert.equal(p.hand.actions[0].action,'raise');
-  const stale=[...m.timers.values()][0].fn;m.network(false);stale();p.useOffline();p.start();assert.equal(calls.length,3);assert.equal(p.data.mode,'blocked');
-  m.network(true);await flush();await m.respond('table-get',view('b',h));m.think();calls.at(-1).reject(Error('断网'));await flush();
+  const stale=[...m.timers.values()][0].fn;m.network(false);stale();p.useOffline();p.start();assert.equal(calls.length,4);assert.equal(p.data.mode,'blocked');
+  m.network(true);await flush();assert.equal(calls.at(-1).input.activeOnly,true);await m.respond('table-get',view('b',h));await m.respond('table-resume',view('b',h));m.think();calls.at(-1).reject(Error('断网'));await flush();
   assert.equal(p.data.mode,'blocked');assert.equal(p.hand,null);assert.equal(m.timers.size+m.intervals.size,0);p.onUnload();
 });
 
 test('different account does not wait for old model, see cards, accept response or continue early exit',async()=>{
   const m=mount(),{p,calls,state}=m,h=rig();await m.show(view('a',h));m.end();const end=calls.at(-1);p.onHide();state.tag='owner-b';
-  await m.show(view('',null));assert.equal(p.data.stats.hands,0);assert.equal(p.data.table.length,0);resign(h);end.resolve(view('b',h));await flush();assert.equal(calls.length,3);
+  await m.show(view('',null));assert.equal(p.data.stats.hands,0);assert.equal(p.data.table.length,0);resign(h);end.resolve(view('b',h));await flush();assert.equal(calls.length,4);
   p.start();state.tag='owner-c';await m.respond('table-start',view('c',rig()));assert.equal(p.data.mode,'blocked');assert.equal(p.data.table.length,0);p.onUnload();
 });
 
 test('guest practice is explicit, private, memory-only and never migrated on login',async()=>{
   const m=mount(''),{p,calls,state}=m;await m.show();p.start();assert.equal(p.hand,null);p.useOffline();p.changeSeat({detail:{value:2}});p.start();
-  m.play('call');assert.match(p.data.coachRows[0].text,/离线/);m.think();assert.match(p.hand.actions[1].source,/离线/);assert.equal(p.data.rows[1].hasNote,false);
+  m.play('call');assert.match(p.data.coachRows[0].text,/参考行动/);m.think();assert.equal(p.data.rows[1].source,undefined);assert.equal(p.data.rows[1].hasNote,false);
   p.toggle(tap({hand:p.hand.handId,seq:2}));assert.equal(p.data.rows[1].note,'');const old=p.hand;m.end();assert.ok(old.result);assert.notEqual(p.hand.handId,old.handId);
   const next=p.hand;p.onHide();await m.show();assert.equal(p.hand,next);assert.equal(p.data.stats.hands,1);assert.equal(calls.length,0);
   p.onHide();state.tag='owner-b';await m.show(view('',null));assert.equal(calls.length,1);assert.equal(p.hand,null);assert.equal(p.data.stats.hands,0);p.onUnload();
 });
 
-test('offline re-entry deals after settlement without counting the old hand again',async()=>{
+test('offline re-entry stays idle after an explicit stop without counting the old hand again',async()=>{
   const m=mount(''), {p}=m;await m.show();p.useOffline();assert.equal(p.hand,null);
   p.changeSeat({detail:{value:2}});p.start();m.play('call');m.stop();m.modal().success({confirm:true});
   assert.equal(p.data.settled,true);assert.equal(p.data.rows.length,1);
-  const old=p.hand.handId,stats=structuredClone(p.data.stats);p.onHide();await m.show();
-  assert.notEqual(p.hand.handId,old);assert.equal(p.data.active,true);assert.equal(p.data.rows.length,0);
+  const stats=structuredClone(p.data.stats);p.onHide();await m.show();
+  assert.equal(p.hand,null);assert.equal(p.data.active,false);assert.equal(p.data.rows.length,0);
   assert.equal(stats.hands,1);assert.deepEqual(p.data.stats,stats);assert.deepEqual(m.calls,[]);p.onUnload();
+});
+
+for (const finish of ['timer','manual','cancel','hide','disconnect','switch account']) test(`natural result countdown: ${finish} cannot duplicate a deal`,async()=>{
+  const m=mount(),{p}=m,h=rig({heroPos:'sb'});await m.show(view('a',h));
+  m.think();while (!h.result) move(h,'fold');await m.respond('table-next',view('b',h));
+  assert.equal(p.data.autoNext,true);assert.match(p.data.status,/净收益/);assert.equal(p.data.stats.net,h.result.net);
+  const [timer]=m.timers.values();assert.ok(timer.delay>=1000 && timer.delay<=2000);
+  if (finish==='manual') p.start();
+  if (finish==='cancel') p.cancelNext(tap({hand:h.handId}));
+  if (finish==='hide') p.onHide();
+  if (finish==='disconnect') m.network(false);
+  if (finish==='switch account') m.state.tag='other';
+  timer.fn();timer.fn();
+  if (finish==='timer' || finish==='manual') {
+    assert.equal(m.calls.at(-1).input.version,'b');await m.respond('table-start',view('c',rig()));timer.fn();
+    assert.equal(p.data.autoNext,false);assert.equal(p.data.active,true);
+  } else assert.equal(p.data.autoNext,false);
+  assert.equal(m.routes().filter(r=>r==='table-start').length,Number(['timer','manual'].includes(finish)));p.onUnload();
+});
+
+test('resume conflict never polls or deals from an unchecked active version',async()=>{
+  const m=mount(),{p,calls}=m,h=rig(),entry=p.onShow();await flush();
+  await m.respond('table-get',view('a',h,0));calls.at(-1).reject(Object.assign(Error('stale'),{status:409}));await flush();
+  await m.respond('table-get',view('b',h,0));await entry;
+  assert.deepEqual(m.routes(),['table-get','table-resume','table-get']);assert.deepEqual(Object.keys(calls.at(-1).input),[]);
+  assert.equal(p.data.mode,'blocked');assert.equal(m.timers.size+m.intervals.size,0);
+  await m.show(view('b',h));assert.equal(p.data.active,true);p.onUnload();
+});
+
+for(const interruption of ['hide','disconnect','account','wrong hand','failed']) test(`no stale replacement on ${interruption} during resume`,async()=>{
+  const m=mount(),{p,calls}=m,h=rig(),entry=p.onShow();await flush();
+  await m.respond('table-get',view('a',h,0));assert.equal(p.data.hasHand,false);assert.equal(m.timers.size+m.intervals.size,0);
+  if(interruption==='hide')p.onHide();
+  if(interruption==='disconnect')m.network(false);
+  if(interruption==='account')m.state.tag='owner-b';
+  if(interruption==='failed') calls.at(-1).reject(Error('private diagnostics'));
+  else {const ack=interruption==='wrong hand'?rig():h;resign(ack);await m.respond('table-resume',view('b',ack));}
+  await entry;assert.deepEqual(m.routes(),['table-get','table-resume']);assert.equal(p.data.hasHand,false);
+  assert.equal(m.timers.size+m.intervals.size,0);assert.doesNotMatch(p.data.status,/diagnostics/);p.onUnload();
+});
+
+test('offline expiry uses the last voluntary action, not polls, time cards or returning to the page',async()=>{
+  const m=mount(''),{p,state}=m;await m.show();p.useOffline();p.changeSeat({detail:{value:2}});p.start();
+  const h=p.hand;state.now+=20000;m.play('call');const played=state.now;
+  state.now+=15000;m.think();assert.equal(h.lastPlayerActionAt,played);
+  p.onHide();state.now=played+300000;await m.show();assert.equal(p.hand,h);assert.equal(h.lastPlayerActionAt,played);
+  p.onHide();++state.now;await m.show();assert.notEqual(p.hand.handId,h.handId);assert.equal(h.result.reason,arena.RESIGN);
+  assert.equal(p.data.stats.net,h.result.net);assert.equal(p.data.stats.hands,1);p.onUnload();
+});
+
+test('offline resume uses an ISO deal time for a legacy hand and settles it before dealing',async()=>{
+  const deals=[],m=mount('',p=>deals.push(p.stats.hands)),{p,state}=m;await m.show();p.useOffline();p.start();
+  const h=p.hand;delete h.lastPlayerActionAt;h.startedAt=new Date(state.now).toISOString();p.onHide();state.now+=300001;
+  await m.show();assert.deepEqual(deals,[0,1]);assert.ok(h.result);assert.notEqual(p.hand.handId,h.handId);p.onUnload();
 });
 
 test('offline foreground resume honors original deadline and grants at most one time card',async()=>{

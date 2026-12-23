@@ -6,8 +6,7 @@ function noteFor(hand, feedback, action) {
   if (!action) return null;
   const coach=action.pos===hand.heroPos, source=action.source || '';
   if (coach && source==='玩家超时') return {title:'超时自动行动',text:'',empty:'本步不是玩家主动操作，无行动点评。'};
-  const rule=source==='云端策略' || /^本地策略(?:（|$)/.test(source);
-  const title=coach?'我的行动点评':rule?'规则依据':source==='云端模型'?'模型决策依据':'决策依据';
+  const title=coach?'我的行动点评':'决策依据';
   const row=action.requestId && feedback.find(f=>f.handId===hand.handId && f.seq===action.seq && f.requestId===action.requestId && f.kind===(coach?'coach':'decision'));
   const text=row && (!row.status || row.status==='ok') ? [coach && row.comment, row.rationale && (coach?'点评依据：':'')+row.rationale].filter(Boolean).join('\n') : '';
   const empty=row?.status==='unavailable' ? `${title}暂不可用。` : coach && action.requestId ? '暂无本步点评，可稍后刷新查看。' : `本步未记录${coach?'点评':title}。`;
@@ -44,12 +43,13 @@ function frame(hand, step) {
   if (final) {
     const payouts=Object.entries(hand.payouts).map(([p,n])=>`${pos(p)} ${bb(n)}`).join('、');
     const refunds=(hand.pots || []).filter(p=>p.refund).map(p=>`${pos(p.refund)} ${bb(p.amount)}`).join('、');
-    summary=`结算原因：${hand.reason || '—'} · 获胜位置：${hand.winners.map(pos).join('、')} · 到账（含退回）：${payouts}${refunds?' · 未跟注退回：'+refunds:''} · 你的盈亏：${bb(hand.net)}`;
+    const reason=hand.reason==='showdown' ? '摊牌' : ['摊牌','其他人都弃牌','提前弃牌，按当前牌力结算','快捷弃牌并开始下一局'].includes(hand.reason) ? hand.reason : '';
+    summary=`${reason ? '结算原因：'+reason+' · ' : ''}获胜位置：${hand.winners.map(pos).join('、')} · 到账（含退回）：${payouts}${refunds?' · 未跟注退回：'+refunds:''} · 你的盈亏：${bb(hand.net)}`;
   }
   const board=cards(visibleBoard);
   return {step,end,final,stage:final ? '最终结算' : a ? `行动 ${a.seq} · ${streets[a.street]}` : '开局（已下盲注）', seats,timeline,summary,summaryParts:displayParts(summary),
     board,boardParts:displayParts(board),pot:bb(final ? hand.pot : snap.pot),
-    action:a ? `${pos(a.pos)} · ${actionText(a)} · 来源：${a.source || '—'}` : final ? '' : `盲注：SB ${bb(hand.blinds.sb)} / BB ${bb(hand.blinds.bb)}`,
+    action:a ? `${pos(a.pos)} · ${actionText(a)}${a.source==='玩家超时'?'（超时自动行动）':''}` : final ? '' : `盲注：SB ${bb(hand.blinds.sb)} / BB ${bb(hand.blinds.bb)}`,
     canSave:!!a && a.pos===hand.heroPos};
 }
 Page({
@@ -75,7 +75,7 @@ Page({
         return {handId:h.handId,date:date(h.startedAt),shortDate,hero,heroParts:displayParts(hero),net:Number.isFinite(h.net)?h.net:'—',pot:Number.isFinite(h.pot)?h.pot:'—',winners:winners.join('、'),winnerLabel:winners.length>1?`${winners.length} 人`:winners[0] || '—'};
       });
       this.setData({busy:false,nextPage:hands.length>=20,hands:rows,status:rows.length?'选择一手牌查看回放。':'本页暂无已保存牌局。'});
-    } catch (e) { if (version===this.version) this.setData({busy:false,status:`牌局列表读取失败，请刷新。${e.message || ''}`}); }
+    } catch (e) { if (version===this.version) this.setData({busy:false,status:e.userMessage || '未能读取牌局列表，请刷新重试。'}); }
   },
   refreshList() { return this.list(this.data.page); }, prevPage() { return this.list(this.data.page-1); }, nextPage() { if (this.data.nextPage) return this.list(this.data.page+1); },
   openHand(e) { wx.navigateTo({url:'/review/pages/replay/index?handId='+encodeURIComponent(e.currentTarget.dataset.id)}); },
@@ -88,7 +88,7 @@ Page({
       if (hand.handId!==this.handId || !Array.isArray(hand.actions) || !Array.isArray(hand.seats) || !Number.isInteger(step) || step<0 || step>hand.actions.length+1) throw Error('无效的回放步骤');
       this.hand=hand; this.feedback=Array.isArray(feedback)?feedback:[]; this.render(step);
       this.setData({busy:false,status:`${date(hand.startedAt)} · ${pos(hand.heroPos)} · 只读复盘`});
-    } catch (e) { if (version===this.version) this.setData({busy:false,status:`该手牌局暂不可用，可刷新重试。${e.message || ''}`}); }
+    } catch (e) { if (version===this.version) this.setData({busy:false,status:e.userMessage || '该手牌局暂不可用，请刷新重试。'}); }
   },
   render(step) {
     ++this.saveVersion;
@@ -128,7 +128,7 @@ Page({
     try {
       const r=await api('notebook-add',{handId:this.handId,seq:this.data.view.step}); if (!r.ok) throw Error('未能保存');
       if (version===this.saveVersion) this.setData({saving:false,notice:'已收藏，同一决策不会重复添加。'});
-    } catch (e) { if (version===this.saveVersion) this.setData({saving:false,notice:`收藏失败，可重试。${e.message || ''}`}); }
+    } catch (e) { if (version===this.saveVersion) this.setData({saving:false,notice:e.userMessage || '收藏未完成，请稍后重试。'}); }
   },
   toggleAnalysis() { if (this.spot) { this.pause(); this.setData({analysis:!this.data.analysis}); } },
   editRange(e) { this.setData({range:e.detail.value,result:''}); },

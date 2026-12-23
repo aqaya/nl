@@ -1,6 +1,6 @@
 <view class="page">
   <view class="card">
-    <view class="muted" wx:if="{{!hasSession}}">登录后可同步牌局、查看战绩并领取训练币。不登录也可使用范围分析和本地训练工具。</view>
+    <view class="muted" wx:if="{{!hasSession}}">登录后可同步牌局、查看战绩并领取训练币。不登录也可使用范围分析和离线练习。</view>
     <label wx:if="{{!hasSession || account}}">昵称（选填）
       <input type="nickname" maxlength="32" value="{{nickname}}" bindinput="editName" disabled="{{busy}}" placeholder="可留空，不影响登录或签到" placeholder-class="nickname-placeholder" />
     </label>

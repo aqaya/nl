@@ -44,7 +44,7 @@ Page({
         windows:[...windows,...rows.map(r=>r.period)], windowIndex:this.keys.indexOf(this.windowKey), loading:false,
         status:rows.length ? `共 ${rows.length} 个周期` : '暂无已结算并保存的牌局。' });
       if (rows.length) await this.showWindow();
-    } catch (e) { if (version === this.version) this.setData({ loading:false, status:`未能读取统计，请刷新重试。${e.message || ''}` }); }
+    } catch (e) { if (version === this.version) this.setData({ loading:false, status:e.userMessage || '未能读取统计，请刷新重试。' }); }
   },
   async showWindow() {
     const version = ++this.hudVersion, key = this.windowKey, period = periods[this.data.periodIndex];

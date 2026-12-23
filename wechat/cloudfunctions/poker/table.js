@@ -9,7 +9,7 @@ const {modelConfigIssue, modelTimeoutMs} = require('./ai');
 const {id, ownerId, exact} = require('./history-validation');
 const {saveFeedback} = require('./history');
 
-const TURN = 30000, CARD = 60000;
+const TURN = 30000, CARD = 60000, RESUME_IDLE = 300000;
 const slot = (db, owner) => db.collection('poker_live').doc(hash(`table:${owner}`));
 const receipt = (db, owner, rid) => db.collection('poker_live').doc(hash(JSON.stringify(['table-command',owner,rid.toLowerCase()])));
 const bad = () => { throw new AccountError(400, '牌桌命令或行动尺度无效。'); };
@@ -20,7 +20,7 @@ const fields = {
   'table-get': [], 'table-start': ['version','requestId','stack','seatMode'],
   'table-act': ['version','requestId','handId','action','amount'],
   'table-next': ['version','requestId','handId'], 'table-end': ['version','requestId','handId'],
-  'table-quick-fold': ['version','requestId','handId'],
+  'table-quick-fold': ['version','requestId','handId'], 'table-resume': ['version','requestId','handId'],
 };
 function validate(owner, route, input) {
   if (!ownerId(owner) || !Object.hasOwn(fields,route)) bad();
@@ -100,19 +100,28 @@ async function table(deps, route, input) {
     const ref = slot(tx,openid), ack = receipt(tx,openid,input.requestId);
     let row = await readDoc(ref);
     const prior = await readDoc(ack);
+    let h = row && JSON.parse(row.json);
+    // Even a valid resume receipt is not an entry ticket to a replacement hand.
+    if (route === 'table-resume' && h?.handId !== input.handId) conflict();
     if (prior) {
       if (prior.fingerprint !== fingerprint) conflict();
       return {row, note:prior.note}; // return current view, never rewind a client
     }
     if ((row?.version || '') !== input.version) conflict();
     let fallback;
-    let h = row && JSON.parse(row.json), nextPos = row?.nextPos || null, changed = true, coach = null, note = null;
+    let nextPos = row?.nextPos || null, changed = true, coach = null, note = null;
     if (route === 'table-start') {
       if (h && (!h.result || row.pendingArchive)) conflict();
       const seat = chooseSeat(input.seatMode,nextPos,() => randomInt(6) / 6);
       h = createHand({heroPos:seat.pos, stack:input.stack, deck:deal(), handId:randomUUID()});
+      h.lastPlayerActionAt = Date.now();
       nextPos = seat.next;
       arm(h);
+    } else if (route === 'table-resume') {
+      // Legacy hands only recorded startedAt (an ISO string), not action times.
+      const last = h.lastPlayerActionAt ?? Date.parse(h.startedAt);
+      changed = !h.result && Date.now() - last > RESUME_IDLE;
+      if (changed) { resign(h); arm(h); }
     } else {
       if (!h || h.handId !== input.handId || h.result) conflict();
       if (route === 'table-quick-fold') { quickFold(h); arm(h); }
@@ -127,6 +136,7 @@ async function table(deps, route, input) {
           validateMove(h,input);
           const ctx = perspective(h);
           const step = act(h,h.actor,input,'玩家',randomUUID());
+          h.lastPlayerActionAt = now;
           if (!modelConfigIssue()) coach = modelRequest('coach',h,ctx,step.requestId,step);
           else {
             const policy = localDecision(ctx), refMove = legalAction(policy,ctx.limits,ctx.highBet);

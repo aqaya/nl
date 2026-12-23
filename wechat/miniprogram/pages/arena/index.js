@@ -3,9 +3,9 @@ const { POS, STACKS, bb, uuid, limits, sizes } = require('../../lib/table');
 // Do not load the dealer or policy on the online path.
 const practice = () => require('../../lib/arena');
 const policy = () => require('../../lib/arena-policy');
-const TURN_MS = 30000, CARD_MS = 60000;
+const TURN_MS = 30000, CARD_MS = 60000, RESUME_IDLE_MS = 300000, OUTCOME_MS = 1800;
 const emptyStats = () => ({hands:0,wins:0,net:0,rate:'—'});
-const emptyTable = {active:false,hasHand:false,settled:false,handId:'',turn:'',table:[],rows:[],coachRows:[],result:'',replayUrl:'',potLines:[],mine:false,publicLine:'',seconds:0,
+const emptyTable = {active:false,hasHand:false,settled:false,autoNext:false,handId:'',turn:'',table:[],rows:[],coachRows:[],result:'',replayUrl:'',potLines:[],mine:false,publicLine:'',seconds:0,
   pot:0,street:'',community:[],betTotal:0,raiseLabel:'下注',settingsOpen:false,sizeChoices:[],sizeMenu:[],sizeIndex:-1,call:0,timeCardUsed:false,busy:false,polling:false};
 const modes = ['random','sequential', ...POS];
 const streets = {preflop:'翻牌前', flop:'翻牌', turn:'转牌', river:'河牌'};
@@ -30,14 +30,14 @@ function sinceHero(h) {
 
 Page({
   data: { stacks: STACKS, stackIndex: 1, seatsMenu: ['随机','顺序轮转',...POS.map(p => p.toUpperCase())], seatIndex: 0,
-    ...emptyTable, previewSeats, potKeys, quickGuard:false, mode:'loading', status:'正在核验账号…', stats:emptyStats(), lastSave:'' },
+    ...emptyTable, previewSeats, potKeys, quickGuard:false, mode:'loading', status:'正在连接牌桌…', stats:emptyStats(), lastSave:'' },
   onLoad() {
     this.visible = false; this.visit = 0; this.epoch = 0; this.resetOwner(null);
     this.networkChange = ({isConnected}) => {
       this.disconnected = !isConnected;
       if (!this.visible || this.data.mode === 'offline') return;
       if (isConnected) this.connect();
-      else if (this.owner || service.currentTag() || service.hasSession?.()) this.block('网络已断开，在线牌局已暂停。重连后从云端继续。');
+      else if (this.owner || service.currentTag() || service.hasSession?.()) this.block('网络已断开。请重新连接以继续对战。');
     };
     wx.onNetworkStatusChange?.(this.networkChange);
   },
@@ -46,41 +46,38 @@ Page({
     this.notes = {}; this.coaches = []; this.openNote = 0;
     this.stats = emptyStats(); this.lastId = null; this.lastSave = '';
   },
-  clearTimers() { ++this.epoch; clearTimeout(this.thinkTimer); clearInterval(this.clock); },
+  clearTimers() { ++this.epoch; clearTimeout(this.nextTimer); clearTimeout(this.thinkTimer); clearInterval(this.clock); },
   conceal(mode,status) {
     ++this.visit; this.connecting = null; this.clearTimers();
     if (this.owner !== '') this.hand = null;
     this.setData({...emptyTable,mode,status,stats:emptyStats(),lastSave:''});
   },
   block(message) { this.conceal('blocked',message); },
-  onShow() { this.visible = true; return this.connect(true); },
+  onShow() { this.visible = true; return this.connect(); },
   onHide() {
     this.visible = false;
     clearTimeout(this.quickGuardTimer); this.setData({quickGuard:false});
-    this.conceal('loading','正在核验账号…');
+    this.conceal('loading','正在连接牌桌…');
   },
   onUnload() { this.onHide(); wx.offNetworkStatusChange?.(this.networkChange); this.resetOwner(null); },
-  connect(activeOnly = false) {
+  connect() {
     if (!this.visible || this.connecting) return this.connecting;
-    return this.beginConnection(activeOnly === true);
-  },
-  beginConnection(activeOnly) {
-    this.conceal('loading','正在核验账号…');
+    this.conceal('loading','正在连接牌桌…');
     const visit = this.visit;
     this.connecting = Promise.resolve().then(() => {
-      if (visit === this.visit) return this.loadTable(visit,activeOnly);
+      if (visit === this.visit) return this.loadTable(visit);
     }).finally(() => { if (visit === this.visit) this.connecting = null; });
     return this.connecting;
   },
-  async loadTable(visit,activeOnly) {
+  async loadTable(visit) {
     let tag;
     try {
-      if (!service.ready()) throw Error('尚未配置微信云开发。');
+      if (!service.ready()) throw Error('暂时无法连接牌桌。');
       tag = await service.session(true);
       if (!tag) throw Error('请先登录。');
     } catch (e) {
       if (visit !== this.visit) return;
-      if (this.owner || service.currentTag() || service.hasSession?.()) return this.block(`${e.message} 请重新连接在线牌桌。`);
+      if (this.owner || service.currentTag() || service.hasSession?.()) return this.block(e.status === 401 ? '请先登录，再重新连接牌桌。' : '暂时无法连接牌桌，请检查网络后重试。');
       this.setData({mode:'guest',status:'可登录后对战，或选择离线练习（不计战绩）。'});
       if (this.owner === '') this.useOffline();
       return;
@@ -92,18 +89,27 @@ Page({
       if (this.pending?.tag === tag) await this.pending.work.catch(() => {});
       if (visit !== this.visit || !this.checkOwner(tag)) return;
       if (this.disconnected) throw Error('网络已断开，请重连。');
-      const view = await service.api('table-get',activeOnly ? {activeOnly:true} : {},tag);
+      const view = await service.api('table-get',{activeOnly:true},tag);
       if (visit !== this.visit || !this.checkOwner(tag)) return;
-      this.setData({mode:'online'}); this.accept(view);
-      if (activeOnly && view.hand === null && view.version) await this.start();
-    } catch (e) { if (visit === this.visit) this.block(e.message || '无法读取云端牌局，请重连。'); }
+      this.setData({mode:'online'});
+      if (!view.hand || view.hand.result) { this.accept(view); return; }
+      // An entry read only identifies the candidate. Do not arm its turn clock yet.
+      const handId = view.hand.handId;
+      this.version = view.version;
+      const resumed = await this.command('table-resume',{handId},'正在确认上一手…');
+      if (resumed?.hand?.result && visit === this.visit && this.hand === resumed.hand) await this.start();
+    } catch { if (visit === this.visit) this.block('暂时无法读取牌局，请重新连接。'); }
   },
   useOffline() {
     if (!this.visible || this.data.mode !== 'guest' || service.currentTag() || service.hasSession?.()) return;
     if (this.owner !== '') this.resetOwner('');
-    this.setData({...emptyTable,mode:'offline',status:'离线练习，仅本次有效，不计战绩。',stats:this.stats,lastSave:this.lastSave});
-    if (this.hand?.result) this.start();
-    else if (this.hand) this.runTurn();
+    this.setData({...emptyTable,turn:`idle/${this.epoch}`,mode:'offline',status:'离线练习，仅本次有效，不计战绩。',stats:this.stats,lastSave:this.lastSave});
+    const h = this.hand;
+    if (!h || h.result) { this.hand = null; return; }
+    const last = h.lastPlayerActionAt ?? (typeof h.startedAt === 'number' ? h.startedAt : Date.parse(h.startedAt));
+    if (Date.now() - last > RESUME_IDLE_MS) {
+      practice().resign(h); this.runTurn(); this.start();
+    } else this.runTurn();
   },
   checkOwner(tag) {
     if (service.currentTag() === tag) return true;
@@ -120,7 +126,7 @@ Page({
     this.pending = pending;
     const current = () => this.pending === pending && visit === this.visit && this.checkOwner(tag);
     const send = version => service.api(route,{...input,version,requestId:uuid()},tag);
-    this.clearTimers(); this.setData({busy:true,polling,status});
+    this.clearTimers(); this.setData({busy:true,polling,status,autoNext:false});
     let submitted = true;
     try {
       pending.work = send(this.version);
@@ -132,38 +138,52 @@ Page({
       });
       const view = await pending.work;
       if (!current()) return false;
+      if (route === 'table-resume' && view.hand?.handId !== input.handId) throw Error('无法确认上一手');
       const unchangedPoll = polling && view.version === this.version;
-      this.accept(view,unchangedPoll); return submitted;
+      const natural = (polling || route === 'table-act') && view.hand?.handId === input.handId;
+      this.accept(view,unchangedPoll,natural); return submitted && view;
     } catch (e) {
-      if (current()) {
-        // An entry read may itself be awaiting this command. Replace that connection;
-        // never join its promise or replay the intent against a newer version.
-        if (e.status === 409) await this.beginConnection(false);
-        else this.block(`${e.message || '云端未确认操作'} 请重连确认牌局。`);
+      if (!current()) return false;
+      // A conflict read observes the winner. It is not a new entry or permission
+      // to repeat the losing command, even if the winner settled the same hand.
+      if (e.status === 409) {
+        try {
+          const latest = await service.api('table-get',{},tag);
+          if (!current()) return false;
+          if (route === 'table-resume' && latest.hand && !latest.hand.result) {
+            // This version has not passed a resume check. In particular it might
+            // still be idle; polling an expired clock here would advance it.
+            this.block('牌局已变化，请重新连接以继续。');
+          } else this.accept(latest);
+          return false;
+        } catch { if (!current()) return false; }
       }
+      this.block('暂时无法确认牌局，请重新连接后查看。');
       return false;
     } finally { if (this.pending === pending) this.pending = null; }
   },
-  accept({version,hand},unchangedPoll = false) {
-    if (version == null || hand === undefined) throw Error('云端牌桌响应不完整。');
+  accept({version,hand},unchangedPoll = false,natural = false) {
+    if (version == null || hand === undefined) throw Error('无法确认牌局，请重新连接。');
     this.version = version; this.hand = hand; this.openNote = 0;
     this.setData({busy:false,polling:false,stats:this.stats,lastSave:this.lastSave});
-    if (!hand) { this.setData({...emptyTable,status:'选择筹码和位置，开始一手。'}); return; }
-    this.runTurn(unchangedPoll);
+    if (!hand) { this.setData({...emptyTable,turn:`idle/${this.epoch}`,status:'选择筹码和位置，开始一手。'}); return; }
+    this.runTurn(unchangedPoll,natural);
   },
   toggleSettings() { this.setData({settingsOpen:!this.data.settingsOpen}); },
   leaveTable() {
+    if (this.data.autoNext) this.cancelNext();
     if (!this.data.active) return wx.switchTab({url:'/pages/analysis/index'});
     this.stop({currentTarget:{dataset:{hand:this.hand.handId}}});
   },
   changeStack(e) { if (!this.data.active && !this.data.busy) this.setData({stackIndex:Number(e.detail.value)}); },
   changeSeat(e) { if (!this.data.active && !this.data.busy) this.setData({seatIndex:Number(e.detail.value)}); },
-  start() {
-    if (!this.playable() || this.hand && !this.hand.result) return;
+  start(e) {
+    if ((e && e.currentTarget.dataset.turn !== this.data.turn) || !this.playable() || this.hand && !this.hand.result) return;
     const stack = STACKS[this.data.stackIndex], seatMode = modes[this.data.seatIndex];
-    if (this.owner) return this.command('table-start',{stack,seatMode},'正在云端开桌…');
+    if (this.owner) return this.command('table-start',{stack,seatMode},'正在发牌…');
     const pick = practice().chooseSeat(seatMode,this.nextPos);
     this.nextPos = pick.next; this.hand = practice().createHand({heroPos:pick.pos,stack});
+    this.hand.lastPlayerActionAt = Date.now(); this.setData({autoNext:false});
     this.notes = {}; this.coaches = []; this.openNote = 0; this.runTurn();
   },
   canEnd(e) { return this.playable() && this.hand && !this.hand.result && this.hand.handId === e.currentTarget.dataset.hand; },
@@ -187,8 +207,9 @@ Page({
     this.setData({quickGuard:true});
     this.quickGuardTimer = setTimeout(() => this.setData({quickGuard:false}),450);
     if (this.owner) {
-      const ok = await this.command('table-quick-fold',{handId},'正在云端结算本手…');
-      if (!ok || this.visit !== visit || this.hand?.handId !== handId || this.hand.result?.reason !== '快捷弃牌并开始下一局') return;
+      const ack = await this.command('table-quick-fold',{handId},'正在结算本手…');
+      if (!ack || this.visit !== visit || this.hand !== ack.hand || this.hand?.handId !== handId ||
+          this.hand.result?.reason !== '快捷弃牌并开始下一局') return;
     } else {
       if (!this.playable()) return;
       practice().quickFold(this.hand); this.runTurn();
@@ -199,15 +220,29 @@ Page({
   async endHand(next) {
     const visit = this.visit, handId = this.hand.handId;
     if (this.owner) {
-      if (!await this.command('table-end',{handId},'正在云端结算…') || this.visit !== visit) return;
+      const ack = await this.command('table-end',{handId},'正在结算本手…');
+      if (!ack || this.visit !== visit || this.hand !== ack.hand || this.hand?.handId !== handId || !this.hand.result) return;
     } else { practice().resign(this.hand); this.runTurn(); }
     if (next) return this.start();
   },
-  runTurn(unchangedPoll = false) {
+  cancelNext(e) {
+    if (!this.data.autoNext || (e && e.currentTarget.dataset.hand !== this.hand?.handId)) return;
+    this.clearTimers(); this.setData({autoNext:false,status:'本手已结束，可开下一手'});
+  },
+  runTurn(unchangedPoll = false,natural = false) {
     this.clearTimers();
     const h = this.hand, epoch = this.epoch;
     if (!this.playable() || !h) return;
-    if (h.result) { this.record(h); this.render(); return; }
+    if (h.result) {
+      this.record(h); this.render();
+      if (natural && ['showdown','其他人都弃牌'].includes(h.result.reason)) {
+        this.setData({autoNext:true,status:`你的净收益 ${signed(h.result.net)} BB · 即将开始下一手`});
+        this.nextTimer = setTimeout(() => {
+          if (epoch === this.epoch && this.hand === h && this.data.autoNext) this.start();
+        },OUTCOME_MS);
+      }
+      return;
+    }
     if (!this.owner && h.turnSeq !== h.actions.length+1) {
       h.turnSeq = h.actions.length+1; h.deadline = Date.now()+TURN_MS;
     }
@@ -232,14 +267,14 @@ Page({
   },
   advance() {
     const h = this.hand;
-    if (this.owner) return this.command('table-next',{handId:h.handId},h.actor === h.heroPos ? '云端正在核对行动时限…' : '对手行动中…');
+    if (this.owner) return this.command('table-next',{handId:h.handId},h.actor === h.heroPos ? '正在确认行动时间…' : '对手行动中…');
     if (h.actor === h.heroPos) practice().act(h,h.actor,{action:limits(h).call ? 'fold' : 'check'},'玩家超时');
     else {
       const reply = policy().localDecision(practice().perspective(h));
       const step = practice().act(h,h.actor,reply,'本地策略（离线模式）');
       this.notes[step.seq] = reply.rationale;
     }
-    this.runTurn();
+    this.runTurn(false,true);
   },
   heroTurn(turn) { return this.hand && this.hand.actor === this.hand.heroPos && turn === this.data.turn && this.tick(this.epoch); },
   selectSize(e) {
@@ -270,19 +305,20 @@ Page({
       if (!canRaise || !Number.isFinite(amount) || amount < Math.min(min,max) || amount > max) return;
       move = {action:amount === max ? 'allin' : h.highBet ? 'raise' : 'bet',amount};
     } else if (!(call ? ['fold','call'] : ['check']).includes(action)) return;
-    if (this.owner) return this.command('table-act',{handId:h.handId,...move},'正在提交行动…');
+    if (this.owner) return this.command('table-act',{handId:h.handId,...move},'正在确认你的行动…');
     const ctx = practice().perspective(h), advice = policy().localDecision(ctx);
     const step = practice().act(h,h.heroPos,move,'玩家');
+    h.lastPlayerActionAt = Date.now();
     this.coaches.push({seq:step.seq,label:`${streets[step.street]} · ${actionText(step)}`,
-      text:`本地点评（离线模式）· 参考行动：${actionText(practice().legalAction(advice,ctx.limits,ctx.highBet))}。${advice.rationale}`});
-    this.runTurn();
+      text:`参考行动：${actionText(practice().legalAction(advice,ctx.limits,ctx.highBet))}。${advice.rationale}`});
+    this.runTurn(false,true);
   },
   record(h) {
     if (this.lastId === h.handId) return;
     this.lastId = h.handId;
     const r = h.result, hands = this.stats.hands+1, wins = this.stats.wins+Number(r.winners.includes(h.heroPos));
     this.stats = {hands,wins,net:bb(this.stats.net+r.net),rate:Math.round(100*wins/hands)+'%'};
-    this.lastSave = `最近一手：${signed(r.net)} BB · ${this.owner ? '云端已结算' : '离线练习，不计战绩'}`;
+    this.lastSave = `最近一手：${signed(r.net)} BB · ${this.owner ? '已计入战绩' : '离线练习，不计战绩'}`;
     this.setData({stats:this.stats,lastSave:this.lastSave});
   },
   toggle(e) {
@@ -305,7 +341,8 @@ Page({
     });
     const rows = h.actions.map(a => {
       const note = r && (this.owner ? a.rationale : this.notes[a.seq]);
-      return {seq:a.seq,text:`${streets[a.street]} · ${a.pos.toUpperCase()} ${actionText(a)}`,source:a.source,hasNote:!!note,note:this.openNote === a.seq ? note : ''};
+      const timeout = a.source === '玩家超时' ? '（超时）' : '';
+      return {seq:a.seq,text:`${streets[a.street]} · ${a.pos.toUpperCase()} ${actionText(a)}${timeout}`,hasNote:!!note,note:this.openNote === a.seq ? note : ''};
     });
     const choices = mine ? sizes(h) : [];
     // Restarting the clock (for example after a cancelled dialog) is not a new decision.
@@ -319,7 +356,7 @@ Page({
       street:streets[h.street],pot:h.pot,mine,timeCardUsed:h.timeCardUsed,call:mine ? limits(h).call : 0,seconds:0,
       community:h.board.map(cardFace),raiseLabel:h.highBet ? '加注' : '下注',
       ...sizing,sizeChoices:choices,sizeMenu:['选择本街总额', ...choices.map(s => s.label)],publicLine:mine ? sinceHero(h) : '',
-      status:r ? '本手已结束，可开下一手' : mine ? '轮到你行动' : `${hero.folded ? '你已弃牌，旁观中。' : ''}${blindBadges[h.actor] || '对手'}${this.owner ? '行动中' : '思考中'}…`,
+      status:r ? (this.data.autoNext ? this.data.status : '本手已结束，可开下一手') : mine ? '轮到你行动' : `${hero.folded ? '你已弃牌，旁观中。' : ''}${blindBadges[h.actor] || '对手'}${this.owner ? '行动中' : '思考中'}…`,
       replayUrl:r && this.owner ? `/review/pages/replay/index?handId=${encodeURIComponent(h.handId)}&step=${rows.length+1}` : '',
       result:r ? `${r.reason === 'showdown' ? '摊牌' : r.reason} · ${r.winners.join('、').toUpperCase()} 胜 · 你的净收益 ${signed(r.net)} BB` : '',
       potLines:r ? r.pots.map((p,i) => p.refund ? `${p.refund.toUpperCase()} 未被跟注，退回 ${p.amount} BB` : `${i ? '边池 '+i : '主池'} ${p.amount} BB · 有资格：${p.eligible.join('、').toUpperCase()}`) : []});

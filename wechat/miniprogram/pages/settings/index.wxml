@@ -1,10 +1,10 @@
 <view class="page">
   <view class="card">
-    <text class="section-title">牌局归档</text>
-    <view wx:if="{{!ready}}" class="muted">离线练习不会上传或计入账号战绩。</view>
-    <view>云端牌桌负责归档已结算的牌局。若本手尚未出现在历史记录中，可在此重试。不会上传本机数据，也不会导入电脑战绩。</view>
+    <text class="section-title">牌局记录</text>
+    <view wx:if="{{!ready}}" class="muted">离线练习不计入账号战绩。</view>
+    <view>对战结束后，可在历史牌局中查看。如果刚结束的牌局还没出现，请点下方按钮重新检查。</view>
     <view wx:if="{{legacyNotice}}">{{legacyNotice}}</view>
-    <button bindtap="retry" disabled="{{!ready || busy}}">重试云端结算归档</button>
+    <button bindtap="retry" disabled="{{!ready || busy}}">重新检查牌局记录</button>
   </view>
   <view class="muted">{{message}}</view>
 </view>

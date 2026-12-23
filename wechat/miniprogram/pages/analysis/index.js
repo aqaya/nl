@@ -13,7 +13,7 @@ const cell = (h,a) => {
   return {h, bg:pct === 100 ? color : `linear-gradient(90deg,${color} ${pct}%,${colors.fold} ${pct}%)`};
 };
 const ds = e => e.currentTarget.dataset;
-const msg = e => e?.message || e?.errMsg || '云服务暂不可用';
+const msg = e => e?.userMessage || '请稍后重试。';
 const point = e => e.changedTouches?.[0] || e.touches?.[0];
 const seatOrder = ['utg','utg1','mp','lj','hj','co','btn','sb','bb'];
 const seatOptions = game => seatOrder.filter(id => id in OPEN_RANGES[game]).map(id => ({id,label:game.startsWith('hu') && id === 'btn' ? 'BTN / SB' : seatLabels[id].split(' ')[0]}));
@@ -41,7 +41,7 @@ Page({
   onHide() {
     this.visible = false; this.epoch++;
     if (this.gesture) this.paintCancel();
-    if (this.data.busyAI) this.tell('已离开页面，未应用本次云端推荐。');
+    if (this.data.busyAI) this.tell('已离开页面，未应用本次推荐。');
     this.saved = {}; this.renderPresets(); this.setData({prefReady:false,prefBusy:false,busyAI:false});
   },
   onUnload() { this.visible = false; this.epoch++; this.gesture = null; },
@@ -168,7 +168,7 @@ Page({
   finishAI(epoch,rev) {
     if (!this.valid(epoch)) return;
     const pending = this.data.feedback === '正在按当前牌面分析分解表…';
-    if (this.revision !== rev && pending) this.tell('输入或范围已改变，已忽略此前的云端推荐。');
+    if (this.revision !== rev && pending) this.tell('输入或范围已改变，已忽略此前的推荐。');
     this.setData({busyAI:false});
   },
   renderPresets() {
@@ -184,14 +184,14 @@ Page({
       this.saved = presets || {}; this.renderPresets(); this.setData({prefReady:true,prefStatus:'已读取当前用户预设'});
     } catch (e) {
       if (!this.valid(epoch)) return;
-      this.saved = {}; this.renderPresets(); this.setData({prefStatus:`仅读取出厂表；云端读取失败：${msg(e)}`});
+      this.saved = {}; this.renderPresets(); this.setData({prefStatus:`未能读取个人预设，已显示默认开池表。${msg(e)}`});
     } finally { if (this.valid(epoch)) this.setData({prefBusy:false}); }
   },
   loadPreset(e) {
     const id = ds(e).id; this.w.grid = W.preset(id,this.saved); this.change(`已应用 ${id.toUpperCase()} 快捷开池表。`,true);
   },
   savePreset(e) { return this.writePrefs(ds(e).id,W.serializePreset(this.w.grid)); },
-  resetPresets() { wx.showModal({title:'恢复出厂预设',content:'删除当前用户的五个自定义开池表？不修改矩阵或分解表。',success:r => { if (r.confirm && this.visible) this.writePrefs(null); }}); },
+  resetPresets() { wx.showModal({title:'恢复默认预设',content:'删除当前用户的五个自定义开池表？不修改矩阵或分解表。',success:r => { if (r.confirm && this.visible) this.writePrefs(null); }}); },
   async writePrefs(pos,str) {
     if (this.data.prefBusy || !this.data.prefReady) return;
     const epoch = this.epoch; this.setData({prefBusy:true,prefStatus:'正在保存…'});
@@ -201,8 +201,8 @@ Page({
       if (!this.valid(epoch)) return;
       if (!(await api('prefs-set',{presets:next})).ok) throw Error('保存未确认');
       if (!this.valid(epoch)) return;
-      this.saved = next; this.renderPresets(); this.setData({prefStatus:pos ? `已保存 ${pos.toUpperCase()} 预设` : '已恢复出厂预设'});
-    } catch (e) { if (this.valid(epoch)) this.setData({prefStatus:'云端保存失败：'+msg(e)}); }
+      this.saved = next; this.renderPresets(); this.setData({prefStatus:pos ? `已保存 ${pos.toUpperCase()} 预设` : '已恢复默认预设'});
+    } catch (e) { if (this.valid(epoch)) this.setData({prefStatus:'未能保存预设。'+msg(e)}); }
     finally { if (this.valid(epoch)) this.setData({prefBusy:false}); }
   },
   selectGroup(e) { this.setData({group:ds(e).id}); this.render(); },
@@ -303,7 +303,7 @@ Page({
       const {text} = await api('ai',{kind:'recommend',prompt:`公共牌：${this.w.board.filter(Boolean).join(' ') || '无'}。按牌力、成牌及听牌价值挑选以下范围前 70% 的有效组合，目标 ${W.fmt(total*0.7)} / ${W.fmt(total)}。每项为手牌与最大有效组合数：\n${rows.map(r=>r.key+' '+W.fmt(r.effective)).join('\n')}\n只返回 JSON 对象，包含每种手牌，值为保留组合数（可为小数，0 到该牌上限），如 {"AA":3,"AKs":0}。`});
       if (!this.valid(epoch) || this.revision !== rev) return;
       const kept = W.recommendation(this.w,text); this.change(`已保留并勾选 ${W.fmt(kept)} / ${W.fmt(total)} 个有效组合。`);
-    } catch (e) { if (this.valid(epoch) && this.revision === rev) this.tell(`云端推荐失败，分解表未改变：${msg(e)}`); }
+    } catch (e) { if (this.valid(epoch) && this.revision === rev) this.tell(`推荐未完成，分解表未改变。${msg(e)}`); }
     finally { this.finishAI(epoch,rev); }
   },
   openSlot(e) { this.setData({slot:Number(ds(e).i)}); this.render(); },

@@ -12,14 +12,21 @@ Page({
     this.game?.pause(); this.tag = ''; this.generation = (this.generation || 0)+1;
     this.setData({...blank,error,guest:!service.hasSession()});
     if (!this.data.course) return;
+    let userMessage = '';
     this.game = lesson(this.data.course.stage,uuid,async (verb,body) => {
-      const generation = this.generation, tag = await service.session();
-      if (generation !== this.generation || !this.visible) throw Error('页面已关闭。');
-      if (!tag || tag !== service.currentTag() || (this.tag && tag !== this.tag)) { this.reset('账号已切换，请重新抽题。'); throw Error('账号已切换。'); }
-      this.tag = tag;
-      try { return await service.api('exercise-'+verb,body,tag); }
-      finally { if (generation === this.generation && tag !== service.currentTag()) this.reset('账号已切换，请重新抽题。'); }
-    },state => this.setData({...state,guest:!service.hasSession()}));
+      userMessage = '';
+      const generation = this.generation;
+      let tag;
+      try {
+        tag = await service.session();
+        if (generation !== this.generation || !this.visible) throw Error('页面已关闭。');
+        if (!tag || tag !== service.currentTag() || (this.tag && tag !== this.tag)) { this.reset('账号已切换，请重新抽题。'); throw Error('账号已切换。'); }
+        this.tag = tag;
+        return await service.api('exercise-'+verb,body,tag);
+      } catch (e) { if (generation === this.generation) userMessage = e.userMessage || ''; throw e; }
+      finally { if (tag && generation === this.generation && tag !== service.currentTag()) this.reset('账号已切换，请重新抽题。'); }
+    },state => this.setData({...state,guest:!service.hasSession(),error:state.error
+      ? userMessage || (state.retry ? '练习进度尚未确认，请稍后重试。' : '此题暂不可用，请重新抽题。') : ''}));
   },
   onShow() {
     this.visible = true;

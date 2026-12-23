@@ -9,9 +9,9 @@
         <view class="hint">{{item.title}}</view><view class="choice">{{item.value}} ▾</view>
       </picker>
     </view>
-    <view class="buttons"><button bindtap="localQuestion">本地示例出题</button><button bindtap="modelQuestion" disabled="{{!!busy}}">{{busy === 'question' ? '模型出题中…' : '模型出题'}}</button></view>
-    <view class="hint">本地出题和作答无需联网。模型出题、点评使用微信登录及模型服务额度。</view>
-    <view class="buttons"><button bindtap="checkCloud" disabled="{{!!busy}}">{{busy === 'check' ? '检查中…' : '检查云连接（不调用模型）'}}</button></view>
+    <view class="buttons"><button bindtap="localQuestion">离线示例</button><button bindtap="modelQuestion" disabled="{{!!busy}}">{{busy === 'question' ? '正在出题…' : '在线出题'}}</button></view>
+    <view class="hint">离线示例无需登录即可作答。在线出题和点评需要登录，并会使用练习额度。</view>
+    <view class="buttons"><button bindtap="checkCloud" disabled="{{!!busy}}">{{busy === 'check' ? '检查中…' : '检查连接（不消耗额度）'}}</button></view>
     <view wx:if="{{cloudCheck}}" class="hint">{{cloudCheck}}
       <navigator wx:if="{{cloudGuest}}" url="/pages/data/account" class="street-name">前往微信账号登录 ›</navigator>
     </view>
@@ -104,9 +104,9 @@
         <view wx:for="{{stats.conditional}}" wx:key="label" class="stat"><text>{{item.label}}</text><text>{{item.weight}} 组</text></view>
       </block>
       <view class="hint">每个有效格都应用策略后才可点评。修改已应用的答案后须重新点评。</view>
-      <button class="primary apply" bindtap="review" disabled="{{!stats.complete || !!busy || !!batch || dirty}}">{{busy === 'review' ? '模型点评中…' : '完成并点评'}}</button>
+      <button class="primary apply" bindtap="review" disabled="{{!stats.complete || !!busy || !!batch || dirty}}">{{busy === 'review' ? '正在点评…' : '完成并点评'}}</button>
       <view wx:if="{{error}}" class="error">{{error}}</view>
-      <view wx:if="{{comment}}" class="comment" selectable="true"><view class="street-name">模型点评</view><text selectable="true">{{comment}}</text></view>
+      <view wx:if="{{comment}}" class="comment" selectable="true"><view class="street-name">行动点评</view><text selectable="true">{{comment}}</text></view>
     </view>
   </block>
 </view>

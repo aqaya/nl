@@ -8,7 +8,7 @@
       </button>
     </view>
   </block>
-  <block wx:else><view class="card"><view class="section-title">只读复盘</view><view class="muted">#{{handId}}</view><view>{{status}}</view><button wx:if="{{view && !view.final}}" bindtap="fullRecord" disabled="{{busy}}">查看完整战报（含对手底牌与结算）</button><button size="mini" bindtap="readHand" loading="{{busy}}">刷新牌局与点评</button></view>
+  <block wx:else><view class="card"><view class="section-title">只读复盘</view><view>{{status}}</view><button wx:if="{{view && !view.final}}" bindtap="fullRecord" disabled="{{busy}}">查看完整战报（含对手底牌与结算）</button><button size="mini" bindtap="readHand" loading="{{busy}}">刷新牌局与点评</button></view>
     <block wx:if="{{view}}"><view class="card"><view class="section-title">{{view.step}} / {{view.end}} · {{view.stage}}</view>
       <view class="controls"><button size="mini" disabled="{{!view.step || busy}}" bindtap="previous">上一步</button><button size="mini" disabled="{{view.final || busy}}" bindtap="play">{{playing?'暂停':'播放'}}</button><button size="mini" disabled="{{view.final || busy}}" bindtap="next">下一步</button></view>
       <slider activeColor="#90dfb5" backgroundColor="#52655c" block-color="#b1efd4" min="0" max="{{maxSeen || 1}}" value="{{view.step}}" disabled="{{!maxSeen || busy}}" bindchange="slider" aria-label="定位已播放步骤"/>

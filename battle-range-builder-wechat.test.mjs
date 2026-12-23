@@ -56,18 +56,32 @@ test('街初和节点共用一屏宽的 13 列矩阵，不横向滚动',()=>{
   assert.doesNotMatch(grid,/width:\s*\d+r?px/);
 });
 
-test('旧版云函数不认识范围构建路由时提示更新环境，保留原题且不自动重试',async()=>{
+test('在线练习不可用时提示离线示例，保留原题且不自动重试',async()=>{
   const h=harness(), {p,choose}=h;
   await choose('kind','4bet'); await p.localQuestion(); h.complete();
   const allocation=p.w.allocation;
   h.answer=()=>{throw Object.assign(Error('不支持的训练操作。'),{status:400});};
   for (const method of ['modelQuestion','review']) {
     await p[method]();
-    assert.match(p.data.error,/核对云环境并更新 poker 云函数/);
-    assert.doesNotMatch(p.data.error,/可重试/);
-    assert.equal(p.data.source,'本地示例'); assert.equal(p.w.allocation,allocation); assert.equal(p.data.busy,'');
+    assert.match(p.data.error,/暂不可用.*离线示例/);
+    assert.doesNotMatch(p.data.error,/云环境|云函数|部署|poker/);
+    assert.equal(p.data.source,'离线示例'); assert.equal(p.w.allocation,allocation); assert.equal(p.data.busy,'');
   }
   assert.deepEqual(h.calls.map(c=>c.route),['range-builder-question','range-builder-review']);
+});
+
+test('连接检查不向玩家展示服务诊断或旧版错误原文',async()=>{
+  const {p,auth}=harness(), mod={exports:{}}, wx={getStorageSync:()=>null,cloud:{}};
+  new Function('module','require','wx',readFileSync(new URL('../../../lib/service.js',base),'utf8'))(mod,()=>({cloudEnv:'test'}),wx);
+  Object.assign(auth,mod.exports);
+  for (const call of [async()=>{throw {errCode:-504002,errMsg:'Cannot find module private-path'};},
+    async()=>({result:{ok:false,status:503,error:'poker 云函数未部署 private-path'}})]) {
+    wx.cloud.callFunction=call;
+    await p.checkCloud();
+    assert.match(p.data.error,/重试/);
+    assert.doesNotMatch(p.data.error,/模块|云函数|部署|poker|private-path|504002/);
+    assert.equal(p.data.cloudCheck,'');
+  }
 });
 
 test('BTN 4bet 的开池额和范围与范围分析一致，4bet 预设可改',async()=>{
@@ -128,7 +142,7 @@ test('级联选择过滤 BB 首开；9 人 300BB 河牌汇总七个弃牌位置�
   await choose('seats',9); assert.equal(ids('hero').length,9);
   await choose('depth',300); await choose('street','river'); await choose('kind','4bet');
   h.seed = 2147483647; await p.localQuestion();
-  assert.equal(p.data.scene.seed,h.seed); assert.equal(p.data.source,'本地示例');
+  assert.equal(p.data.scene.seed,h.seed); assert.equal(p.data.source,'离线示例');
   assert.equal(p.data.boardFaces.length,5); assert.equal(p.data.players.length,2);
   assert.equal(p.data.folded,'UTG、UTG+1、MP、HJ、CO、BTN、SB');
   assert.deepEqual(p.data.players.filter(s => s.hero).map(s => s.pos),['bb']);
@@ -247,16 +261,16 @@ test('连选、取消、随机及确认改牌：只改本街可见牌，保留�
 
 test('模型请求经过账号校验；失败保留作答，重试复用 ID，重出失败不冒充成功', async () => {
   const h=harness(),{p}=h;
-  h.answer=() => ({seed:23,focus:'关注开池尺度',board:[]}); await p.modelQuestion(); assert.equal(p.data.focus,'关注开池尺度'); assert.equal(p.data.source,'模型出题');
+  h.answer=() => ({seed:23,focus:'关注开池尺度',board:[]}); await p.modelQuestion(); assert.equal(p.data.focus,'关注开池尺度'); assert.equal(p.data.source,'在线练习');
   h.complete(); const mix = p.w.allocation;
-  h.answer=() => { throw Error('额度已用完'); }; await p.review(); assert.match(p.data.error,/额度/); assert.equal(p.data.busy,''); assert.equal(p.w.allocation,mix);
+  h.answer=() => { throw Object.assign(Error('额度已用完'),{userMessage:'练习额度已用完，请稍后再试。'}); }; await p.review(); assert.match(p.data.error,/额度/); assert.equal(p.data.busy,''); assert.equal(p.w.allocation,mix);
   h.answer=() => ({comment:'试着调整 AKs 的尺度。'}); await p.review(); assert.match(p.data.comment,/AKs/);
   assert.equal(h.calls[1].payload.requestId,h.calls[2].payload.requestId);
   assert.deepEqual(h.calls.map(c => c.route),['range-builder-question','range-builder-review','range-builder-review']);
   h.confirm=false; await p.modelQuestion(); assert.equal(h.calls.length,3);
   h.confirm=true; h.answer=() => ({seed:-1,board:[],focus:'坏题'}); await p.modelQuestion(); assert.equal(p.data.scene.seed,23); assert.equal(p.w.allocation,mix); assert.match(p.data.comment,/AKs/); assert.ok(p.data.error);
   p.loadCell(event({key:'AA'})); p.clearStrategy(); assert.equal(p.data.comment,'');
-  h.auth.session=async () => {throw Error('请先登录');}; await p.modelQuestion(); assert.match(p.data.error,/登录/); assert.equal(h.calls.length,4);
+  h.auth.session=async () => {throw Object.assign(Error('请先登录'),{userMessage:'请先登录。'});}; await p.modelQuestion(); assert.match(p.data.error,/登录/); assert.equal(h.calls.length,4);
 });
 
 test('服务端明确要求新编号时，手动重试点评仍沿用原分配', async () => {

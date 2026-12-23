@@ -1,7 +1,7 @@
 <view class="lesson" wx:if="{{course}}">
   <view class="kicker">阶段 0{{course.stage}} / 08 <text class="stars">{{course.rating}}</text></view>
   <view class="title">{{course.name}}</view>
-  <view class="sheet" wx:if="{{!hand}}"><view>{{course.stage === 8 ? '跟着同一手牌，分步做决定。' : '读题，选出你会采取的打法。'}}</view><view class="muted">答完即可查看题库解析，无需实时生成。</view></view>
+  <view class="sheet" wx:if="{{!hand}}"><view>{{course.stage === 8 ? '跟着同一手牌，分步做决定。' : '读题，选出你会采取的打法。'}}</view><view class="muted">答完即可查看题库解析，不消耗在线练习额度。</view></view>
   <block wx:if="{{hand}}">
     <view class="sheet" wx:if="{{hand.phase !== 'done'}}">
       <view class="kicker">决策 {{hand.step}} / {{hand.total}}</view><view class="context" wx:if="{{hand.context}}">{{hand.context}}</view>

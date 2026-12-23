@@ -30,7 +30,7 @@ function mount(env) {
     removeStorageSync:k=>env.storage.delete(k),login:({success})=>success({code:'test-code'}),reLaunch(){},
     cloud:{callFunction:async ({data})=>{
       calls.push(structuredClone(data));
-      if (data.route==='table-start' && env.beforeStart) await env.beforeStart();
+      if (data.route==='table-resume' && env.beforeResume) await env.beforeResume();
       try { const reply=await dispatch({db:env.db,openid:env.owner,history,ai:()=>assert.fail('unexpected AI')},data);
         return {result:{ok:true,data:structuredClone(reply)}};
       } catch(e) {return {result:{ok:false,status:e.status,error:e.message}};}
@@ -66,7 +66,8 @@ test('real arena resumes only the server projection after cold start and sends v
   const version=first.page.version, view=structuredClone(first.page.hand);first.page.onUnload();
 
   const second=mount(env); assert.equal(second.service.currentTag(),'');
-  await second.page.onShow(); assert.deepEqual(second.calls.map(c=>c.route),['session','table-get']);
+  await second.page.onShow(); assert.deepEqual(second.calls.map(c=>c.route),['session','table-get','table-resume']);
+  const resume=second.calls.at(-1);assert.deepEqual(resume.input,{handId,version,requestId:resume.input.requestId});
   assert.equal(second.page.version,version); assert.deepEqual(second.page.hand,view);assertPublic(second.page.hand);
   await second.page.advance(); assert.equal(second.calls.at(-1).route,'table-next');
   assert.equal(second.page.hand.actions.length,2);assertPublic(second.page.hand);
@@ -74,19 +75,27 @@ test('real arena resumes only the server projection after cold start and sends v
   assert.ok(second.page.hand.result);assertPublic(second.page.hand);
   assert.deepEqual(env.storage.get(key),stale); assert.deepEqual([...env.storage.keys()].sort(),['poker:auth:v1',key].sort());
   const endVersion=second.page.version; second.page.onUnload();
-  // Hold both devices at start until each has read the same terminal version.
-  let arrivals=0,release;const gate=new Promise(resolve=>{release=resolve;});
-  env.beforeStart=()=>{if (++arrivals===2) release();return gate;};
+  const idle=mount(env);await idle.page.onShow();assert.equal(idle.page.hand,null);assert.equal(idle.page.version,endVersion);
+  assert.deepEqual(idle.calls.map(c=>c.route),['session','table-get']);assert.deepEqual(idle.calls[1].input,{activeOnly:true});idle.page.onUnload();
+});
+
+test('two devices returning to an expired hand settle once and only the confirmed resume starts a new hand',async t=>{
+  let now=Date.now();t.mock.method(Date,'now',()=>now);
+  const env={db:database(),storage:new Map(),owner:'A'}, first=mount(env);
+  await first.service.login();await first.page.onShow();await first.page.start();
+  const old=first.page.hand.handId;first.page.onUnload();now+=300001;
+  let arrivals=0, release;const gate=new Promise(resolve=>{release=resolve;});
+  env.beforeResume=()=>{if (++arrivals===2) release();return gate;};
   const devices=[mount(env),mount({...env,storage:new Map(env.storage)})];
   await Promise.all(devices.map(d=>d.page.onShow()));
-  assert.deepEqual(devices.map(d=>d.calls.length).sort(),[3,5]);
-  const newId=devices[0].page.hand.handId;assert.notEqual(newId,handId);
-  for (const {page,calls} of devices) {
-    assert.deepEqual(calls.slice(0,3).map(c=>c.route),['session','table-get','table-start']);
-    assert.deepEqual(calls[1].input,{activeOnly:true});assert.equal(calls[2].input.version,endVersion);
-    if (calls.length>3) {assert.deepEqual(calls.slice(3).map(c=>c.route),['session','table-get']);assert.deepEqual(calls[4].input,{});}
-    assert.equal(page.hand.handId,newId);assertPublic(page.hand);assert.equal(page.data.stats.hands,0);page.onUnload();
-  }
+  const winner=devices.find(d=>d.calls.some(c=>c.route==='table-start')), observer=devices.find(d=>d!==winner);
+  assert.deepEqual(winner.calls.map(c=>c.route),['session','table-get','table-resume','table-start']);
+  assert.deepEqual(observer.calls.map(c=>c.route),['session','table-get','table-resume','table-get']);
+  assert.deepEqual(observer.calls.at(-1).input,{});assert.equal(winner.page.data.stats.hands,1);
+  assert.notEqual(winner.page.hand.handId,old);assertPublic(winner.page.hand);
+  const archived=await env.db.collection('poker_hands').where({owner:'A'}).limit(10).get();
+  assert.deepEqual(archived.data.map(({handId,net})=>[handId,net]),[[old,winner.page.data.stats.net]]);
+  for(const d of devices)d.page.onUnload();
 });
 
 test('account switch on a cold device cannot recover the prior account’s table or use a stale token',async () => {

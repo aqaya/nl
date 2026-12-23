@@ -7,6 +7,7 @@ page,.arena{background:#0c1118;color:#f0f3f2}
 .screen{position:relative;display:flex;flex-direction:column;box-sizing:border-box;min-height:1140rpx;height:100vh;padding:0 20rpx 12rpx}
 .toolbar{display:flex;align-items:center;justify-content:space-between;height:68rpx;flex:none}
 .toolbar .quick-fold{height:62rpx;padding:0 22rpx;background:#392c30;color:#ffcbc4;font-size:25rpx}
+.toolbar .pause{padding:12rpx 24rpx;border:1rpx solid #90b69c;color:#d9f4de;background:#243d2c}
 .toolbar .icon{width:68rpx;height:64rpx;background:transparent;color:#b4bfbe;font-size:46rpx}
 .settings{position:absolute;top:62rpx;right:20rpx;z-index:5;box-sizing:border-box;padding:22rpx;width:395rpx;border:1rpx solid #42504e;background:#192329;border-radius:16rpx;box-shadow:0 10rpx 36rpx #070c10}
 .settings picker,.settings button{margin-top:12rpx;padding:14rpx;background:#293630;border-radius:8rpx}.settings .muted{display:block;margin-top:10rpx}

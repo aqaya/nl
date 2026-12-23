@@ -100,7 +100,7 @@ test('account changes discard the matrix, including writes by an obsolete analys
 
 test('cloud archive entry offers no model settings and never requests preferences across account switches',async () => {
   const {env,service,page,call,rows}=setup(), settings=page('pages/settings/index');
-  assert.match(source('pages/data/index.wxml'),/<navigator\b[^>]*url="\/pages\/settings\/index"[^>]*>\s*云端归档/);
+  assert.match(source('pages/data/index.wxml'),/<navigator\b[^>]*url="\/pages\/settings\/index"[^>]*>\s*牌局记录/);
   assert.doesNotMatch(source('pages/settings/index.wxml'),/<picker\b|模型设置/);
   const a=await service.login(); await settings.onShow(); await settings.retry();
   env.owner='B'; await assert.rejects(service.session(true),unauthorized); assert.equal(env.relaunches,1); assert.equal(service.currentTag(),'');
@@ -119,8 +119,8 @@ test('settings reports legacy data only to its owner; retries cannot send, clear
   for (const route of ['live-get','live-put','save']) await assert.rejects(service.api(route,{hand},a),{status:410});
   await settings.onShow(); assert.match(settings.data.legacyNotice,/保留.*不会上传/);
   await settings.retry(); assert.equal(env.calls.at(-1).route,'table-get');assert.deepEqual(env.calls.at(-1).input,{activeOnly:true});
-  assert.match(settings.data.message,/云端.*归档/); assert.equal(rows.has('poker_hands'),false);
-  env.online=false; await assert.rejects(live.open(a),/连接云服务/);
+  assert.match(settings.data.message,/已检查当前牌桌.*历史牌局/); assert.equal(rows.has('poker_hands'),false);
+  env.online=false; await assert.rejects(live.open(a),/检查网络后重试/);
   env.online=true; await service.logout();env.owner='B';await service.login();await settings.onShow();
   assert.equal(settings.data.legacyNotice,''); assert.equal(live.legacyNotice(a),'');
   await settings.retry(); assert.deepEqual(env.calls.at(-1).input,{activeOnly:true});
@@ -164,12 +164,12 @@ test('未登录冷启动只提示一次，暂不登录提示限制，去登录�
     const app=launchApp(h);
     await app.onShow({path:'pages/analysis/index'});
     assert.equal(dialogs.length,1);
-    assert.match(dialogs[0].content,/云端对战.*模型出题.*需要登录.*范围分析.*本地训练/);
+    assert.match(dialogs[0].content,/牌桌对战.*在线出题.*需要登录.*范围分析.*离线练习/);
     dialogs[0].success({confirm});
     await app.onShow(); env.reconnect({isConnected:true});
     assert.equal(dialogs.length,1); assert.equal(env.wxLogins,0); assert.deepEqual(env.calls,[]);
     assert.deepEqual(routes,confirm?['/pages/data/account']:[]);
-    assert.deepEqual(toasts,confirm?[]:['未登录，部分功能不可使用']);
+    assert.deepEqual(toasts,confirm?[]:['暂未登录，可继续离线练习']);
   }
 });
 test('已有会话或直接进入账号页不弹登录提示，未配置云服务仍可使用本地工具',async()=>{
@@ -181,7 +181,7 @@ test('已有会话或直接进入账号页不弹登录提示，未配置云服�
     const app=launchApp(h);
     await app.onShow({path:mode==='account'?'pages/data/account':'pages/analysis/index'});
     assert.equal(env.wxLogins,mode==='session'?1:0);
-    assert.deepEqual(toasts,mode==='offline'?['云服务未配置，仅可使用本地功能']:[]);
+    assert.deepEqual(toasts,mode==='offline'?['暂时无法登录，可先离线练习']:[]);
     if(mode==='session') assert.deepEqual(env.calls.map(c=>c.route),['login','session','table-get']);
     else assert.deepEqual(env.calls,[]);
   }
@@ -267,16 +267,16 @@ test('游客可主动检查云连接，不自动登录、不读取账号数据�
   assert.deepEqual(env.calls,[{route:'session',input:{}}]);
   assert.equal(env.wxLogins,0); assert.equal(storage.size,0); assert.equal(rows.size,0);
   env.owner=''; await p.checkCloud();
-  assert.match(p.data.error,/未取得微信身份/); assert.equal(p.data.cloudCheck,'');
+  assert.match(p.data.error,/从微信重新打开/); assert.equal(p.data.cloudCheck,'');
   env.online=false; await p.checkCloud();
-  assert.match(p.data.error,/云连接检查：无法连接云服务/); assert.equal(p.data.cloudCheck,'');
+  assert.match(p.data.error,/检查网络后重试/); assert.equal(p.data.cloudCheck,'');
   env.online=true; env.owner='A'; await service.login(); await p.checkCloud();
-  assert.match(p.data.cloudCheck,/登录校验通过/); assert.equal(p.data.cloudGuest,false);
+  assert.match(p.data.cloudCheck,/连接正常.*已登录/); assert.equal(p.data.cloudGuest,false);
 });
-test('云连接检查强制验证会话，不调用模型；连接异常只显示阶段、公开说明和编号',async()=>{
+test('连接检查强制验证会话，不调用模型；连接异常仅展示可操作提示',async()=>{
   const {wx,service,env,page}=setup(); await service.login();
   const p=page('tools/pages/builder/index'); p.onLoad(); p.onShow();
-  await p.checkCloud(); assert.match(p.data.cloudCheck,/登录校验通过/);
+  await p.checkCloud(); assert.match(p.data.cloudCheck,/连接正常.*已登录/);
   assert.deepEqual(env.calls.map(c=>c.route),['login','session']);
   const id='3842dcc6-2943-4e98-b74d-774756f1a4cd', calls=[];
   let detail;
@@ -285,14 +285,14 @@ test('云连接检查强制验证会话，不调用模型；连接异常只显�
     throw {errCode:-504002,errMsg:`cloud.callFunction:fail ${detail} RequestId: ${id} private-token`};
   };
   detail='145 code exit unexpected'; await p.modelQuestion();
-  assert.match(p.data.error,/模型出题：.*启动或运行异常/); assert.equal(p.data.cloudCheck,'');
-  assert.doesNotMatch(p.data.error,/private-token|可重试/); assert.equal(calls.length,1);
+  assert.match(p.data.error,/检查网络后重试/); assert.equal(p.data.cloudCheck,'');
+  assert.doesNotMatch(p.data.error,/private-token|504002/); assert.equal(calls.length,1);
   await p.modelQuestion(); assert.equal(calls[0].input.requestId,calls[1].input.requestId);
-  for(const [msg,expected] of [['writeRuntimeFile',/启动/],['Cannot find module',/缺少模块/],['FUNCTION_NOT_FOUND',/找不到 poker/],['INVALID_ENV',/cloudEnv/],['timeout',/超时/],['private-diagnostics',/无法连接云服务/]]) {
+  for(const msg of ['writeRuntimeFile','Cannot find module','FUNCTION_NOT_FOUND','INVALID_ENV','timeout','private-diagnostics']) {
     detail=msg; await p.checkCloud();
-    assert.match(p.data.error,/登录校验/); assert.match(p.data.error,expected);
-    assert.match(p.data.error,/-504002/); assert.ok(p.data.error.includes(id));
-    assert.doesNotMatch(p.data.error,/private|writeRuntimeFile/); assert.equal(p.data.busy,'');
+    assert.match(p.data.error,msg==='timeout' ? /超时.*稍后重试/ : /检查网络后重试/);
+    assert.ok(!p.data.error.includes(id)); assert.ok(!p.data.error.includes(msg));
+    assert.doesNotMatch(p.data.error,/private|504002|poker|cloudEnv/); assert.equal(p.data.busy,'');
   }
   assert.ok(calls.slice(2).every(c=>c.route==='session'));
 });
@@ -333,7 +333,7 @@ test('范围构建 BTN 4bet：小程序登录、模型出题经 poker 入口和�
   await p.configure({currentTarget:{dataset:{key:'kind'}},detail:{value:kind.ids.indexOf('4bet')}});
   await p.modelQuestion();
   assert.equal(p.data.error,''); assert.deepEqual(routes,['login','range-builder-question']);
-  assert.equal(vendor.mock.callCount(),1); assert.equal(p.data.source,'模型出题'); assert.equal(p.data.focus,focus);
+  assert.equal(vendor.mock.callCount(),1); assert.equal(p.data.source,'在线练习'); assert.equal(p.data.focus,focus);
   const raises=p.data.scene.line.filter(e=>e.action==='raise');
   assert.equal(raises.length,2); assert.equal(raises[0].pos,'btn'); assert.equal(raises[0].to,2.5);
   assert.ok(['sb','bb'].includes(raises[1].pos)); assert.equal(p.data.stats.total,606);

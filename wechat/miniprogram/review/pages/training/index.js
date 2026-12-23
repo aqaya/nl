@@ -47,7 +47,7 @@ Page({
         const {rows,hasMore}=await api('notebook-list',{page}); if (version!==this.version) return;
         this.setData({rows:rows.map(r=>({...ref(r),key:`${r.handId}/${r.seq}`,label:`${date(r.endedAt)} · ${pos(r.heroPos)} · ${streets[r.street]} · 第 ${r.seq} 步`})),hasMore,busy:false,status:rows.length?'选择一条玩家决策重做。':'本页暂无收藏，可从历史回放收藏自己的行动。'});
       }
-    } catch (e) { if (version===this.version) this.setData({busy:false,status:`读取失败，请刷新重试。${e.message || ''}`}); }
+    } catch (e) { if (version===this.version) this.setData({busy:false,status:e.userMessage || '读取失败，请刷新重试。'}); }
   },
   refresh() { return this.loadList(this.data.page); }, prev() { return this.loadList(this.data.page-1); }, next() { if (this.data.hasMore) return this.loadList(this.data.page+1); },
   remove(e) {
@@ -59,7 +59,7 @@ Page({
       try {
         if (!(await api('notebook-remove',ref(row))).ok) throw Error('未移除');
         if (v===this.version) await this.loadList(this.data.rows.length===1 ? Math.max(1,this.data.page-1) : this.data.page);
-      } catch (err) { if (v===this.version) this.setData({busy:false,status:`移除失败，请重试。${err.message || ''}`}); }
+      } catch (err) { if (v===this.version) this.setData({busy:false,status:err.userMessage || '移除失败，请重试。'}); }
     }});
   },
   startNotebook(e) {
@@ -79,7 +79,7 @@ Page({
     try {
       const data=await api(batch?'drill-prompt':'notebook-prompt',target); if (version!==this.version) return;
       this.setData({question:question(data,target),busy:false,status:'写下自己的行动后再提交。'});
-    } catch (e) { if (version===this.version) this.setData({busy:false,status:`读取题目失败。${e.message || ''}`,retry:'prompt'}); }
+    } catch (e) { if (version===this.version) this.setData({busy:false,status:e.userMessage || '未能读取题目，请重试。',retry:'prompt'}); }
   },
   editAnswer(e) { this.setData({answer:e.detail.value}); }, editReason(e) { this.setData({reason:e.detail.value}); },
   async submit() {
@@ -94,7 +94,7 @@ Page({
     try {
       const r=await api('notebook-reveal',this.target); if (version!==this.version) return;
       this.setData({stage:'review',review:[{n:1,...this.data.question,...comparison(r,own)}],busy:false,title:'本次决策对照',status:'原行动是当时的选择，不是标准答案。'});
-    } catch(e) { if (version===this.version) this.setData({busy:false,status:`读取对照失败，可重新提交。${e.message || ''}`}); }
+    } catch(e) { if (version===this.version) this.setData({busy:false,status:e.userMessage || '读取对照失败，可重新提交。'}); }
   },
   async reviewGroup() {
     const version=++this.version, batch=this.batch;
@@ -106,7 +106,7 @@ Page({
         review.push({n:i+1,spot:entry.spot,spotParts:entry.spotParts,history:entry.history,...comparison(r,entry.own)});
       }
       this.guard(false); this.setData({busy:false,review,status:'本组已完成。原行动是当时的选择，不是标准答案。'});
-    } catch(e) { if (version===this.version) this.setData({busy:false,status:`读取复盘失败。${e.message || ''}`,retry:'reveal'}); }
+    } catch(e) { if (version===this.version) this.setData({busy:false,status:e.userMessage || '未能读取复盘，请重试。',retry:'reveal'}); }
   },
   retry() { if (this.data.retry==='prompt') return this.loadPrompt(); if (this.data.retry==='reveal') return this.reviewGroup(); },
   back() {

@@ -115,16 +115,87 @@ test('strict input, trusted deal, public view, legacy isolation, rotation and no
 test('deadlines use the server clock, one card per hand and an idempotent no-op poll',async t=>{
   let now=1700000000000; t.mock.method(Date,'now',()=>now);
   const f=fixture(), v=await f.start(), early=cmd(v);
+  const dealtAt=now;
+  assert.equal(f.private().lastPlayerActionAt,dealtAt);
   assert.equal(v.hand.deadline,now+30000);
   assert.deepEqual(await f.call('table-next',early),v);
   now+=31000; assert.deepEqual(await f.call('table-next',early),v);
   const extended=await f.call('table-next',cmd(v)); assert.notEqual(v.version,extended.version); assert.equal(extended.hand.timeCardUsed,true);
   assert.equal(extended.hand.deadline,v.hand.deadline+60000); assert.equal(extended.hand.actions.length,0);
+  assert.equal(f.private().lastPlayerActionAt,dealtAt);
   now=extended.hand.deadline;
   const timed=await f.call('table-act',cmd(extended,{action:'raise',amount:2}));
   assert.equal(timed.hand.actions[0].action,'fold'); assert.equal(timed.hand.actions[0].source,'玩家超时');
   assert.equal(timed.hand.timeCardUsed,true); assert.equal(timed.hand.actor,'hj'); assert.deepEqual(f.saved,[]);
+  assert.equal(f.private().lastPlayerActionAt,dealtAt);
   await assert.rejects(f.call('table-act',cmd(timed,{action:'call',amount:0})),{status:409});
+});
+test('resume measures inactivity from the accepted player move, never polls, retries or bots',async t=>{
+  process.env.POKER_AI_DAILY_LIMIT='5';
+  let now=Date.now(); t.mock.method(Date,'now',()=>now);
+  const f=fixture(), v=await f.start(), dealtAt=now;
+  f.ai=t.mock.fn(async()=>({action:'call',amount:0}));
+  now+=10000;
+  assert.deepEqual(await f.call('table-next',cmd(v)),v);
+  await assert.rejects(f.call('table-act',cmd(v,{action:'check',amount:0})),{status:400});
+  assert.equal(f.private().lastPlayerActionAt,dealtAt);
+  const move=cmd(v,{action:'call',amount:0}), playerAt=now, w=await f.call('table-act',move);
+  assert.equal(f.private().lastPlayerActionAt,playerAt);
+  now+=1000;
+  assert.deepEqual(await f.call('table-resume',cmd(w)),w); // active bot: no inference
+  assert.equal(f.ai.mock.callCount(),0);
+  const x=await f.call('table-next',cmd(w)); assert.equal(f.ai.mock.callCount(),1);
+  assert.deepEqual(await f.call('table-act',move),x);
+  now=playerAt+300000;
+  const boundary=cmd(x);
+  assert.deepEqual(await f.get(),x);
+  assert.deepEqual(await f.call('table-resume',boundary),x);
+  assert.equal(f.private().lastPlayerActionAt,playerAt);
+  now++;
+  assert.deepEqual(await f.call('table-resume',boundary),x); // no-op receipt survives expiry
+  const end=await f.call('table-resume',cmd(x)); safe(end);
+  assert.equal(end.hand.handId,x.hand.handId); assert.equal(end.hand.result.reason,engine.RESIGN);
+  assert.notEqual(end.version,x.version); assert.deepEqual(end.hand.actions,x.hand.actions);
+  assert.equal(end.hand.deadline,0); assert.equal(f.saved.length,1); assert.equal(f.ai.mock.callCount(),1);
+});
+test('resume uses the legacy ISO deal time and does not time out an overdue hero turn at five minutes',async t=>{
+  const f=fixture(), v=await f.start(), h=f.private();
+  delete h.lastPlayerActionAt;
+  f.rows.get('poker_live/'+hash('table:'+f.openid)).json=JSON.stringify(h);
+  let now=Date.parse(h.startedAt)+300000; t.mock.method(Date,'now',()=>now);
+  assert.deepEqual(await f.call('table-resume',cmd(v)),v); assert.deepEqual(f.private(),h);
+  now++;
+  const end=await f.call('table-resume',cmd(v));
+  assert.deepEqual(end.hand.actions,[]); assert.equal(end.hand.result.reason,engine.RESIGN);
+  assert.equal(f.saved.length,1);
+});
+test('router resume validates identity and guards, repairs pending archival, and rejects receipts on replacement hands',async t=>{
+  let now=Date.now(); t.mock.method(Date,'now',()=>now);
+  const f=fixture(), v=await f.start(), req=cmd(v), route='table-resume';
+  const {account,token}=await dispatch(f,{route:'login',input:{code:'test'}});
+  const send=input=>dispatch(f,{route,account,token,input});
+  await assert.rejects(dispatch(f,{route,account,input:req}),{status:401});
+  for (const patch of [{lastPlayerActionAt:now},{requestId:'bad'},{handId:undefined},{version:1}])
+    await assert.rejects(send({...req,...patch}),{status:400});
+  now+=300001;
+  for (const patch of [{version:randomUUID()},{handId:randomUUID()}])
+    await assert.rejects(send({...req,...patch}),{status:409});
+  assert.deepEqual(await f.get(),v);
+  const publish=f.history; f.history=async()=>({saved:false});
+  await assert.rejects(send(req),{status:503});
+  const settled=await f.get(); assert.equal(settled.hand.result.reason,engine.RESIGN);
+  await assert.rejects(f.start('utg',settled.version),{status:503});
+  f.history=publish;
+  assert.deepEqual(await send(req),settled);
+  assert.deepEqual(await send(cmd(settled)),settled);
+  assert.deepEqual(await send(req),settled);
+  assert.equal(f.saved.length,1);
+  const {hand}=await history(f.db,f.openid,'get',{handId:req.handId});
+  assert.equal(hand.reason,engine.RESIGN); assert.deepEqual(hand.actions,[]);
+  const fresh=await f.start('utg',settled.version); now+=300001;
+  await assert.rejects(send(req),{status:409});
+  await assert.rejects(send({...cmd(fresh),requestId:req.requestId}),{status:409});
+  assert.deepEqual(await f.get(),fresh); assert.equal(f.saved.length,1);
 });
 test('manual hero fold advances normally and stays coachable after a spectator quick fold',async()=>{
   process.env.POKER_AI_DAILY_LIMIT='5';
@@ -344,8 +415,9 @@ test('coach retry keeps the step ID, respects backoff and expires without dispat
   assert.ok([...f.rows.values()].some(r=>r.coachQueue==='expired' && r.coach===null));
   assert.deepEqual(await f.get(),step);
 });
-for (const route of ['table-end','table-quick-fold']) test(`in-flight inference and late feedback cannot change the archive after ${route}/new hand`,async()=>{
+for (const route of ['table-end','table-quick-fold','table-resume']) test(`in-flight inference and late feedback cannot change the archive after ${route}/new hand`,async t=>{
   process.env.POKER_AI_DAILY_LIMIT='5';
+  let now=Date.now(); t.mock.method(Date,'now',()=>now);
   const f=fixture(); const v=await f.start('bb');
   let entered, release; const launched=new Promise(r=>{entered=r;});
   f.ai=async(db,owner,job)=>{
@@ -354,6 +426,7 @@ for (const route of ['table-end','table-quick-fold']) test(`in-flight inference 
     return {action:'allin',amount:25};
   };
   const bot=f.call('table-next',cmd(v)); await launched;
+  if (route==='table-resume') now+=300001;
   const end=await f.call(route,cmd(v)), fresh=await f.start('utg',end.version);
   if (route==='table-quick-fold') assert.deepEqual(end.hand.result.payouts,{utg:1.5});
   release(); await assert.rejects(bot,{status:409});

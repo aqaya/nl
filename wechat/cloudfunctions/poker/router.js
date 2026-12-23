@@ -15,7 +15,7 @@ function rangeBuilder(db,ai) {
 }
 const {cloudExercise} = require('./exercise');
 const exerciseRoutes = new Set(['exercise-start','exercise-get','exercise-act','exercise-next']);
-const tableRoutes = new Set(['table-get','table-start','table-act','table-next','table-end','table-quick-fold']);
+const tableRoutes = new Set(['table-get','table-start','table-act','table-next','table-end','table-quick-fold','table-resume']);
 const historyRoutes = new Set(['list','get','stats','opportunities','notebook-add','notebook-remove','notebook-list','notebook-prompt','notebook-reveal','drill-list','drill-prompt','drill-reveal']);
 const positions = new Set(['utg','hj','co','btn','sb']);
 class RouteError extends Error {

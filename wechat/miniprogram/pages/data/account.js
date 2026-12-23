@@ -25,7 +25,7 @@ Page({
         }
       }
     } catch (e) {
-      if (version === this.version) this.setData({...(!service.currentTag() && blank),message:e.message});
+      if (version === this.version) this.setData({...(!service.currentTag() && blank),message:e.userMessage || '操作未完成，请稍后再试。'});
     } finally {
       if (version === this.version) {
         this.setData({busy:false,hasSession:service.hasSession()});

@@ -32,7 +32,7 @@ Page({
       if (!batch.length && nextCursor) status += '本批没有匹配机会，可继续加载。';
       if (!nextCursor && (n!==this.expected.ops || this.hits!==this.expected.hits)) status += '与面板统计不一致，请返回刷新数据。';
       this.setData({rows:all,more:!!nextCursor,busy:false,status});
-    } catch (e) { if (version===this.version) this.setData({busy:false,more:true,status:`读取失败，可重试。${e.message || ''}`}); }
+    } catch (e) { if (version===this.version) this.setData({busy:false,more:true,status:e.userMessage || '未能读取记录，请重试。'}); }
   },
   replay(e) { const row=this.data.rows[e.currentTarget.dataset.index]; if (row) wx.navigateTo({url:`/review/pages/replay/index?handId=${encodeURIComponent(row.handId)}&step=${row.step}`}); }
 });
